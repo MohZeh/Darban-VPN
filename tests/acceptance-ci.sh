@@ -1750,9 +1750,11 @@ dl_open || { echo 'FAIL: the session is not listed.'; exit 1; }
 python3 -c 'import json, sys; p = sys.argv[1]; u = json.load(open(p)); u["started"] -= 31 * 86400; json.dump(u, open(p, "w"))' "$dl_json"
 systemctl start darban-sweep.service
 for _ in $(seq 1 10); do if ! dl_open; then break; fi; sleep 0.5; done
+grep -qx "$dl_cn" /etc/openvpn/server/darban-denied || { echo 'FAIL: the check did not write the list of refused connections.'; journalctl -u darban-sweep.service --no-pager | tail -n 10; exit 1; }
 if dl_open; then echo 'FAIL: the session of a user whose time is up stays open.'; darban connected; exit 1; fi
 disconnect
-refused "$LOG/api-download.ovpn" "$LOG/days-2.log" 'Failed running command (--client-connect)' || { echo 'FAIL: a user whose time is up connects.'; exit 1; }
+refused "$LOG/api-download.ovpn" "$LOG/days-2.log" 'Failed running command (--client-connect)' \
+    || { echo 'FAIL: a user whose time is up connects.'; tail -n 15 "$LOG/days-2.log"; journalctl -u "$UNIT" --no-pager | tail -n 15; exit 1; }
 disconnect
 darban user add-days "$dl_user" 30 >/dev/null
 connect "$LOG/api-download.ovpn" "$LOG/days-3.log" || { echo 'FAIL: the same profile does not connect with more days.'; tail -n 30 "$LOG/days-3.log"; exit 1; }

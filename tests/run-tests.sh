@@ -8444,7 +8444,7 @@ test_a_user_whose_time_is_up_is_refused() {
     rc_is 'a lost list is made again' no "$(connects "$id")"
     # Users who could not be read are not "nobody": the end that was said is not forgotten, nor said again.
     rm -f "$denied"
-    DARBAN_TEST_FAIL=limits_read mgr sweep >/dev/null 2>&1
+    has 'a list that could not be written is said' 'refuses could not be written' "$(DARBAN_TEST_FAIL=limits_read mgr sweep)"
     has 'a failed read keeps the ends that were said' "$user" "$(cat "$E/varlib/users-ended")"
     mgr sweep >/dev/null 2>&1
     [[ $(grep -c "user's time ended: $user" "$STUB_LOG") == 1 ]]; rc_is 'and the next check does not say them again' 0 "$?"
@@ -12627,6 +12627,13 @@ test_g16_the_five_minute_check_may_write_the_link_certificate() {
     local unit
     for unit in darban-sweep darban-expire; do
         grep -qx 'ReadWritePaths=-/etc/darban' "$REPO/systemd/$unit.service"; rc_is "$unit can take a renewal that was put off" 0 "$?"
+    done
+}
+test_the_five_minute_check_may_write_the_refused_connections() {
+    # G21: /etc is read-only for its units, and the list is beside server.conf; the acceptance test runs the real one.
+    local unit
+    for unit in darban-sweep darban-expire; do
+        grep -qx 'ReadWritePaths=-/etc/openvpn/server' "$REPO/systemd/$unit.service"; rc_is "$unit can write the list" 0 "$?"
     done
 }
 test_g16_a_confirm_of_link_cert_that_dies_after_its_outcome_keeps_the_hook() {

@@ -515,7 +515,7 @@ sweep_limits() {
     events_lock || return 0
     # Read again under the lock: the days may have changed since. The list goes first, so whoever is disconnected cannot
     # come back.
-    denied_sync || true
+    denied_sync || warn "The list of the connections OpenVPN refuses could not be written: $DARBAN_DENIED. The next check tries again."
     users_ended_note
     if [[ -n $rows ]]; then
         while IFS= read -r name; do
