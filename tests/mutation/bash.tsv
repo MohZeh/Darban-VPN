@@ -14,7 +14,7 @@ lib/common.sh	darban_crl_facts	 DCR_SERIALS=''		test_the_serials_of_a_crl_are_re
 lib/common.sh	darban_crl_has_serial	$current == "$sought"	-n $current	test_the_serials_of_a_crl_are_read_exactly	any serial on the CRL counts as the one sought
 lib/common.sh	darban_crl_has_serial	== "$sought"	== "$sought"*	test_the_serials_of_a_crl_are_read_exactly	a serial that only begins like the one sought counts
 lib/common.sh	darban_crl_has_serial	done < <(darban_crl_serials "$file")	done < <(darban_crl_serials "$file"); return 0	test_the_serials_of_a_crl_are_read_exactly	a CRL without the serial counts as one that lists it
-lib/common.sh	darban_crl_signature_ok	 && [[ $DCR_SIGNATURE == ok ]]		test_the_serials_of_a_crl_are_read_exactly	a CRL that another CA signed is taken as evidence
+lib/common.sh	darban_crl_signature_ok	 && [[ $DCR_SIGNATURE == ok ]]		test_a_restore_rejects_bad_crl_signatures	a CRL whose signature is bad is taken as evidence
 
 # Which certificates may leave the CRL: only one that has expired
 lib/common.sh	darban_index_row_expired	epoch <= $2	epoch >= $2	test_only_an_expired_certificate_may_leave_the_crl	a certificate still valid counts as expired

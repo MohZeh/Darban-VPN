@@ -510,6 +510,9 @@ func TestACRLThatCannotBeReadIsAnError(t *testing.T) {
 			t.Errorf("%s: rc %d, records %v, error %q", name, rc, got, errText)
 		}
 	}
+	if rc, got, errText := call(t, "", "crl", "--file", filepath.Join(dir, "none.pem")); rc != 1 || len(got) != 0 || !strings.HasPrefix(errText, "ERROR: ") {
+		t.Errorf("no file: rc %d, records %v, error %q", rc, got, errText)
+	}
 }
 
 func TestUsageErrors(t *testing.T) {

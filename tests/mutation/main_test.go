@@ -52,11 +52,20 @@ func TestJudge(t *testing.T) {
 			t.Errorf("Bash, %s: %+v", c.name, got)
 		}
 	}
-	if got := judgeBuild("internal/a/b.go", "# x/internal/a\ninternal/a/b.go:3:2: declared and not used: n\n"); got.outcome != uncompiled {
-		t.Errorf("a refusal of the compiler: %+v", got)
+	// As go test -c -overlay writes it: the path is that of the file put in place, not of the file it stands for.
+	const changed = "/tmp/darban-mutation.2073903786/go.1132973123/changed.go"
+	const header = "# github.com/MohZeh/Darban-VPN/internal/certcheck [github.com/MohZeh/Darban-VPN/internal/certcheck.test]\n"
+	for _, line := range []string{":402:2: declared and not used: rest", ":8:2: \"strings\" imported and not used"} {
+		if got := judgeBuild(changed, header+changed+line+"\n"); got.outcome != uncompiled || got.detail != changed+line {
+			t.Errorf("a refusal of the compiler: %+v", got)
+		}
 	}
-	for _, out := range []string{"", "go: no space left on device\n", "# x/internal/a\ninternal/a/other.go:3:2: undefined: n\n"} {
-		if got := judgeBuild("internal/a/b.go", out); got.outcome != broken {
+	for _, out := range []string{
+		"", "go: no space left on device\n", header + "internal/certcheck/match.go:3:2: undefined: n\n",
+		header + "/tmp/darban-mutation.2073903786/go.1132973123/fault.go:3:2: syntax error\n",
+		header + "/tmp/darban-mutation.2073903786/go.999/changed.go:402:2: declared and not used: rest\n",
+	} {
+		if got := judgeBuild(changed, out); got.outcome != broken {
 			t.Errorf("a build that failed with %q: %+v", out, got)
 		}
 	}

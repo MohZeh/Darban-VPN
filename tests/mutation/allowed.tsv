@@ -1,3 +1,6 @@
 # The mutations that may survive, because nobody can see a difference. Never because a test is hard to write.
 # Tab-separated: file, function, the text as it is and as it is planted (as the summary shows them), and the reason, in
 # one line. An entry without a reason, or whose mutation is caught or no longer made, fails the run.
+internal/certcheck/crl.go	parseCRL	if entry.Serial == nil || entry.Serial.Sign() < 0 {	if entry.Serial.Sign() < 0 {	asn1.Unmarshal fills every serial it reads or fails, so a nil one never gets here; a negative one is caught by the other half, which has its own caught mutations.
+internal/caindex/certs.go	CRLSerials	if entry.SerialNumber == nil || entry.SerialNumber.Sign() < 0 {	if entry.SerialNumber.Sign() < 0 {	x509.ParseRevocationList fills every serial it reads or fails, so a nil one never gets here; a negative one is caught by the other half, which has its own caught mutations.
+lib/darban/pki.sh	act_repair_crl	if [[ -n $pending ]]; then publish=1; fi	:	A pending client is one the CRL does not list, or whose CRL has a bad signature, and darban_verify_crl in the line above refuses both and sets the same publish=1; that line has a caught mutation of its own.

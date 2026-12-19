@@ -329,7 +329,7 @@ func tryGo(root, work string, m *mutation, limit time.Duration) result {
 		return fail(err)
 	}
 	if status != 0 {
-		return judgeBuild(m.file, out)
+		return judgeBuild(filepath.Join(dir, "changed.go"), out)
 	}
 	out, status, hung, err := execute(pkg, nil, limit+5*time.Second,
 		binary, "-test.v", "-test.failfast", "-test.timeout", limit.String())
@@ -339,10 +339,10 @@ func tryGo(root, work string, m *mutation, limit time.Duration) result {
 	return judgeGo(out, status, hung)
 }
 
-// judgeBuild: the compiler names a line of the changed file it refuses. Any other failure, such as no space left or a
-// toolchain that cannot be had, says nothing of the mutation.
-func judgeBuild(file, out string) result {
-	refusal := regexp.MustCompile(`(?m)^(?:\./)?` + regexp.QuoteMeta(file) + `:\d+(?::\d+)?: .*$`)
+// judgeBuild: the compiler names a line of the changed file it refuses, by the path the overlay gave it. Any other
+// failure, such as no space left or a toolchain that cannot be had, says nothing of the mutation.
+func judgeBuild(changed, out string) result {
+	refusal := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(changed) + `:\d+:\d+: .*$`)
 	if line := refusal.FindString(out); line != "" {
 		return result{uncompiled, line}
 	}

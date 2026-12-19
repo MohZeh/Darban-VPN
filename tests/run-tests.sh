@@ -273,11 +273,6 @@ test_the_serials_of_a_crl_are_read_exactly() {
     out=$(lib_run 'darban_crl_has_serial "$2" "$3"' "$dir/two.pem" "${bob:0:5}"); rc_is 'nor is the beginning of one that is' 1 "$?"
     out=$(lib_run 'darban_crl_facts "$2" --serials; darban_crl_facts "$2" --serials; printf "%s\n" "$DCR_SERIALS" | wc -l' "$dir/two.pem")
     rc_is 'a second reading holds nothing of the first' 2 "${out//[[:space:]]/}"
-    # The evidence of what was revoked is only a CRL of this CA.
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$dir/other.key" -out "$dir/other.crt" -subj /CN=OtherCA -days 30 2>/dev/null
-    crl_of "$dir/other-ca.pem" -keyfile "$dir/other.key" -cert "$dir/other.crt"
-    out=$(lib_run 'darban_crl_signature_ok "$2"' "$dir/two.pem"); rc_is 'a CRL of this CA is evidence' 0 "$?"
-    out=$(lib_run 'darban_crl_signature_ok "$2"' "$dir/other-ca.pem"); rc_is 'one of another CA is not' 1 "$?"
 }
 
 test_only_an_expired_certificate_may_leave_the_crl() {

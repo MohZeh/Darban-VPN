@@ -43,7 +43,7 @@ bash scripts/build-core.sh && go run ./tests/mutation
 The run fails for a fault that survived: no test noticed it. Look at it in this order:
 
 1. Does it show a real fault in the code? Open an issue, and fix the code.
-2. Could anyone see the difference? Write the test that does, beside the other tests of that function. For Bash, name the test in the row.
+2. Could anyone see the difference? For Bash, only the tests named in the row ran, not the whole suite: if another test already checks it, name that one. Otherwise write the test, beside the other tests of that function, and name it in the row.
 3. Only when nobody could see a difference, add it to `tests/mutation/allowed.tsv` with one line of reason. "Hard to test" is not a reason. The run fails for an entry without a reason, and for one whose mutation is caught or gone.
 
 When the text of a row in `bash.tsv` is no longer exactly once in its function, Lint fails. Look at the decision again and write the row for the code as it is now, with `go run ./tests/mutation -list` to check it. A run that "says nothing" means that the runner or a tool failed, not a test; it never counts as caught.
