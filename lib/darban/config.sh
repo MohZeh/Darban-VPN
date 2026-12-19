@@ -8,45 +8,6 @@
 CRITICAL_DEPTH=0
 # lib/darban/shares.sh
 HC_ENTRY='' HC_NAME='' HC_SERIAL='' HC_PATH='' HC_FILE='' HC_SHARE='' HC_USER='' HC_KEPT_AT='' HC_DONE='' HC_KEPT=''
-# Writes the copy only through its folder, opened without following a link, and only as a new file: never over
-# anything already there, a link or another file of the same name included. What fails after the file was made
-# removes it. Exit 3: no folder of that user's own; exit 4: the name is taken.
-HOME_COPY_PY='
-import os, sys
-src, home, name, uid, gid = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
-try:
-    folder = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-except OSError:
-    sys.exit(3)
-if os.geteuid() == 0 and os.fstat(folder).st_uid != uid:
-    sys.exit(3)
-with open(src, "rb") as handle:
-    data = handle.read()
-try:
-    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
-except FileExistsError:
-    sys.exit(4)
-try:
-    if os.geteuid() == 0:
-        os.fchown(fd, uid, gid)
-    os.fchmod(fd, 0o600)
-    view = memoryview(data)
-    if os.environ.get("DARBAN_TEST_COPY_FAIL") == "write":
-        os.write(fd, view[:len(view) // 2])
-        raise OSError(28, "No space left on device, as the test asked")
-    while view:
-        view = view[os.write(fd, view):]
-    os.fsync(fd)
-except BaseException:
-    # A copy only begun is no copy: it goes, so nothing half written stays in that home.
-    try:
-        os.unlink(name, dir_fd=folder)
-    except OSError:
-        pass
-    raise
-finally:
-    os.close(fd)
-'
 # lib/darban/clients.sh: one endpoint of a profile, "HOST PORT udp|tcp".
 ENDPOINT_RE='^[A-Za-z0-9.-]{1,253} [0-9]{1,5} (udp|tcp)$'
 # One row of the endpoint list, "ORDER KIND ADDRESS PORT udp|tcp", and how many rows it may have.

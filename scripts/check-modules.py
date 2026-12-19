@@ -28,6 +28,9 @@
    a panel's name. Each is found whole or as a part of a name in code (AgentCredit, agent_credit, PanelGroup). A program
    that uses the core is a program or a console there, and who asks is a person (docs/design/program-access.md). CORE_ALLOWED is the whole list of the lines where one stands for something
    else, each with its reason; an entry that no line needs any more is a problem too. --self-test plants such words.
+8. Nothing that is installed runs Python, so a server needs none (#120). In the files of INSTALLED_PARTS no line names
+   python or pip, but a line that is a comment as a whole, and no file is a .py file. Go tests are not
+   installed. PYTHON_ALLOWED lists the one exception, a package the removal takes away. --self-test plants such calls.
 """
 import collections
 import os
@@ -392,8 +395,8 @@ CORE_ALLOWED = [
 ]
 
 
-def core_files():
-    for folder in CORE:
+def core_files(folders=CORE):
+    for folder in folders:
         for path in sorted((ROOT / folder).rglob('*')):
             if path.is_file():
                 try:
@@ -421,6 +424,61 @@ def core_problems(files, allowed):
         if entry not in needed:
             problems.append(f'CORE_ALLOWED: no line of {where} needs "{lines.pattern}" ({why}) any more: remove the entry')
     return problems
+
+
+# What an install puts on a server, or runs there: the scripts, the units, and the Go code of darban-core.
+INSTALLED_PARTS = ('api', 'bin', 'cmd', 'internal', 'lib', 'setup', 'systemd')
+PYTHON = re.compile(r'python|\bpip3?\b', re.IGNORECASE)
+PYTHON_ALLOWED = {'setup/remove-server.sh': 'python3-certbot'}
+# A shebang is no comment.
+COMMENT = {'.go': re.compile(r'\s*//'), '.md': re.compile('')}
+SCRIPT_COMMENT = re.compile(r'\s*#(?!!)')
+
+
+def python_problems(files):
+    """No installed file calls Python."""
+    problems = []
+    for path, text in files:
+        if path.endswith('_test.go') or '/testdata/' in path:
+            continue
+        if path.endswith('.py'):
+            problems.append(f'{path}: a Python file among the installed ones: a server needs no Python (#120)')
+            continue
+        comment = COMMENT.get(pathlib.PurePosixPath(path).suffix, SCRIPT_COMMENT)
+        for number, line in enumerate(text.splitlines(), 1):
+            if comment.match(line):
+                continue
+            if path in PYTHON_ALLOWED:
+                line = line.replace(PYTHON_ALLOWED[path], '')
+            if PYTHON.search(line):
+                problems.append(f'{path}:{number}: calls Python: a server needs none (#120): {line.strip()[:80]}')
+    return problems
+
+
+PYTHON_SELF_TEST = [
+    ('lib/planted.sh', '# python3, in a comment, is no call\npython3 -I -c "$CODE"\nbash -c \'exec /usr/bin/python3.12 x\'\n'
+                       'command -v python3 >/dev/null # python\necho clean\n'),
+    ('bin/planted', '#!/usr/bin/env python3\n'),
+    ('systemd/planted.service', '[Service]\nExecStart=/usr/bin/python3 /usr/local/lib/darban/links\n'),
+    ('internal/planted.go', '// as Python reads it\nvar c = exec.Command("python3")\n'),
+    ('internal/planted_test.go', 'var c = exec.Command("python3")\n'),
+    ('lib/links.py', 'print()\n'),
+    ('setup/remove-server.sh', "CERTBOT_PACKAGES='certbot|python3-certbot'\npython3-certbot && python3 x\n"),
+]
+
+
+def python_self_test():
+    """A planted call of Python is caught in every kind of installed file; a comment and the package name are not."""
+    problems = python_problems(PYTHON_SELF_TEST)
+    wanted = ['lib/planted.sh:2:', 'lib/planted.sh:3:', 'lib/planted.sh:4:', 'bin/planted:1:', 'systemd/planted.service:2:',
+              'internal/planted.go:2:', 'lib/links.py:', 'setup/remove-server.sh:2:']
+    failed = [want for want in wanted if not any(problem.startswith(want) for problem in problems)]
+    if len(problems) != len(wanted):
+        failed.append(f'{len(problems)} problems, not {len(wanted)}: {problems}')
+    for problem in failed:
+        print(f'ERROR: self-test: {problem}', file=sys.stderr)
+    print(f'Self-test of the check for Python: {len(wanted)} planted; {len(failed)} problem(s).')
+    return 1 if failed else 0
 
 
 CORE_SELF_TEST = [
@@ -520,7 +578,7 @@ def self_test():
 
 def main():
     if sys.argv[1:] == ['--self-test']:
-        return self_test() | core_self_test()
+        return self_test() | core_self_test() | python_self_test()
     base = sys.argv[1] if len(sys.argv) > 1 else ''
     title = os.environ.get('TITLE', '').strip().splitlines()[0:1]
     title = title[0] if title else ''
@@ -532,6 +590,7 @@ def main():
     problems += engine_problems(files)
     problems += action_problems(files)
     problems += core_problems(core_files(), CORE_ALLOWED)
+    problems += python_problems(core_files(INSTALLED_PARTS))
     compared = 'not compared with a base'
     if base and not re.fullmatch(r'0+', base) and REFACTOR.match(title):
         before = base_functions(base)

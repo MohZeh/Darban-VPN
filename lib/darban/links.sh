@@ -368,7 +368,6 @@ set_port_share() {
     kv Current off
     info "On, a connection to TCP $tcp that is not OpenVPN goes to the link page: whoever probes the port sees an ordinary HTTPS site, and links use TCP $tcp instead of a port of their own. The link page then stays up all the time. It does not hide the VPN from a careful look."
     say
-    command -v python3 >/dev/null || { fail 'python3 is needed for the link page. Install it: apt install python3'; return 1; }
     host=$(domain)
     [[ -n $host ]] && valid_endpoint "$host" || { warn "Set the server address first: Settings $S_CRUMB 1."; return 1; }
     ensure_link_cert "$host" || return 1

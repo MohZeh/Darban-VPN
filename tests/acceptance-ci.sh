@@ -2176,10 +2176,68 @@ echo 'PASS: full removal left nothing behind except the backup and the kernel.'
 # ---------- T2 (#117): the setup with --proto tcp and --proto both, and what its removal takes ----------
 # The server is gone, so the setup runs again, unattended: once for TCP only and once for both. The UDP default is the
 # install every other check of this run used.
+# #120: where ufw is off, the first of the two runs with no Python on the server at all: the install, and then what
+# this tool does every day. ufw is a Python program itself, so where it is on, its rules could not be made.
+PYTHON_AWAY=()
+python_back() {
+    local path
+    for path in "${PYTHON_AWAY[@]}"; do mv -T -- "$path.darban-away" "$path"; done
+    PYTHON_AWAY=()
+}
+python_away() {
+    # Every Python of the system is renamed, so nothing finds one by its name or its path. Ubuntu's command-not-found
+    # goes with it: apt update runs that Python program when it is there, and a server without Python has none.
+    local path
+    for path in /usr/bin/python* /usr/local/bin/python* /usr/lib/cnf-update-db; do
+        [[ -e $path || -L $path ]] || continue
+        mv -T -- "$path" "$path.darban-away"
+        PYTHON_AWAY+=("$path")
+    done
+    hash -r
+    if command -v python3 || command -v python || /usr/bin/python3 -c '' 2>/dev/null; then echo 'FAIL: a Python can still be run.'; exit 1; fi
+}
+# It comes back however this ends.
+trap python_back EXIT
+without_python_failed() {
+    # without_python_failed <what> [log]: says what failed and shows all the output of that step.
+    echo "FAIL: without Python, $1"
+    if [[ -s ${2:-} ]]; then cat "$2"; fi
+    exit 1
+}
+without_python() {
+    # After the setup of the server, which installs OpenVPN only: the tool itself, then what it does every day: a
+    # client, a copy for the SSH user, a link that opens. The server has TCP only and the address 127.0.0.1, so a share
+    # asks for no protocol and a link for no trusted certificate: the answers are the same as for the links above.
+    local url home copy id log=$LOG/nopython
+    bash setup/install.sh >"$log-install.log" 2>&1 || without_python_failed 'setup/install.sh failed.' "$log-install.log"
+    darban status >"$log-status.log" 2>&1 || without_python_failed 'darban status reports a problem.' "$log-status.log"
+    printf '1\nnopython\n0\n' | darban >"$log-client.log" 2>&1 || without_python_failed 'the menu failed while it made a client.' "$log-client.log"
+    id=$(cn_of nopython) || without_python_failed 'the new client has no ID.' "$log-client.log"
+    [[ -s /root/openvpn-clients/$id.ovpn ]] || without_python_failed 'no client was made.' "$log-client.log"
+    if [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]]; then
+        home=$(getent passwd "$SUDO_USER" | cut -d: -f6) || without_python_failed "the home of $SUDO_USER was not found."
+        copy=$home/$id.ovpn
+        printf '5\nnopython\n2\n0\n' | darban >"$log-copy.log" 2>&1 || without_python_failed 'the menu failed while it made a copy.' "$log-copy.log"
+        [[ -s $copy ]] || without_python_failed "$SUDO_USER got no copy of the profile." "$log-copy.log"
+        [[ $(stat -c '%U %a' "$copy") == "$SUDO_USER 600" ]] || without_python_failed "the copy is not private to $SUDO_USER: $(stat -c '%U %a' "$copy")"
+        cmp "$copy" "/root/openvpn-clients/$id.ovpn" || without_python_failed 'the copy is not the profile.'
+        rm -f -- "$copy"
+    else
+        not_tested 'the copy for an SSH user without Python: this run has no SUDO_USER'
+    fi
+    printf '5\nnopython\n1\n1\n0\n' | darban >"$log-link.log" 2>&1 || without_python_failed 'the menu failed while it made a link.' "$log-link.log"
+    url=$(grep -oE 'https://[^ ]+/l/[0-9a-f]{64}' "$log-link.log") || without_python_failed 'no link was made.' "$log-link.log"
+    curl -ksSf --max-time 10 -o "$log-page.html" "$url" 2>"$log-curl.log" || without_python_failed 'the link does not open.' "$log-curl.log"
+    grep 'Download profile' "$log-page.html" >/dev/null || without_python_failed 'the link opens another page.' "$log-page.html"
+    if command -v python3 || [[ -e /usr/bin/python3 ]]; then without_python_failed 'a Python came back during the test, so it shows nothing.'; fi
+    echo 'PASS: with no Python on the server: the setup, the install, darban status, a new client, the copy for the SSH user, and a link that opens.'
+}
+if (( USE_UFW )); then not_tested 'an install without Python here: ufw is on, and is a Python program itself (the other Ubuntu version tests it)'; fi
 for t2_proto in tcp both; do
     t2_args=(--host 127.0.0.1 --yes --proto "$t2_proto" --tcp-port 4443)
     if [[ $t2_proto == both ]]; then t2_args+=(--port 1194); fi
     if (( USE_UFW )); then t2_args+=(--open-ufw); fi
+    if [[ $t2_proto == tcp ]] && (( ! USE_UFW )); then python_away; fi
     bash setup/server-setup.sh "${t2_args[@]}" 2>&1 | tee "$LOG/t2-$t2_proto-setup.log"
     grep -qx setup_complete /etc/darban/.server-setup-started
     systemctl is-active --quiet "$UNIT"
@@ -2199,6 +2257,7 @@ for t2_proto in tcp both; do
         # A rule of the owner's on another TCP port is not the setup's to remove.
         ufw allow 18998/tcp comment owner-rule >/dev/null
     fi
+    if (( ${#PYTHON_AWAY[@]} )); then without_python; python_back; hash -r; fi
     bash /usr/local/lib/darban/remove-server.sh --yes 2>&1 | tee "$LOG/t2-$t2_proto-remove.log"
     if systemctl is-active --quiet "$UNIT"; then echo "FAIL: OpenVPN still runs after the removal of the $t2_proto setup."; exit 1; fi
     if [[ -e /etc/openvpn/server/server.conf || -e /etc/darban ]]; then echo "FAIL: the $t2_proto setup left its files."; exit 1; fi

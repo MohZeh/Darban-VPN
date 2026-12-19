@@ -71,7 +71,7 @@ sudo darban
   <img src="docs/assets/how-it-works-light.png" alt="Architecture diagram. An admin reaches the darban tool over SSH. The tool issues and revokes certificates in the Easy-RSA PKI, which produces a verified CRL in crl.pem; a daily timer renews that file. The tool also edits server.conf and rolls back on failure. OpenVPN reads both files. For sharing, the tool creates a temporary link in the link service, and the VPN user downloads the profile over HTTPS; the link ends at the first connection the server sees. The VPN user connects to OpenVPN through a UDP tunnel, and traffic reaches the internet through NAT." width="100%">
 </picture>
 
-Green is management, blue is profile delivery and orange is VPN traffic. The tool is written in Bash, with a small standard-library Python service that runs only while a link exists. See [the case study](docs/case-study.md) for the reasoning behind the main decisions.
+Green is management, blue is profile delivery and orange is VPN traffic. The tool is written in Bash and Go. The link service is a small Go program that runs only while a link exists, as a system user of its own. See [the case study](docs/case-study.md) for the reasoning behind the main decisions.
 
 ## Programs
 
