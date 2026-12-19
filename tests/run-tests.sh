@@ -228,6 +228,237 @@ test_crl_check_names_each_problem() {
     mv "$E/darban-core.away" "$E/lib/darban-core"
 }
 
+# #141: faults planted in the CRL code (tests/mutation) that no test noticed, each now with a check of its own.
+# lib_run <code> [arguments]: code with lib/common.sh; manager_run: the same with every function of the manager.
+lib_run() { bash -c 'set -uo pipefail; source "$E/lib/common.sh"; eval "$1"' _ "$@" 2>&1; }
+manager_run() { bash -c 'source <(sed "\$d" "$E/manager.sh"); set +eu; load_config; eval "$1"' _ "$@" 2>&1 3>/dev/null </dev/null; }
+
+test_crl_verify_must_name_the_one_crl() {
+    # Each other server.conf leaves OpenVPN with another CRL or none, so nothing may call the CRL healthy.
+    local out what lines
+    out=$(lib_run 'darban_crl_configured'); rc_is 'the server as it is' 0 "$?"
+    cp "$SERVER_CONF" "$E/server.conf.keep"
+    while IFS='|' read -r what lines; do
+        { grep -v '^crl-verify' "$E/server.conf.keep"; printf "$lines"; } >"$SERVER_CONF"
+        out=$(lib_run 'darban_crl_configured'); rc_is "$what is refused" 1 "$?"
+    done <<CASES
+no crl-verify|# none\n
+another file|crl-verify $E/server/other.pem\n
+the CRL twice|crl-verify $CRL\ncrl-verify $CRL\n
+the CRL and another file|crl-verify $CRL\ncrl-verify $E/server/other.pem\n
+a folder of serials|crl-verify $CRL dir\n
+CASES
+    { grep -v '^crl-verify' "$E/server.conf.keep"; printf 'crl-verify %s # the CRL\n' "$CRL"; } >"$SERVER_CONF"
+    out=$(lib_run 'darban_crl_configured'); rc_is 'a comment after the file is none of it' 0 "$?"
+    { grep -v '^crl-verify' "$E/server.conf.keep"; printf 'crl-verify %s dir\n' "$CRL"; } >"$SERVER_CONF"
+    out=$(maintain --check); rc_is 'the daily check fails' 1 "$?"
+    has 'and says why' 'Expected exactly one crl-verify' "$out"
+    out=$(manager_run 'act_repair_crl'); rc_is 'the repair refuses' 1 "$?"
+    has 'and says what OpenVPN would do' 'OpenVPN would ignore a CRL' "$out"
+}
+
+test_the_serials_of_a_crl_are_read_exactly() {
+    local out alice bob dir=$E/serials
+    mkdir -p "$dir"
+    # Serials as long as those of Easy-RSA.
+    echo 5A0B1C2D3E >"$PKI/serial"
+    easyrsa build-client-full bob nopass >/dev/null 2>&1
+    easyrsa build-client-full carol nopass >/dev/null 2>&1
+    bob=$(serial_of "$PKI/issued/bob.crt"); alice=$(serial_of "$PKI/issued/alice.crt")
+    easyrsa revoke bob >/dev/null 2>&1
+    easyrsa revoke carol >/dev/null 2>&1
+    crl_of "$dir/two.pem"
+    out=$(lib_run 'darban_crl_has_serial "$2" "$3"' "$dir/two.pem" "$bob"); rc_is 'a serial on the CRL is found' 0 "$?"
+    out=$(lib_run 'darban_crl_has_serial "$2" "$3"' "$dir/two.pem" "$alice"); rc_is 'one that is not there is not' 1 "$?"
+    out=$(lib_run 'darban_crl_has_serial "$2" "$3"' "$dir/two.pem" "${bob:0:5}"); rc_is 'nor is the beginning of one that is' 1 "$?"
+    out=$(lib_run 'darban_crl_facts "$2" --serials; darban_crl_facts "$2" --serials; printf "%s\n" "$DCR_SERIALS" | wc -l' "$dir/two.pem")
+    rc_is 'a second reading holds nothing of the first' 2 "${out//[[:space:]]/}"
+    # The evidence of what was revoked is only a CRL of this CA.
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$dir/other.key" -out "$dir/other.crt" -subj /CN=OtherCA -days 30 2>/dev/null
+    crl_of "$dir/other-ca.pem" -keyfile "$dir/other.key" -cert "$dir/other.crt"
+    out=$(lib_run 'darban_crl_signature_ok "$2"' "$dir/two.pem"); rc_is 'a CRL of this CA is evidence' 0 "$?"
+    out=$(lib_run 'darban_crl_signature_ok "$2"' "$dir/other-ca.pem"); rc_is 'one of another CA is not' 1 "$?"
+}
+
+test_only_an_expired_certificate_may_leave_the_crl() {
+    local out what serial want code
+    code='declare -A row_expiry=([A1]=200101000000Z [B2]=491231235959Z [C3]=never); darban_index_row_expired "$2" 1800000000'
+    while read -r serial want what; do
+        out=$(lib_run "$code" "$serial"); rc_is "$what" "$want" "$?"
+    done <<'CASES'
+A1 0 one that has ended is expired
+B2 1 one that has not is not
+C3 1 nor is one whose end cannot be read
+D4 1 nor one the database does not know
+CASES
+}
+
+# A darban-core that reads everything as the real one, but the serials of a CRL only until $E/no-serials is there.
+core_without_serials() {
+    printf '#!/usr/bin/env bash\nif [[ " $* " == *" --serials "* && -e "%s" && " $* " == *" $(cat "%s") "* ]]; then exit 1; fi\nexec "%s" "$@"\n' "$E/no-serials" "$E/no-serials" "$E/lib/darban-core" >"$E/core-stub"
+    chmod 755 "$E/core-stub"
+}
+
+test_a_comparison_of_crls_that_fails_is_never_an_agreement() {
+    # What cannot be read is no proof that nothing was un-revoked: each comparison fails, and nothing is published.
+    local out dir=$E/compare code
+    mkdir -p "$dir"
+    crl_of "$dir/new.pem"
+    cp "$CRL" "$E/crl.keep"
+    core_without_serials
+    for code in darban_crl_unknown_serials darban_crl_dropped_serials; do
+        out=$(lib_run "$code"' "$2"' "$dir/new.pem"); rc_is "$code: all is read" 0 "$?"
+        mv "$PKI/index.txt" "$PKI/index.saved"
+        out=$(lib_run "$code"' "$2"' "$dir/new.pem"); rc_not0 "$code: a database that is missing" "$?"
+        mv "$PKI/index.saved" "$PKI/index.txt"
+        printf '%s' "$dir/new.pem" >"$E/no-serials"
+        out=$(lib_run 'DARBAN_CORE=$E/core-stub; '"$code"' "$2"' "$dir/new.pem"); rc_not0 "$code: a CRL whose serials cannot be read" "$?"
+        rm -f "$E/no-serials"
+    done
+    printf '%s' "$CRL" >"$E/no-serials"
+    out=$(lib_run 'DARBAN_CORE=$E/core-stub; darban_crl_dropped_serials "$2"' "$dir/new.pem"); rc_not0 'the published CRL whose serials cannot be read' "$?"
+    out=$(lib_run 'DARBAN_CORE=$E/core-stub; darban_publish_crl "$2"' "$dir/new.pem"); rc_is 'then nothing is published' 1 "$?"
+    has 'and it says why' 'Could not compare the new CRL with the published CRL; not publishing.' "$out"
+    ok_if 'the CRL stays as it was' cmp -s "$CRL" "$E/crl.keep"
+}
+
+test_the_dates_of_a_crl_are_judged_together() {
+    # darban-core answers with dates no openssl would write, so that each part of the check stands alone.
+    local out now=1800000000 last next want what
+    cat >"$E/core-stub" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$1 $2" == 'cert crl' ]]; then printf 'crl\t%s\t%s\tok\n' "$FAKE_LAST" "$FAKE_NEXT"; fi
+STUB
+    chmod 755 "$E/core-stub"
+    while read -r last next want what; do
+        out=$(FAKE_LAST=$last FAKE_NEXT=$next FAKE_NOW=$now lib_run 'DARBAN_CORE=$E/core-stub; date() { echo "$FAKE_NOW"; }; darban_verify_crl "$2"' "$CRL")
+        rc_is "$what" "$want" "$?"
+    done <<CASES
+$((now - 10)) $((now + 10)) 0 a CRL that holds now is good
+$((now + 300)) $((now + 900)) 0 one that begins within five minutes is good, for clocks that differ
+$((now + 301)) $((now + 900)) 1 one that begins later is not
+$((now - 10)) $now 1 one that ends now is not
+$((now + 200)) $((now + 100)) 1 one that ends before it begins is not
+CASES
+}
+
+test_publishing_a_crl_never_half_succeeds() {
+    local out dir=$E/publish
+    mkdir -p "$dir"
+    easyrsa build-client-full bob nopass >/dev/null 2>&1
+    crl_of "$dir/before.pem"
+    easyrsa revoke bob >/dev/null 2>&1
+    crl_of "$dir/after.pem"
+    cp "$CRL" "$E/crl.keep"
+    # The published CRL does not list bob either, so only the check of the new one can see it.
+    out=$(lib_run 'darban_publish_crl "$2"' "$dir/before.pem"); rc_is 'a CRL without a revoked client is refused' 1 "$?"
+    ok_if 'before anything is put in place' cmp -s "$CRL" "$E/crl.keep"
+    # Published first, so that the CRL in place is healthy and only the rename can be at fault.
+    out=$(lib_run 'darban_publish_crl "$2"' "$dir/after.pem"); rc_is 'a complete one is published' 0 "$?"
+    ok_if 'as it is' cmp -s "$CRL" "$dir/after.pem"
+    crl_of "$dir/later.pem"
+    out=$(lib_run 'mv() { return 1; }; darban_publish_crl "$2"' "$dir/later.pem"); rc_is 'a rename that fails is a failure' 1 "$?"
+    has 'and said' 'Failed to publish CRL' "$out"
+    ok_if 'the CRL stays as it was' cmp -s "$CRL" "$dir/after.pem"
+    out=$(lib_run 'mv() { echo broken >"${*: -1}"; }; darban_publish_crl "$2"' "$dir/later.pem"); rc_is 'a CRL that arrives broken is a failure' 1 "$?"
+    has 'found by reading it again' 'Published CRL failed post-publication verification.' "$out"
+}
+
+# From here Easy-RSA makes the CRL that is in this file, whatever the database says.
+easyrsa_makes() {
+    cp "$1" "$E/planned.pem"
+    mv "$E/bin/easyrsa" "$E/bin/easyrsa.real"
+    printf '#!/usr/bin/env bash\nif [[ $1 == gen-crl ]]; then cp "%s" "$EASYRSA_PKI/crl.pem"; else exec "%s" "$@"; fi\n' "$E/planned.pem" "$E/bin/easyrsa.real" >"$E/bin/easyrsa"
+    chmod 755 "$E/bin/easyrsa"
+}
+easyrsa_again() { mv "$E/bin/easyrsa.real" "$E/bin/easyrsa"; }
+
+test_the_daily_check_renews_60_days_ahead() {
+    local out dir=$E/renew
+    mkdir -p "$dir"
+    cp "$CRL" "$E/crl.keep"
+    out=$(maintain --check); rc_is 'a CRL with half a year left passes' 0 "$?"
+    lacks 'without a warning' 'WARNING' "$out"
+    out=$(maintain --auto); rc_is 'the timer has nothing to do' 0 "$?"
+    has 'and says so' 'renewal is not due' "$out"
+    ok_if 'the CRL stays' cmp -s "$CRL" "$E/crl.keep"
+    out=$(maintain --renew); rc_is 'by hand it renews all the same' 0 "$?"
+    if cmp -s "$CRL" "$E/crl.keep"; then result 0 'with a new CRL'; else result 1 'with a new CRL'; fi
+
+    crl_of "$dir/short.pem" -crldays 30
+    cp "$dir/short.pem" "$CRL"
+    out=$(maintain --check); rc_is 'a CRL with 30 days left is still good' 0 "$?"
+    has 'and a renewal is due' 'WARNING: CRL expires within 60 days' "$out"
+    out=$(FAIL_GENCRL=1 maintain --auto); rc_is 'a renewal that fails is a failure' 1 "$?"
+    has 'and said' 'CRL generation failed. Existing published CRL was not replaced.' "$out"
+    easyrsa_makes "$dir/short.pem"
+    out=$(maintain --auto); rc_is 'so is one that makes another short CRL' 1 "$?"
+    has 'which is not published' 'Generated CRL has less than 60 days validity; publication blocked.' "$out"
+    easyrsa_again
+    ok_if 'the CRL stays through both' cmp -s "$CRL" "$dir/short.pem"
+    out=$(maintain --auto); rc_is 'the timer renews it' 0 "$?"
+    has 'and publishes' 'CRL published safely' "$out"
+    lacks 'nothing is due any more' 'WARNING' "$(maintain --check)"
+
+    # Easy-RSA says it made one, and it lists no client that is revoked.
+    crl_of "$dir/without-alice.pem"
+    easyrsa revoke alice >/dev/null 2>&1
+    easyrsa_makes "$dir/without-alice.pem"
+    out=$(maintain --renew); rc_is 'a CRL without a revoked client is a failure' 1 "$?"
+    has 'found before it is published' 'Generated CRL invalid/incomplete; publication blocked.' "$out"
+}
+
+test_a_revocation_says_at_which_step_it_stopped() {
+    # generate_and_publish_crl and revoke_and_publish: a step that fails is named by that step, and what comes after it
+    # does not run.
+    local out partial dir=$E/steps
+    mkdir -p "$dir"
+    cp "$CRL" "$E/crl.keep"
+    out=$(FAIL_GENCRL=1 manager_run 'generate_and_publish_crl'); rc_is 'a CRL that was not made' 1 "$?"
+    has 'is named' 'CRL generation failed; the previous CRL stays active.' "$out"
+    out=$(manager_run 'generate_and_publish_crl ABCDEF'); rc_is 'a CRL without the client just revoked' 1 "$?"
+    has 'is named too' 'The new CRL omits this client; it was not published.' "$out"
+    ok_if 'neither is published' cmp -s "$CRL" "$E/crl.keep"
+
+    out=$(manager_run 'run_easyrsa() { return 1; }; generate_and_publish_crl() { echo "published $1"; }; revoke_and_publish alice 02'); rc_is 'Easy-RSA refuses the revocation' 1 "$?"
+    has 'and that is said' 'Easy-RSA revoke failed.' "$out"
+    lacks 'no CRL is made' 'published' "$out"
+    out=$(manager_run 'run_easyrsa() { return 0; }; generate_and_publish_crl() { echo "published $1"; }; revoke_and_publish alice "$2"' "$(serial_of "$PKI/issued/alice.crt")"); rc_is 'Easy-RSA says done and the database does not' 1 "$?"
+    has 'and that is said too' 'The CA index did not mark the certificate revoked.' "$out"
+    lacks 'no CRL is made then either' 'published' "$out"
+    out=$(manager_run 'run_easyrsa() { return 0; }; index_state_of_serial() { echo R; }; generate_and_publish_crl() { echo "published $1"; }; revoke_and_publish alice 02'); rc_is 'a revocation' 0 "$?"
+    has 'asks for a CRL that lists the client' 'published 02' "$out"
+    partial=$(manager_run 'echo "$ACT_PARTIAL"')
+    out=$(manager_run 'run_easyrsa() { return 0; }; index_state_of_serial() { echo R; }; generate_and_publish_crl() { return 1; }; revoke_and_publish alice 02'); rc_is 'revoked in the CA only is done in part' "$partial" "$?"
+    has 'and never called blocked' 'OpenVPN can still accept it' "$out"
+
+    crl_of "$dir/without-alice.pem"
+    easyrsa revoke alice >/dev/null 2>&1
+    easyrsa_makes "$dir/without-alice.pem"
+    out=$(manager_run 'generate_and_publish_crl'); rc_is 'a CRL that misses a revoked client' 1 "$?"
+    has 'is found before it is published' 'The new CRL is invalid or incomplete; it was not published.' "$out"
+}
+
+test_the_repair_goes_by_the_crl_and_the_database() {
+    local out partial expired=$E/expired.pem
+    crl_of "$expired" -crl_lastupdate 20200101000000Z -crl_nextupdate 20200201000000Z
+    # No client is revoked, so nothing is pending: only the check of the CRL can find it.
+    cp "$expired" "$CRL"
+    out=$(mgr repair-crl); rc_is 'an expired CRL is repaired' 0 "$?"
+    has 'and that is said' 'The CRL is repaired.' "$out"
+    out=$(maintain --check); rc_is 'it is healthy again' 0 "$?"
+
+    cp "$CRL" "$E/crl.keep"
+    out=$(manager_run 'revocation_pending_names() { return 1; }; act_repair_crl'); rc_is 'a database that cannot be read ends the repair' 1 "$?"
+    has 'and that is said too' 'Could not read the CA index.' "$out"
+    ok_if 'the CRL stays' cmp -s "$CRL" "$E/crl.keep"
+
+    partial=$(manager_run 'echo "$ACT_PARTIAL"')
+    cp "$expired" "$CRL"
+    out=$(manager_run 'finish_revoked_shares() { return 1; }; act_repair_crl'); rc_is 'a link that could not be deleted leaves it done in part' "$partial" "$?"
+    out=$(maintain --check); rc_is 'the CRL is repaired all the same' 0 "$?"
+}
+
 test_index_rollback_cannot_unrevoke() {
     local out rc serial
     snapshot_index

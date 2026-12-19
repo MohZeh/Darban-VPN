@@ -391,6 +391,45 @@ func TestCheckCRL(t *testing.T) {
 	}
 }
 
+// #141: what the planted faults showed no test to judge: the moment a certificate ends, a date that cannot be read, and a
+// CRL that is one by its name only.
+func TestCheckCRLAtItsEdges(t *testing.T) {
+	ends := func(at int64) string { return time.Unix(at, 0).UTC().Format("060102150405Z") }
+	p := newPKI(t)
+	p.row("V", "291231235959Z", "10", "/CN=server")
+	p.row("R", ends(now), "11", "/CN=ends-now")
+	p.row("R", ends(now+1), "12", "/CN=ends-in-a-second")
+	p.row("E", ends(now), "13", "/CN=expired-now")
+	p.row("E", ends(now+1), "14", "/CN=not-expired")
+	p.row("V", "bad", "15", "/CN=no-date")
+	idx := p.index()
+	check := func(want string, serials ...int64) {
+		t.Helper()
+		err := CheckCRL(idx, Options{PKI: p.dir, Now: now, ServerSerial: "10", CRL: p.crl(serials...)})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.HasPrefix(err.Error(), want)) {
+			t.Errorf("CRL %x: got %v, want %q", serials, err, want)
+		}
+	}
+	const unknown = "CRL revokes serial(s) the CA database does not: "
+	check("", 0x12)
+	check("CRL is missing revoked CA serial: 12", 0x11)
+	check("", 0x12, 0x13)
+	check(unknown+"14. ", 0x12, 0x14)
+	check(unknown+"15. ", 0x12, 0x15)
+	check(unknown+"0. ", 0x12, 0)
+	check("Malformed serial in CRL.", 0x12, -5)
+
+	o := Options{PKI: p.dir, Now: now, ServerSerial: "not a serial", CRL: p.crl(0x12)}
+	if err := CheckCRL(idx, o); err == nil || err.Error() != "Cannot read the server certificate from server.conf." {
+		t.Errorf("a server serial that is none: %v", err)
+	}
+	o.ServerSerial = "10"
+	p.write("crl.pem", string(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: []byte("not der")})))
+	if err := CheckCRL(idx, o); err == nil || err.Error() != "Could not read the serials of the CRL." {
+		t.Errorf("a CRL that does not parse: %v", err)
+	}
+}
+
 func TestReadCert(t *testing.T) {
 	p := newPKI(t)
 	p.issue("a", 0x0ABC, x509.ExtKeyUsageClientAuth)

@@ -2,9 +2,12 @@ package certcheck
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -613,5 +616,125 @@ func TestACRLOfVersionOne(t *testing.T) {
 	forged := write(t, dir, "forged.pem", pem.EncodeToMemory(block))
 	if rc, got, _ := call(t, "", "crl", "--file", forged, "--ca", write(t, dir, "ca2.crt", ca.pem)); rc == 0 && !strings.HasSuffix(got["crl"][0], "	bad") {
 		t.Fatalf("a changed signature: %q", got["crl"])
+	}
+}
+
+// parsed reads a CRL a test made.
+func parsed(t *testing.T, crl []byte) *crlData {
+	t.Helper()
+	block, _ := pem.Decode(crl)
+	list, err := parseCRL(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+// #141: every algorithm of the table verifies a CRL. One that is missing makes a good CRL a bad one.
+func TestEveryAlgorithmOfTheTableVerifies(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey := newKey(t)
+	signers := map[x509.SignatureAlgorithm]crypto.Signer{
+		x509.ECDSAWithSHA256: ecKey, x509.ECDSAWithSHA384: ecKey, x509.ECDSAWithSHA512: ecKey,
+		x509.SHA256WithRSA: rsaKey, x509.SHA384WithRSA: rsaKey, x509.SHA512WithRSA: rsaKey, x509.PureEd25519: edKey,
+	}
+	for algorithm, key := range signers {
+		template := &x509.Certificate{
+			SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "TestCA"}, NotBefore: epochNow.Add(-time.Hour), NotAfter: epochNow.Add(time.Hour),
+			IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCRLSign,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ca, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := &x509.RevocationList{Number: big.NewInt(1), ThisUpdate: epochNow, NextUpdate: epochNow.Add(time.Hour), SignatureAlgorithm: algorithm}
+		if der, err = x509.CreateRevocationList(rand.Reader, list, ca, key); err != nil {
+			t.Fatal(err)
+		}
+		if !parsed(t, pemOf(t, "X509 CRL", der)).signedBy(ca) {
+			t.Errorf("a CRL signed with %v is not verified", algorithm)
+		}
+	}
+	if len(signers) != len(signatureAlgorithms) {
+		t.Errorf("%d algorithms are tested and the table has %d", len(signers), len(signatureAlgorithms))
+	}
+}
+
+// #141: the key is right in every case here. What differs is whether the certificate may sign a CRL.
+func TestOnlyACAThatMaySignCRLs(t *testing.T) {
+	ca := newCA(t, "TestCA")
+	list := parsed(t, makeCRL(t, ca, epochNow, epochNow.Add(time.Hour)))
+	for _, c := range []struct {
+		name   string
+		change func(*x509.Certificate)
+		want   bool
+	}{
+		{"a CA", func(*x509.Certificate) {}, true},
+		{"one that only signs CRLs", func(c *x509.Certificate) { c.KeyUsage = x509.KeyUsageCRLSign }, true},
+		{"one that says nothing of its key", func(c *x509.Certificate) { c.KeyUsage = 0 }, true},
+		{"one that signs only certificates", func(c *x509.Certificate) { c.KeyUsage = x509.KeyUsageCertSign }, false},
+		{"one that signs only data", func(c *x509.Certificate) { c.KeyUsage = x509.KeyUsageDigitalSignature }, false},
+		{"a certificate that is no CA", func(c *x509.Certificate) { c.IsCA = false }, false},
+		{"one that does not say whether it is a CA", func(c *x509.Certificate) { c.BasicConstraintsValid, c.IsCA = false, false }, false},
+		{"one of version 1, which cannot say it", func(c *x509.Certificate) { c.Version, c.BasicConstraintsValid, c.IsCA = 1, false, false }, true},
+	} {
+		changed := *ca.cert
+		c.change(&changed)
+		if got := list.signedBy(&changed); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+	// The algorithm the signature names is not the one that was signed.
+	list.file.TBS.Algorithm.Algorithm = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 3}
+	if list.signedBy(ca.cert) {
+		t.Error("a CRL that names two algorithms is verified")
+	}
+}
+
+// #141: a CRL with something wrong in its structure is an error, never a shorter list.
+func TestParseCRLRefusesAWrongStructure(t *testing.T) {
+	ca := newCA(t, "TestCA")
+	der := func(change func(*listFile)) []byte {
+		t.Helper()
+		file := parsed(t, makeCRL(t, ca, epochNow, epochNow.Add(time.Hour), 0x0B)).file
+		file.TBS.Raw = nil
+		change(&file)
+		data, err := asn1.Marshal(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	first := func(serial int64) func(*listFile) {
+		return func(f *listFile) { f.TBS.Revoked[0].Serial = big.NewInt(serial) }
+	}
+	for _, c := range []struct {
+		name, want string
+		data       []byte
+	}{
+		{"as it is", "", der(func(*listFile) {})},
+		{"the serial 0", "", der(first(0))},
+		{"a negative serial", "a serial in the CRL is malformed", der(first(-5))},
+		{"a version that does not exist", "unsupported CRL version", der(func(f *listFile) { f.TBS.Version = 2 })},
+		{"a byte after the end", "trailing data after the CRL", append(der(func(*listFile) {}), 0)},
+	} {
+		list, err := parseCRL(c.data)
+		switch {
+		case c.want == "" && (err != nil || len(list.serials) != 1):
+			t.Errorf("%s: %v", c.name, err)
+		case c.want != "" && (err == nil || err.Error() != c.want || list != nil):
+			t.Errorf("%s: %v", c.name, err)
+		}
 	}
 }
