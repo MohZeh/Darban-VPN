@@ -359,6 +359,10 @@ test_publishing_a_crl_never_half_succeeds() {
     has 'found by reading it again' 'Published CRL failed post-publication verification.' "$out"
 }
 
+# Publishes a CRL of 90 days, so that a new one always differs from it: the real Easy-RSA gives a CRL no number and
+# signs with RSA, so two made in one second with the same end are the same bytes.
+publish_90_days() { crl_of "$CRL" -crldays 90; cp "$CRL" "$E/crl.keep"; }
+
 # From here Easy-RSA makes the CRL that is in this file, whatever the database says.
 easyrsa_makes() {
     cp "$1" "$E/planned.pem"
@@ -371,8 +375,8 @@ easyrsa_again() { mv "$E/bin/easyrsa.real" "$E/bin/easyrsa"; }
 test_the_daily_check_renews_60_days_ahead() {
     local out dir=$E/renew
     mkdir -p "$dir"
-    cp "$CRL" "$E/crl.keep"
-    out=$(maintain --check); rc_is 'a CRL with half a year left passes' 0 "$?"
+    publish_90_days
+    out=$(maintain --check); rc_is 'a CRL with 90 days left passes' 0 "$?"
     lacks 'without a warning' 'WARNING' "$out"
     out=$(maintain --auto); rc_is 'the timer has nothing to do' 0 "$?"
     has 'and says so' 'renewal is not due' "$out"
@@ -408,7 +412,7 @@ test_a_revocation_says_at_which_step_it_stopped() {
     # does not run.
     local out partial dir=$E/steps
     mkdir -p "$dir"
-    cp "$CRL" "$E/crl.keep"
+    publish_90_days
     out=$(FAIL_GENCRL=1 manager_run 'generate_and_publish_crl'); rc_is 'a CRL that was not made' 1 "$?"
     has 'is named' 'CRL generation failed; the previous CRL stays active.' "$out"
     out=$(manager_run 'generate_and_publish_crl ABCDEF'); rc_is 'a CRL without the client just revoked' 1 "$?"
@@ -443,7 +447,7 @@ test_the_repair_goes_by_the_crl_and_the_database() {
     has 'and that is said' 'The CRL is repaired.' "$out"
     out=$(maintain --check); rc_is 'it is healthy again' 0 "$?"
 
-    cp "$CRL" "$E/crl.keep"
+    publish_90_days
     out=$(manager_run 'revocation_pending_names() { return 1; }; act_repair_crl'); rc_is 'a database that cannot be read ends the repair' 1 "$?"
     has 'and that is said too' 'Could not read the CA index.' "$out"
     ok_if 'the CRL stays' cmp -s "$CRL" "$E/crl.keep"

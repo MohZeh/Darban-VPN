@@ -520,7 +520,10 @@ jobs:
       - name: Build darban-core
         run: bash scripts/build-core.sh
       - name: A test must fail for each planted fault
-        run: go run ./tests/mutation
+        run: |
+          # setup-go marks each line of the compiler as an error. A fault the compiler refuses is none: it is not counted.
+          echo '::remove-matcher owner=go::'
+          go run ./tests/mutation
 
   # A real virtual machine, so a real reboot. Not on every push: it takes several minutes.
   reboot:
