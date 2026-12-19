@@ -274,6 +274,16 @@ home_copy_report() {
     while IFS= read -r path; do [[ -z $path ]] || warn "$path changed since this tool made it, so it was kept. Diagnostics name it until it is deleted."; done <<<"$HC_KEPT"
     HC_DONE='' HC_KEPT=''
 }
+home_copy_write() {
+    # home_copy_write <kept file> <home> <name> <uid> <gid>: the copy, written by darban-core only through the open
+    # folder and only as a new file. 3: no folder of that user's own; 4: the name is taken; what fails after the file
+    # was made removes it.
+    (
+        # For the tests: a real limit on the size of a file, so the write itself fails.
+        if [[ ${DARBAN_TEST_COPY_FAIL:-} == write ]]; then ulimit -f 1; fi
+        exec "$DARBAN_CORE" home-copy --from "$1" --home "$2" --name "$3" --uid "$4" --gid "$5" 2>/dev/null
+    )
+}
 prepare_download_copy() {
     # prepare_download_copy <kept file>: under the CA lock. For another SSH user, its copy in that user's home, made
     # once for each share and user, never over a file already there. Sets DOWNLOAD_FILE to it.
@@ -297,11 +307,11 @@ prepare_download_copy() {
     # This share has its copy in this home already: the same file serves again.
     if target=$(home_copy_of_share "$SR_ID" "$home"); then DOWNLOAD_FILE=$target; return 0; fi
     target=$home/$name.ovpn
-    rc=0; python3 -I -c "$HOME_COPY_PY" "$file" "$home" "${target##*/}" "$uid" "$gid" 2>/dev/null || rc=$?
+    rc=0; home_copy_write "$file" "$home" "${target##*/}" "$uid" "$gid" || rc=$?
     if (( rc == 4 )); then
         # A file of that name that is not this share's copy stays as it is.
         target=$home/$name-${SR_ID:0:8}.ovpn
-        rc=0; python3 -I -c "$HOME_COPY_PY" "$file" "$home" "${target##*/}" "$uid" "$gid" 2>/dev/null || rc=$?
+        rc=0; home_copy_write "$file" "$home" "${target##*/}" "$uid" "$gid" || rc=$?
         if (( rc == 0 )); then warn "$home/$name.ovpn is not a copy this tool made for this share, so it was left as it is. The copy is $target."; fi
     fi
     if (( rc == 3 )); then warn "The home of $DOWNLOAD_SSH_USER, $home, is a link or not its own, so no copy was made."; return 0; fi
@@ -636,9 +646,8 @@ finish_revoked_shares() {
     return "$rc"
 }
 prepare_link() {
-    # Everything a link needs before the questions about it: python, the address, a port and a certificate.
+    # Everything a link needs before the questions about it: the address, a port and a certificate.
     local host
-    command -v python3 >/dev/null || { fail 'python3 is needed for temporary links. Install it: apt install python3'; return 1; }
     host=$(domain)
     [[ -n $host ]] && valid_endpoint "$host" || { warn "Set the server address first: Settings $S_CRUMB 1."; return 1; }
     choose_link_port || return 1

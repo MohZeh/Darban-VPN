@@ -18,6 +18,7 @@
 //	darban-core users migrate|list|get|create|rename|set-*|profile-*|plan-* [options]
 //	darban-core auth login|setup|session|logout|sessions|...|bans|unban --dir DIR [options] < JSON
 //	darban-core programs list|get|add|set-access|new-key|disable|enable|remove [options]
+//	darban-core home-copy --from FILE --home DIR --name NAME --uid N --gid N
 //	darban-core api [--socket] [options] < JSON
 package main
 
@@ -42,6 +43,7 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/clijson"
 	"github.com/MohZeh/Darban-VPN/internal/eventlog"
 	"github.com/MohZeh/Darban-VPN/internal/geo"
+	"github.com/MohZeh/Darban-VPN/internal/homecopy"
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/jobs"
 	"github.com/MohZeh/Darban-VPN/internal/ledger"
@@ -70,6 +72,7 @@ const usage = `Usage:
   darban-core users COMMAND [options]
   darban-core auth VERB --dir DIR [options] < JSON
   darban-core programs COMMAND [options]
+  darban-core home-copy [options]
   darban-core api [--socket] [options] < JSON
 
 Views of the CA database (index.txt), its certificates and the CRL, as records for the manager:
@@ -109,7 +112,7 @@ of an action and writes its result as JSON. Both fail, and write nothing, on a r
 
 json turns the records of an action (lib/darban/core.sh, record) on standard input into a JSON array, one object a
 record. A record of a kind it does not know, or with the wrong number of fields, fails it, and nothing is written.
-` + geo.Usage + linkd.Usage + mgmt.Usage + backup.Usage + ledger.Usage + cafile.Usage + certcheck.Usage + identity.Usage + users.Usage + eventlog.Usage + auth.Usage + programs.Usage + jobs.Usage + settings.Usage
+` + geo.Usage + linkd.Usage + mgmt.Usage + backup.Usage + ledger.Usage + cafile.Usage + certcheck.Usage + identity.Usage + users.Usage + eventlog.Usage + auth.Usage + programs.Usage + jobs.Usage + settings.Usage + homecopy.Usage
 
 // stdin is where --online -, json, ledger events, a certificate for cert info and a password for persons read.
 var stdin io.Reader = os.Stdin
@@ -169,6 +172,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return users.Run(args[1:], stdout, stderr)
 	case "eventlog":
 		return eventlog.Run(args[1:], stdout, stderr)
+	case "home-copy":
+		return homecopy.Run(args[1:], stdout, stderr)
 	case "job":
 		return jobs.Run(args[1:], stdin, stdout, stderr)
 	case "config":
