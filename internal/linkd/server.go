@@ -14,8 +14,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	"github.com/MohZeh/Darban-VPN/internal/mgmt"
 )
 
 const (
@@ -39,12 +37,10 @@ var pathRE = regexp.MustCompile(`^/l/([0-9a-f]{64})(/file)?$`)
 type options struct {
 	dir, cert, key, host string
 	port                 int
-	serverConf           string
 	idleExit             int
 	bind                 string
 	portShareDir         string
 	interval             time.Duration
-	eventScript          string
 	certCheck            time.Duration
 	deadline             time.Duration
 }
@@ -62,7 +58,6 @@ type server struct {
 	listener net.Listener
 	// With port-share: the folder of OpenVPN's files, which give the real address of a connection it hands over.
 	portShareDir string
-	mgmt         *mgmt.Endpoint
 	serving      string
 	out          io.Writer
 

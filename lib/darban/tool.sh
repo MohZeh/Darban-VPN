@@ -411,7 +411,7 @@ act_restore_previous() {
     # ACT_PARTIAL: it is back, but the link service that ran did not come back, and the folder is kept for it.
     # PREVIOUS_STOPPED is 1 when it returns 1 and did not finish: files may have been replaced.
     # Records: restored_version <version>, or partial links <version> <what failed>.
-    local newest=$1 version=$2 without_events=$3 core_new='' links_back=1
+    local newest=$1 version=$2 without_events=$3 core_new='' links_back=1 links_ran=0
     PREVIOUS_STOPPED=0
     [[ -f $newest/sbin/darban ]] || { warn "$newest holds no version of this tool."; return "$ACT_NOT_FOUND"; }
     ca_lock || return 1
@@ -461,7 +461,16 @@ act_restore_previous() {
     # A link service that runs goes on with the program of the version restored, which serves the same link files. It
     # must be running again afterwards: a restart that failed, or one whose service stopped at once, is a result of its
     # own, and the stored copy stays (N30-09).
-    if systemctl is-active --quiet darban-links.service 2>/dev/null; then
+    if systemctl is-active --quiet darban-links.service 2>/dev/null; then links_ran=1; fi
+    # A version whose link service runs as root, without the right to read what is not root's, gets the link files as it
+    # keeps them, and this one's user and group go: an uninstall of that version would not know them.
+    if [[ -e $UNIT_DIR/darban-links.service ]] && ! grep -qx "User=$DARBAN_LINK_NAME" "$UNIT_DIR/darban-links.service"; then
+        if (( links_ran )); then systemctl stop darban-links.service >/dev/null 2>&1 || true; fi
+        darban_link_files_back || warn "The link files could not all be given back to root, so some open links may stop working. Make them again (menu 5)."
+        if darban_link_account_remove; then audit "the link service runs as root again on an older version; the account $DARBAN_LINK_NAME was removed"
+        else warn "The account or the group $DARBAN_LINK_NAME could not be removed. See: getent passwd $DARBAN_LINK_NAME; getent group $DARBAN_LINK_NAME"; fi
+    fi
+    if (( links_ran )); then
         if ! systemctl restart darban-links.service >/dev/null 2>&1; then
             links_back=0
         else

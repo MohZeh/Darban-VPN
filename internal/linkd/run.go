@@ -18,8 +18,6 @@ import (
 	"strconv"
 	"syscall"
 	"time"
-
-	"github.com/MohZeh/Darban-VPN/internal/mgmt"
 )
 
 var errUsage = errors.New("usage")
@@ -39,13 +37,11 @@ func (s seconds) Set(v string) error {
 
 func parseOptions(args []string) (options, error) {
 	o := options{
-		serverConf:  "/etc/openvpn/server/server.conf",
-		idleExit:    60,
-		bind:        "0.0.0.0",
-		interval:    10 * time.Second,
-		eventScript: "/usr/local/libexec/darban-ovpn-event",
-		certCheck:   time.Minute,
-		deadline:    20 * time.Second,
+		idleExit:  60,
+		bind:      "0.0.0.0",
+		interval:  10 * time.Second,
+		certCheck: time.Minute,
+		deadline:  20 * time.Second,
 	}
 	flags := flag.NewFlagSet("linkd", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -55,13 +51,11 @@ func parseOptions(args []string) (options, error) {
 	// The address in the links. The pages use relative paths, so it is only accepted, for the service's command line.
 	flags.StringVar(&o.host, "host", "", "")
 	flags.IntVar(&o.port, "port", -1, "")
-	flags.StringVar(&o.serverConf, "server-conf", o.serverConf, "")
 	// 0: never ends by itself, while port-share sends the TCP port of OpenVPN here.
 	flags.IntVar(&o.idleExit, "idle-exit", o.idleExit, "")
 	flags.StringVar(&o.bind, "bind", o.bind, "")
 	flags.StringVar(&o.portShareDir, "port-share-dir", "", "")
 	flags.Var(seconds{&o.interval}, "interval", "")
-	flags.StringVar(&o.eventScript, "event-script", o.eventScript, "")
 	flags.Var(seconds{&o.certCheck}, "cert-check", "")
 	flags.Var(seconds{&o.deadline}, "deadline", "")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
@@ -99,14 +93,11 @@ func start(o options, out io.Writer) (*server, error) {
 		return nil, fmt.Errorf("the certificate for the links does not load: %w", err)
 	}
 	s.tls = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: s.certs.get}
-	if !eventsOn(o.serverConf, o.eventScript) {
-		s.mgmt = mgmt.FromConf(o.serverConf)
-	}
 	return s, nil
 }
 
-// watch removes what expired, ends links whose client connected, checks the certificate's files, and ends the
-// service once no link is left for --idle-exit seconds.
+// watch removes what expired, checks the certificate's files, and ends the service once no link is left for
+// --idle-exit seconds. A link whose client connected is darban's to end: it sees the connections, this service not.
 func (s *server) watch() {
 	var idleSince, checked time.Time
 	ticker := time.NewTicker(s.opts.interval)
@@ -129,15 +120,6 @@ func (s *server) watch() {
 		switch {
 		case remaining > 0:
 			idleSince = time.Time{}
-			if connected := connectedClients(s.mgmt, 3*time.Second); len(connected) > 0 {
-				ended, err := s.store.EndConnected(connected)
-				if err != nil {
-					s.logf("link files not reachable: %s", describe(err))
-				}
-				for _, name := range ended {
-					s.logf("link ended: %s connected", name)
-				}
-			}
 		case idleSince.IsZero():
 			idleSince = time.Now()
 		case s.opts.idleExit > 0 && time.Since(idleSince) >= time.Duration(s.opts.idleExit)*time.Second:
@@ -174,7 +156,7 @@ func (s *server) reloadOnHangup(marker string) {
 		}
 	}()
 	// darban reloads only a process that says it can: an older one would end on SIGHUP.
-	os.WriteFile(marker, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+	placeFile(marker, strconv.Itoa(os.Getpid())+"\n")
 }
 
 // sayServing writes .serving: this process, and the program it runs, so darban counts on it only while that program
@@ -193,7 +175,7 @@ func (s *server) sayServing() {
 		return
 	}
 	sum := sha256.Sum256(data)
-	os.WriteFile(s.serving, []byte(fmt.Sprintf("%d\n%s\n%s\n", os.Getpid(), hex.EncodeToString(sum[:]), source)), 0o600)
+	placeFile(s.serving, fmt.Sprintf("%d\n%s\n%s\n", os.Getpid(), hex.EncodeToString(sum[:]), source))
 }
 
 // Run runs "darban-core linkd" until no link is left, and returns the exit status.

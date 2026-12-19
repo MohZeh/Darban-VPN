@@ -718,6 +718,16 @@ make_self_signed_cert() {
 # key of another, and the pair used before a change is still whole and can be put back.
 # A change takes the CA lock. A session marks the pairs it still needs in hold.<pid>, so another session cleaning
 # up never deletes them.
+link_pairs_dir() {
+    # The folders of the pairs: the link service, in the group darban-link, passes through them to the pair in use.
+    install -d -o root -g "$DARBAN_LINK_NAME" -m 750 "$LINK_PAIRS" "$LINK_PAIRS/pairs"
+}
+link_pair_grant() {
+    # link_pair_grant <id>: the link service reads this certificate and its key, and nothing else beside them.
+    local dir=$LINK_PAIRS/pairs/$1
+    link_pairs_dir && chgrp -- "$DARBAN_LINK_NAME" "$dir" "$dir/fullchain.pem" "$dir/privkey.pem" \
+        && chmod 640 -- "$dir/fullchain.pem" "$dir/privkey.pem" && chmod 750 -- "$dir"
+}
 link_pair_layout() {
     [[ $(readlink "$LINK_CERT" 2>/dev/null) == link-cert/current/fullchain.pem \
         && $(readlink "$LINK_KEY" 2>/dev/null) == link-cert/current/privkey.pem ]]
@@ -748,7 +758,7 @@ with_link_lock() {
 }
 link_pair_hold() {
     # link_pair_hold <id>...: this session needs these pairs until link_pair_settle.
-    install -d -m 700 "$LINK_PAIRS" || return 1
+    link_pairs_dir || return 1
     printf '%s\n' "$@" >>"$LINK_PAIRS/hold.$$"
 }
 link_pair_waits() {
@@ -788,6 +798,7 @@ link_pair_name() {
 link_pair_switch() {
     # link_pair_switch <id>: one rename puts the pair in use. The names the link service opens point through it.
     local temp=$LINK_PAIRS/.current.new
+    link_pair_grant "$1" || return 1
     # The last moment a pair from before this version still says where the owner's own files are.
     link_own_fill || true
     rm -f -- "$temp"
@@ -807,7 +818,7 @@ link_pair_discard() {
 }
 link_pair_new() {
     # An empty folder for a pair, which nothing uses until link_pair_switch.
-    install -d -m 700 "$LINK_PAIRS" "$LINK_PAIRS/pairs" || return 1
+    link_pairs_dir || return 1
     mktemp -d "$LINK_PAIRS/pairs/XXXXXXXX"
 }
 link_pair_copy() {
@@ -917,7 +928,7 @@ link_own_source() {
 link_own_write() {
     # link_own_write <two lines>: remembered, whole, by one rename.
     local temp
-    install -d -m 700 "$LINK_PAIRS" || return 1
+    link_pairs_dir || return 1
     temp=$(mktemp "$LINK_PAIRS/.own.XXXXXXXX") || return 1
     if chmod 600 "$temp" && printf '%s\n' "$1" >"$temp" && sync && mv -f -- "$temp" "$LINK_OWN_FILE"; then return 0; fi
     rm -f -- "$temp"
@@ -1189,7 +1200,7 @@ link_refresh_defer() {
     # A renewal that cannot be taken now, because a change of settings waits or another operation holds the lock, leaves
     # this mark, on disk, so it is never lost: certbot runs its hook once. The end of the change takes it, and the
     # five-minute check (darban sweep) tries as long as the mark is there.
-    if ! { install -d -m 700 "$LINK_PAIRS" && printf '%s\n' "$EPOCHREALTIME" >"$LINK_REFRESH_DUE" && sync; }; then
+    if ! { link_pairs_dir && printf '%s\n' "$EPOCHREALTIME" >"$LINK_REFRESH_DUE" && sync; }; then
         warn 'The renewed link certificate could not be marked for later. Once no change waits: sudo darban reload-links'
         return 1
     fi
@@ -1236,7 +1247,7 @@ reload_links_locked() {
         elif link_service_reloadable; then
             systemctl reload darban-links.service || rc=1
         else
-            systemctl restart darban-links.service || rc=1
+            link_service_restart || rc=1
         fi
     fi
     link_pair_settle || true

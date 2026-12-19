@@ -718,7 +718,7 @@ test_links_and_files() {
     has 'a file is deleted after asking' "Deleted: $E/clients/$(cn_of bob).ovpn" "$out"
     ok_if 'it is gone' test ! -e "$E/clients/$(cn_of bob).ovpn"
     has 'a link is cancelled' 'Link for "alice" cancelled.' "$(menu '6\n1\n2\n0\n')"
-    ok_if 'with its saved address' test -z "$(find "$E/links" -name '*.url')"
+    ok_if 'with its saved address' test -z "$(find "$E/link-urls" -type f)"
     has 'then the list is empty' 'No open links and no files on the server' "$(menu '6\n0\n')"
     stop_links_stub
 }
@@ -2602,7 +2602,7 @@ if [[ " \$* " == *" restart darban-links.service "* ]]; then
         for (( try = 0; try < 50; try++ )); do kill -0 "\$old" 2>/dev/null || break; sleep 0.1; done
     fi
     source "$E/cfg/links.env"
-    "$E/lib/darban-core" linkd --dir "$E/links" --cert "$E/cfg/link-cert.pem" --key "$E/cfg/link-key.pem" --host "\$LINK_HOST" --port "\$LINK_PORT" --server-conf "$SERVER_CONF" --event-script "$E/libexec/darban-ovpn-event" --interval 0.2 --idle-exit 1 >>"$E/links.log" 2>&1 </dev/null &
+    "$E/lib/darban-core" linkd --dir "$E/links" --cert "$E/cfg/link-cert.pem" --key "$E/cfg/link-key.pem" --host "\$LINK_HOST" --port "\$LINK_PORT" --interval 0.2 --idle-exit 1 >>"$E/links.log" 2>&1 </dev/null &
     echo \$! > "$LINKS_PIDFILE"
     exit 0
 fi
@@ -2768,7 +2768,8 @@ PY
 }
 
 test_link_ends_at_the_first_connection() {
-    local url meta created attempt out
+    # Without connection events: the five-minute check asks the management interface. The link service never does.
+    local url meta created out
     link_mgmt_server
     start_links_stub
     out=$(menu '5\nalice\n1\n1\n0\n')
@@ -2779,16 +2780,16 @@ test_link_ends_at_the_first_connection() {
     created=$(awk -F= '$1=="created" {print $2}' "$meta")
     printf 'TITLE\tOpenVPN\nCLIENT_LIST\talice\t198.51.100.7:1\t10.8.0.2\t\t1\t1\tthen\t%s\tUNDEF\t0\t0\tAES-256-GCM\nCLIENT_LIST\tbob\t198.51.100.8:1\t10.8.0.3\t\t1\t1\tnow\t%s\tUNDEF\t1\t1\tAES-256-GCM\nEND\n' \
         "$(( created - 100 ))" "$(( created + 5 ))" > "$E/mgmt-status"
-    sleep 1
+    mgr sweep >/dev/null
     [[ $(web -o /dev/null -w '%{http_code}' "$url") == 200 ]]; rc_is 'a session from before the link, or another client, does not end it' 0 "$?"
     printf 'TITLE\tOpenVPN\nCLIENT_LIST\talice\t198.51.100.7:1\t10.8.0.2\t\t1\t1\tnow\t%s\tUNDEF\t0\t0\tAES-256-GCM\nEND\n' "$(( created + 1 ))" > "$E/mgmt-status"
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
-        [[ $(web -o /dev/null -w '%{http_code}' "$url") == 410 ]] && break
-        sleep 0.3
-    done
-    [[ $(web -o /dev/null -w '%{http_code}' "$url/file") == 410 ]]; rc_is 'the first connection ends the link' 0 "$?"
+    sleep 1
+    [[ $(web -o /dev/null -w '%{http_code}' "$url") == 200 ]]; rc_is 'the link service itself looks at no connection' 0 "$?"
+    mgr sweep >/dev/null
+    [[ $(web -o /dev/null -w '%{http_code}' "$url/file") != 200 ]]; rc_is 'the five-minute check ends the link of a client that connected' 0 "$?"
     ok_if 'and leaves no copy of the profile' test -z "$(find "$E/links" -name '*.ovpn')"
-    grep -q 'link ended: alice connected' "$E/links.log"; rc_is 'the end is logged' 0 "$?"
+    ok_if 'nor its address' test -z "$(find "$E/link-urls" -type f)"
+    grep -q 'temporary link ended: alice connected (seen by the five-minute check' "$STUB_LOG"; rc_is 'the end is logged' 0 "$?"
     stop_links_stub
     kill "$MGMT_PID" 2>/dev/null
 }
@@ -5917,7 +5918,7 @@ test_a_share_whose_certificate_is_unknown_is_kept() {
     kother=$(plant_link alice "$dir/other-ca.ovpn")
     kbob=$(plant_link alice "$E/clients/$(cn_of bob).ovpn")
     korphan=$(plant_link alice)
-    echo 'https://example.invalid/l/x' > "$E/links/$korphan.url"
+    mkdir -p "$E/link-urls"; echo 'https://example.invalid/l/x' > "$E/link-urls/$korphan.url"
     krevoked=$(plant_link alice "$E/alice-1.ovpn")
 
     # A certificate of this CA that expired, then was revoked: it is still known by its serial.
@@ -5951,7 +5952,7 @@ CNF
     rc_is 'the repair finishes' 0 "$rc"
     ok_if 'a link of the revoked certificate goes' test ! -e "$E/links/$krevoked.meta"
     ok_if 'so does one whose certificate expired before it was revoked' test ! -e "$E/links/$kexpired.meta"
-    ok_if 'a link record without its profile goes, with its address' test -z "$(find "$E/links" -name "$korphan.*")"
+    ok_if 'a link record without its profile goes, with its address' test -z "$(find "$E/links" "$E/link-urls" -name "$korphan.*")"
     ok_if 'a damaged certificate stays' test -e "$E/links/$kdamaged.ovpn"
     ok_if 'one from another CA stays' test -e "$E/links/$kother.ovpn"
     ok_if 'one for another name stays' test -e "$E/links/$kbob.ovpn"
@@ -6194,7 +6195,10 @@ test_uninstall_keeps_the_certificate_and_removes_only_this_hook() {
     lacks 'no failure is reported' 'could not remove' "$out"
 
     # Installed again: the next link that uses the certificate gives the hook back. The stand-in link service
-    # is started once per test: a second start would make its systemctl call itself.
+    # is started once per test: a second start would make its systemctl call itself. The install makes the user of the
+    # link service again, which the uninstall took.
+    ok_if 'the uninstall took the user of the link service' test -e "$E/no-link-user" -a ! -e "$E/link-group"
+    rm -f "$E/no-link-user"; echo 989 > "$E/link-group"
     out=$(menu '5\nfirst\n1\n1\n0\n')
     has 'a link is made again' '/l/' "$out"
     grep -qx "renew_hook = $E/sbin/darban reload-links" "$conf"; rc_is 'the hook comes back' 0 "$?"
@@ -6528,8 +6532,8 @@ test_a_connection_event_ends_only_links_made_before_it() {
 }
 
 test_the_link_service_leaves_connections_to_the_events() {
-    # C.7.3: with connection events on, the link service does not read the management interface, so a session it
-    # would have seen ends nothing; the events do.
+    # C.7.3, #140: the link service never reads the management interface, so a session that is there ends nothing until
+    # the events, or the five-minute check, see it.
     local url meta created
     link_mgmt_server
     events_here
@@ -6624,7 +6628,7 @@ test_the_client_list_says_when_each_was_last_seen() {
 
 test_the_link_service_keeps_fields_it_does_not_know() {
     # N17 and T42: a download writes the record back with the fields darban added; and darban knows when connection
-    # events are on. The link service's own rule for the event lines is TestEventsOn in internal/linkd.
+    # events are on.
     local url key before out line missing=''
     start_links_stub
     url=$(new_link alice)
@@ -6638,10 +6642,10 @@ test_the_link_service_keeps_fields_it_does_not_know() {
     while IFS= read -r line; do grep -qxF -- "$line" <<<"$out" || missing+=" $line"; done <<<"$before"
     [[ -z $missing ]]; rc_is "all of them${missing:+, not:$missing}" 0 "$?"
     stop_links_stub
-    rm -f "$E"/links/*.meta "$E"/links/*.ovpn "$E"/links/*.url
+    rm -f "$E"/links/*.meta "$E"/links/*.ovpn "$E"/link-urls/*.url
     cp "$SERVER_CONF" "$E/conf.plain"
     events_here
-    # P05: the same rule as darban's. Anything else leaves the link service watching the management interface.
+    # P05: anything else than the two lines of this tool is no connection events.
     cp "$E/conf.plain" "$SERVER_CONF"; printf 'client-connect %s\n' "$E/libexec/darban-ovpn-event" >> "$SERVER_CONF"
     cp "$E/conf.plain" "$SERVER_CONF"; printf 'client-connect /other/darban-ovpn-event\nclient-disconnect /other/darban-ovpn-event\n' >> "$SERVER_CONF"
     cp "$E/conf.plain" "$SERVER_CONF"; events_here; printf 'client-connect %s\n' "$E/libexec/darban-ovpn-event" >> "$SERVER_CONF"
@@ -6662,6 +6666,7 @@ test_the_five_minute_check() {
     printf 'name=alice\nexpires=1000\ncreated=1\ndownloads=0\n' > "$E/links/expired.meta"; : > "$E/links/expired.ovpn"
     : > "$E/links/left.ovpn"; touch -d '-2 minutes' "$E/links/left.ovpn"
     : > "$E/links/fresh.ovpn"
+    mkdir -p "$E/link-urls"; : > "$E/link-urls/gone.url"; : > "$E/link-urls/later.url"; touch -d '-2 minutes' "$E/link-urls/gone.url" "$E/link-urls/later.url"
     # By the client's ID, as the tool writes a link (#110).
     link_record() {
         local id
@@ -6686,6 +6691,8 @@ test_the_five_minute_check() {
     ok_if 'with its profile' test ! -e "$E/links/expired.ovpn"
     ok_if 'a profile left without its record for a while is gone' test ! -e "$E/links/left.ovpn"
     ok_if 'one just written stays' test -e "$E/links/fresh.ovpn"
+    ok_if 'the address of a link that is gone goes' test ! -e "$E/link-urls/gone.url"
+    ok_if 'and that of one that is there stays' test -e "$E/link-urls/later.url"
     ok_if 'a client connected after its link was made ends it' test ! -e "$E/links/seen.meta"
     ok_if 'but not while the clock has jumped since' test -e "$E/links/jumped.meta"
     ok_if 'nor with a session from before the link' test -e "$E/links/later.meta"
@@ -6696,6 +6703,225 @@ test_the_five_minute_check() {
     ok_if 'what the script left half way is gone' test ! -e "$E/events/tmp/half"
     ok_if 'an entry set aside over a week ago is gone' test ! -e "$E/events/bad/old"
     [[ $(find "$E/events/bad" -mindepth 1 | wc -l) == 100 ]]; rc_is 'at most 100 stay set aside' 0 "$?"
+}
+
+link_lib() { bash -c 'set -uo pipefail; source "$E/lib/common.sh"; "$@"' link_lib "$@" 2>&1; }
+test_the_user_of_the_link_service_is_made_once_and_never_taken_over() {
+    # #140: a fixed system user and group, marked by the GID. One of the same name that this tool did not make stops the
+    # install, is left as it is, and no uninstall removes it.
+    local out
+    : > "$E/no-link-user"; rm -f "$E/link-group"
+    out=$(link_lib darban_link_account_make); rc_is 'it is made' 0 "$?"
+    grep -qx 'darban-link:x:991:990:Darban link service:/nonexistent:/usr/sbin/nologin' "$E/passwd"; rc_is 'with no home and no login shell' 0 "$?"
+    grep -q 'useradd --system --gid darban-link ' "$STUB_LOG"; rc_is 'as a system user' 0 "$?"
+    [[ $(cat "$E/link-group") == 990 ]]; rc_is 'its group is marked by the GID' 0 "$?"
+    : > "$STUB_LOG"
+    link_lib darban_link_account_make >/dev/null; rc_is 'again: it is there' 0 "$?"
+    ! grep -Eq 'useradd|groupadd' "$STUB_LOG"; rc_is 'and nothing is made twice' 0 "$?"
+    link_lib darban_link_account_remove >/dev/null; rc_is 'it goes' 0 "$?"
+    [[ ! -s $E/passwd && ! -s $E/group && ! -e $E/link-group ]]; rc_is 'with its group and its mark' 0 "$?"
+
+    out=$(FAKE_USERADD_FAILS=1 link_lib darban_link_account_make); rc_not0 'a user that cannot be made' "$?"
+    has 'it says so' 'The account darban-link could not be made' "$out"
+    [[ ! -s $E/group && ! -e $E/link-group ]]; rc_is 'leaves no group behind' 0 "$?"
+
+    echo 'darban-link:x:500:alice' > "$E/group"
+    out=$(link_lib darban_link_account_make); rc_not0 'a group of someone else stops it' "$?"
+    has 'it says what to do' 'sudo groupdel darban-link' "$out"
+    link_lib darban_link_account_remove >/dev/null
+    grep -qx 'darban-link:x:500:alice' "$E/group"; rc_is 'and is never removed' 0 "$?"
+    echo 'darban-link:x:500:500::/home/darban-link:/bin/bash' > "$E/passwd"
+    out=$(link_lib darban_link_account_make); rc_not0 'so does an account' "$?"
+    has 'it says what to do too' 'sudo userdel darban-link' "$out"
+    link_lib darban_link_account_remove >/dev/null
+    grep -q '^darban-link:x:500:' "$E/passwd"; rc_is 'which stays as well' 0 "$?"
+}
+
+test_an_update_gives_the_links_to_the_user_of_the_link_service() {
+    # #140: darban links-setup, which an install runs. A link made by the version before opens after it, its address moves
+    # out of the folder the service reads, and the service that ran as root starts again as its user.
+    local url key out
+    export DARBAN_LINKS_SETTLE=0
+    start_links_stub
+    url=$(new_link alice)
+    key=$(printf '%s' "${url##*/}" | sha256sum | awk '{print $1}')
+    # As the version before kept them.
+    mv "$E/link-urls/$key.url" "$E/links/$key.url"; rm -rf "$E/link-urls"
+    chmod 600 "$E/links/$key".*; chmod 700 "$E/links" "$E/cfg" "$E/cfg/link-cert" "$E/cfg/link-cert/pairs"
+    mkdir -p "$E/tmpfiles" "$E/run/darban-port-share"
+    printf '# Darban OVPN\nd %s 2750 nobody root -\nd %s %s root root -\n' "$E/run/darban-port-share" "$E/links" 0700 > "$E/tmpfiles/darban-port-share.conf"
+    : > "$STUB_LOG"
+    out=$(mgr links-setup); rc_is 'it succeeds' 0 "$?"
+    ok_if 'the address is in its own folder' test -s "$E/link-urls/$key.url" -a ! -e "$E/links/$key.url"
+    [[ $(stat -c %a "$E/link-urls") == 700 && $(stat -c %a "$E/link-urls/$key.url") == 600 ]]; rc_is 'for root alone' 0 "$?"
+    [[ $(stat -c %a "$E/links") == 2770 && $(stat -c %a "$E/links/$key.meta") == 640 && $(stat -c %a "$E/links/$key.ovpn") == 640 ]]
+    rc_is 'the link files are the group'"'"'s' 0 "$?"
+    [[ $(stat -c %a "$E/cfg") == 711 && $(stat -Lc %a "$E/cfg/link-cert/current") == 750 && $(stat -Lc %a "$E/cfg/link-key.pem") == 640 ]]
+    rc_is 'and so is the key of the certificate' 0 "$?"
+    grep -qx "d $E/run/darban-port-share 2750 nobody darban-link -" "$E/tmpfiles/darban-port-share.conf" \
+        && grep -qx "d $E/links 2770 root darban-link -" "$E/tmpfiles/darban-port-share.conf"
+    rc_is 'the rule of port-share names the group' 0 "$?"
+    grep -q 'systemctl restart darban-links.service' "$STUB_LOG"; rc_is 'the service starts again' 0 "$?"
+    wait_for '[[ $(link_code "$url/file") == 200 ]]'; rc_is 'and the link from before opens' 0 "$?"
+    has 'menu 6 still shows its address' "$url" "$(menu '6\n1\n1\n0\n')"
+    # The service replaces its own files whenever it likes. One that goes just when it is given to the group is no
+    # failure; one that stays and cannot be given is. The stand-in for chgrp is that moment.
+    cp "$E/bin/chgrp" "$E/chgrp.real"
+    cat > "$E/bin/chgrp" <<STUB
+#!/usr/bin/env bash
+case "\${*: -1}" in */.serving.test) [[ -e "$E/chgrp-stays" ]] || rm -f "\${*: -1}"; exit 1 ;; esac
+exec bash "$E/chgrp.real" "\$@"
+STUB
+    chmod +x "$E/bin/chgrp"
+    echo 1 > "$E/links/.serving.test"; chmod 600 "$E/links/.serving.test"
+    in_manager link_access_grant >/dev/null; rc_is 'a file the service took away meanwhile is no failure' 0 "$?"
+    ok_if 'the stand-in took it' test ! -e "$E/links/.serving.test"
+    echo 1 > "$E/links/.serving.test"; : > "$E/chgrp-stays"
+    in_manager link_access_grant >/dev/null; rc_not0 'one that stays and cannot be given is' "$?"
+    rm -f "$E/links/.serving.test" "$E/chgrp-stays"; mv "$E/chgrp.real" "$E/bin/chgrp"
+    # Nothing touches the files once the new service starts, since it writes its own then.
+    : > "$STUB_LOG"
+    in_manager link_service_restart >/dev/null; rc_is 'the service starts again' 0 "$?"
+    awk '/systemctl restart darban-links.service/ {r = NR} /^chgrp / {c = NR} END {exit !(r && c && c < r)}' "$STUB_LOG"; rc_is 'its files are given before it starts, never after' 0 "$?"
+    # A symlink or a file that is not root's is never followed or kept as an address.
+    echo secret > "$E/secret"; chmod 600 "$E/secret"
+    ln -s "$E/secret" "$E/links/trap.meta"; ln -s "$E/secret" "$E/links/trap.url"
+    mgr links-setup >/dev/null
+    [[ $(stat -c %a "$E/secret") == 600 ]]; rc_is 'a symlink in the folder changes nothing elsewhere' 0 "$?"
+    ok_if 'and is no address' test ! -e "$E/link-urls/trap.url" -a ! -L "$E/links/trap.url"
+    rm -f "$E/links/trap.meta"
+    : > "$E/no-link-user"
+    out=$(mgr links-setup); rc_not0 'without the account it fails' "$?"
+    has 'and says what makes it' 'Run the install command again' "$out"
+    out=$(menu '5\nalice\n1\n1\n0\n')
+    lacks 'and no link is made' '/l/' "$out"
+    stop_links_stub
+    unset DARBAN_LINKS_SETTLE
+}
+
+test_diagnostics_of_the_user_of_the_link_service() {
+    # #140: the account, and the owner, the group and the mode of what the service reads and of what it must not.
+    local out key
+    start_links_stub
+    key=$(printf '%s' "$(new_link alice)" | sed 's#.*/##' | tr -d '\n' | sha256sum | awk '{print $1}')
+    has 'all right is one line' 'The link service has a user of its own, darban-link' "$(mgr status)"
+    mkdir -p "$E/link-wrong"
+    : > "$E/link-wrong/$key.url"
+    out=$(mgr status); rc_is 'a wrong mode is a problem' 1 "$?"
+    has 'it names the file and the fix' "$E/link-urls/$key.url is wrong" "$out"
+    has 'with the command' 'sudo darban links-setup' "$out"
+    : > "$E/link-wrong/$key.ovpn"; : > "$E/link-wrong/privkey.pem"
+    has 'more of them are counted' '(and 2 more)' "$(mgr status)"
+    rm -rf "$E/link-wrong"
+    : > "$E/no-link-user"
+    has 'a missing account is a problem' 'The account darban-link, which the link service runs as, is missing' "$(mgr status)"
+    stop_links_stub
+}
+
+test_no_link_opens_for_a_user_who_may_not_have_it() {
+    # H4: suspended and revoked, the open link ends at once; a user whose time is up has none, since no link outlives it.
+    local url id user soon out meta
+    template_server
+    events_here
+    start_links_stub
+    mgr user create Kian --days 30 >/dev/null
+    id=$(cn_of Kian); user=$(user_id Kian)
+    # With no link left the service ends after a second, so closed is anything but the file.
+    share_kian() { new_link Kian; }
+    user_set() {
+        python3 - "$E/varlib/users/$user.json" "$1" <<'PY'
+import json, sys
+u = json.load(open(sys.argv[1]))
+u.update(json.loads(sys.argv[2]))
+json.dump(u, open(sys.argv[1], "w"))
+PY
+    }
+    url=$(share_kian)
+    [[ $(link_code "$url/file") == 200 ]]; rc_is 'the link of an active user opens' 0 "$?"
+    mgr user suspend "$user" >/dev/null
+    [[ $(link_code "$url/file") != 200 ]]; rc_is 'suspended: it does not open any more' 0 "$?"
+    [[ -z $(share_kian) ]]; rc_is 'and a new one is refused' 0 "$?"
+    mgr user resume "$user" >/dev/null
+    [[ $(link_code "$url/file") != 200 ]]; rc_is 'resumed: the old link stays closed' 0 "$?"
+
+    # A day of 24 hours, of which 30 minutes are left.
+    soon=$(( $(date -u +%s) + 1800 ))
+    user_set "{\"duration\": 30, \"started\": $(( soon - 30 * 86400 ))}"
+    url=$(share_kian)
+    meta=$E/links/$(printf '%s' "${url##*/}" | sha256sum | awk '{print $1}').meta
+    [[ $(link_code "$url") == 200 && $(sed -n 's/^expires=//p' "$meta") == "$soon" ]]; rc_is 'a link ends when the time of its user does' 0 "$?"
+    user_set '{"started": 1000000000}'
+    mgr sweep >/dev/null
+    [[ $(link_code "$url/file") != 200 ]]; rc_is 'time up: the check ends a link made before the time was shortened' 0 "$?"
+    [[ -z $(share_kian) ]]; rc_is 'and a new one is refused too' 0 "$?"
+
+    user_set "{\"started\": $(date -u +%s)}"
+    url=$(share_kian)
+    [[ $(link_code "$url/file") == 200 ]]; rc_is 'with time again, a new link opens' 0 "$?"
+    mgr profile revoke "$id" --yes >/dev/null
+    [[ $(link_code "$url/file") != 200 ]]; rc_is 'revoked: it does not open any more' 0 "$?"
+    ok_if 'nor is its address left' test ! -e "$E/link-urls/$(printf '%s' "${url##*/}" | sha256sum | awk '{print $1}').url"
+    # The menu does not offer a revoked client: its name is refused, and Enter leaves without a link.
+    out=$(menu '5\nKian\n\n0\n')
+    has 'the menu refuses the name of a revoked client' '"Kian" is not in the list above' "$out"
+    lacks 'and makes no link' '/l/' "$out"
+    # Past the menu: the command, and the one function that makes links, refuse too, each with no link.
+    out=$(mgr profile link "$id"); rc_not0 'the command makes no link for a revoked profile' "$?"
+    lacks 'and shows no address' '/l/' "$out"
+    out=$(in_manager act_link_make "$id" 3600); rc_not0 'nor does the function that makes links' "$?"
+    has 'it says why' 'no longer has a valid certificate, so no link was made' "$out"
+    ok_if 'no link and no address of any client is left' test -z "$(find "$E/links" "$E/link-urls" -type f \( -name '*.meta' -o -name '*.ovpn' -o -name '*.url' \))"
+    # An answer after the name picks another client from the list, and the link made is that one's, never the revoked one's.
+    url=$(share_kian)
+    meta=$E/links/$(printf '%s' "${url##*/}" | sha256sum | awk '{print $1}').meta
+    ok_if 'a number after the refused name makes a link of another client' test -s "$meta"
+    ! grep -qFx "name=$id" "$E"/links/*.meta; rc_is 'and none is of the revoked client' 0 "$?"
+    stop_links_stub
+}
+
+test_going_back_and_uninstalling_take_the_user_of_the_link_service_away() {
+    # #140: an older version runs its link service as root, without the right to read another's files, so it gets its files
+    # as it keeps them, and nothing it does not know is left behind.
+    local out key lib=$E/fake-lib sbin=$E/fake-sbin
+    export DARBAN_LINKS_SETTLE=0
+    mkdir -p "$E/sbin" "$E/units" "$E/link-urls" "$E/cfg/link-cert/pairs/a"
+    links_service_stub
+    key=$(plant_link alice); echo 'https://example.invalid/l/x' > "$E/link-urls/$key.url"
+    echo key > "$E/cfg/link-cert/pairs/a/privkey.pem"; chmod 640 "$E/cfg/link-cert/pairs/a/privkey.pem"
+    cp "$REPO/systemd/darban-links.service" "$E/units/"
+    stored_copy 20260101T000000 0.9.0
+    printf '[Service]\nUser=root\n' > "$E/backups-tool/20260101T000000/units/darban-links.service"
+    out=$(menu '9\n4\n2\n')
+    has 'it goes back' 'Restored v0.9.0' "$out"
+    ok_if 'the address is beside its link again' test -s "$E/links/$key.url" -a ! -e "$E/link-urls"
+    [[ $(stat -c %a "$E/links") == 700 && $(stat -c %a "$E/links/$key.meta") == 600 ]]; rc_is 'and the files are root'"'"'s alone' 0 "$?"
+    [[ $(stat -c %a "$E/cfg/link-cert/pairs/a/privkey.pem") == 600 && $(stat -c %a "$E/cfg") == 700 ]]; rc_is 'the key of the certificate too' 0 "$?"
+    grep -q 'userdel -- darban-link' "$STUB_LOG"; rc_is 'the account goes' 0 "$?"
+    ok_if 'with its mark' test ! -e "$E/link-group"
+    awk '/systemctl stop darban-links.service/ {s = NR} /userdel -- darban-link/ {u = NR} /systemctl restart darban-links.service/ {r = NR} END {exit !(s && s < u && u < r)}' "$STUB_LOG"
+    rc_is 'the service stops first and starts last' 0 "$?"
+
+    # A version that has the account keeps it.
+    fresh
+    mkdir -p "$E/sbin" "$E/units"
+    links_service_stub
+    cp "$REPO/systemd/darban-links.service" "$E/units/"
+    stored_copy 20260101T000000 0.9.0
+    cp "$REPO/systemd/darban-links.service" "$E/backups-tool/20260101T000000/units/"
+    has 'a version with the account is restored' 'Restored v0.9.0' "$(menu '9\n4\n2\n')"
+    ! grep -q 'userdel' "$STUB_LOG"; rc_is 'and the account stays' 0 "$?"
+
+    fresh
+    mkdir -p "$lib" "$sbin" "$E/units" "$E/tmpfiles"; : > "$sbin/darban"
+    printf 'd %s 2750 nobody darban-link -\n' "$E/run/darban-port-share" > "$E/tmpfiles/darban-port-share.conf"
+    sed -e "s#^LIB=.*#LIB=$lib#" -e "s#^SBIN=.*#SBIN=$sbin#" -e "s#^UNITS=.*#UNITS=$E/units#" \
+        -e 's/^\[\[ \$EUID == 0 \]\] .*/:/' "$REPO/setup/uninstall.sh" > "$E/lib/uninstall.sh"
+    out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc_is 'uninstall succeeds' 0 "$?"
+    lacks 'and complains of nothing' 'could not be removed' "$out"
+    ok_if 'no account and no mark is left' test -e "$E/no-link-user" -a ! -e "$E/link-group"
+    grep -qx "d $E/run/darban-port-share 2750 nobody root -" "$E/tmpfiles/darban-port-share.conf"
+    rc_is 'port-share, which stays, names no group that is gone' 0 "$?"
+    unset DARBAN_LINKS_SETTLE
 }
 
 test_diagnostics_of_connection_events() {
@@ -10230,7 +10456,7 @@ test_a_claim_and_a_cancel_or_revocation_of_its_link_take_turns() {
             has 'the revocation then goes on' 'alice is revoked' "$(cat "$E/change.out")"
         fi
         ok_if "$kind: no record of the link is written back" test -z "$(find "$E/links" -name '*.meta')"
-        ok_if "$kind: and no file of it is left" test -z "$(find "$E/links" -name '*.ovpn' -o -name '*.url' -o -name '*.tmp')"
+        ok_if "$kind: and no file of it is left" test -z "$(find "$E/links" "$E/link-urls" -name '*.ovpn' -o -name '*.url' -o -name '*.tmp')"
         [[ $(web -o /dev/null -w '%{http_code}' "$url") == 410 ]]; rc_is "$kind: the link is gone" 0 "$?"
     done
 }
@@ -11267,7 +11493,7 @@ case " $* " in
         if [[ -n ${FAIL_LINKS:-} ]]; then exit 1; fi
         host=$(sed -n 's/^LINK_HOST=//p' "$E/cfg/links.env") port=$(sed -n 's/^LINK_PORT=//p' "$E/cfg/links.env")
         read -r -a extra < <(sed -n 's/^LINK_EXTRA=//p' "$E/cfg/links.env")
-        "$E/lib/darban-core" linkd --dir "$E/links" --cert "$E/cfg/link-cert.pem" --key "$E/cfg/link-key.pem" --host "$host" --port "$port" --server-conf "$conf" --event-script "$E/libexec/darban-ovpn-event" --interval 0.2 --idle-exit 1 "${extra[@]}" >>"$E/links.log" 2>&1 </dev/null &
+        "$E/lib/darban-core" linkd --dir "$E/links" --cert "$E/cfg/link-cert.pem" --key "$E/cfg/link-key.pem" --host "$host" --port "$port" --interval 0.2 --idle-exit 1 "${extra[@]}" >>"$E/links.log" 2>&1 </dev/null &
         echo $! > "$pidfile" ;;
 esac
 exit 0
@@ -11333,7 +11559,7 @@ test_g16_port_share_is_applied_confirmed_and_rolled_back() {
     has 'and the link made before opens again' 'Download profile' "$(web "$SHARE_URL")"
     # Confirmed.
     id=$(g16_plan port_share=yes)
-    mgr settings apply "$id" >/dev/null
+    out=$(mgr settings apply "$id") || { printf '%s\n' "$out"; tail -n 5 "$E/links.log"; } | sed 's/^/    | /'
     mgr settings confirm "$id" >/dev/null; rc_is 'it is confirmed' 0 "$?"
     has 'the link service starts at boot now' enabled "$(share_boot)"
     lacks 'with its drop-in and its rule' none "$(share_boot)"
@@ -12006,7 +12232,7 @@ test_g16_a_link_made_while_link_cert_waits_keeps_both_pairs() {
     stop_links_stub
 }
 test_g16_link_cert_with_another_key_in_one_plan() {
-    local out id before
+    local out rc id before
     share_server
     before=$(cert_all)
     # In any order the certificate is made for the new address.
@@ -12034,10 +12260,12 @@ test_g16_link_cert_with_another_key_in_one_plan() {
     has 'port_share without a usable certificate says what to add' 'Add link_cert to the same plan' "$out"
     id=$(g16_plan port_share=yes link_cert=own)
     [[ -n $id ]]; rc_is 'with link_cert it is a plan' 0 "$?"
-    mgr settings apply "$id" >/dev/null; rc_is 'and applied' 0 "$?"
+    out=$(mgr settings apply "$id"); rc=$?; rc_is 'and applied' 0 "$rc"
+    if (( rc )); then printf '%s\n' "$out" | sed 's/^/    | /'; fi
     conf_shares; rc_is 'the port is shared' 0 "$?"
     [[ $(served_now) == "$(pem_fp "$E/own-site/fullchain.pem")" ]]; rc_is 'and the page behind it has the new certificate' 0 "$?"
-    mgr settings rollback "$id" >/dev/null; rc_is 'not confirmed, it is rolled back' 0 "$?"
+    out=$(mgr settings rollback "$id"); rc=$?; rc_is 'not confirmed, it is rolled back' 0 "$rc"
+    if (( rc )); then printf '%s\n' "$out" | sed 's/^/    | /'; tail -n 5 "$E/links.log" | sed 's/^/    | /'; fi
     [[ $before == "$(cert_all)" ]]; rc_is 'the port and the certificate are as before' 0 "$?"
     cert_kept port_share=yes link_cert=own; rc_is 'and both can be kept' 0 "$?"
     [[ $(served_now) == "$(pem_fp "$E/own-site/fullchain.pem")" ]]; rc_is 'and stay' 0 "$?"

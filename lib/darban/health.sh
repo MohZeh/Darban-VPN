@@ -68,6 +68,52 @@ link_service_health() {
         check bad "The link service does not answer over HTTPS with the link certificate, so open links may not open $S_ARROW sudo systemctl restart darban-links.service"
     fi
 }
+link_access_wrong() {
+    # link_access_wrong <path> <mode> <user:group>...: 0, with the path printed, when it is there and is not one of them.
+    local path=$1 mode=$2 owner
+    shift 2
+    [[ -e $path || -L $path ]] || return 1
+    for owner; do if darban_link_is "$path" "$owner" "$mode"; then return 1; fi; done
+    # A link that ended while this looked is no fault.
+    [[ -e $path || -L $path ]] || return 1
+    printf '%s\n' "$path"
+}
+link_access_faults() {
+    # What the link service must read, or must not, whose owner, group or mode is another: one path a line.
+    local ours=root:$DARBAN_LINK_NAME file id
+    link_access_wrong "$CONFIG_DIR" 711 root:root || true
+    link_access_wrong "$LINK_PAIRS" 750 "$ours" || true
+    if id=$(link_pair_current); then
+        link_access_wrong "$LINK_PAIRS/pairs" 750 "$ours" || true
+        link_access_wrong "$LINK_PAIRS/pairs/$id" 750 "$ours" || true
+        for file in fullchain.pem privkey.pem; do link_access_wrong "$LINK_PAIRS/pairs/$id/$file" 640 "$ours" || true; done
+    fi
+    link_access_wrong "$LINK_DIR" 2770 "$ours" || true
+    link_access_wrong "$LINK_DIR/.lock" 660 "$ours" "$DARBAN_LINK_NAME:$DARBAN_LINK_NAME" || true
+    for file in "$LINK_DIR"/*.meta "$LINK_DIR"/*.ovpn "$LINK_DIR"/*.tmp "$LINK_DIR"/*.url "$LINK_DIR/.serving" "$LINK_DIR/.reloadable"; do
+        link_access_wrong "$file" 640 "$ours" "$DARBAN_LINK_NAME:$DARBAN_LINK_NAME" || true
+    done
+    link_access_wrong "$LINK_URL_DIR" 700 root:root || true
+    for file in "$LINK_URL_DIR"/*.url; do link_access_wrong "$file" 600 root:root || true; done
+    if port_share_on; then link_access_wrong "$PORT_SHARE_DIR" 2750 "$(events_user 2>/dev/null || echo nobody):$DARBAN_LINK_NAME" || true; fi
+}
+link_access_health() {
+    # The link service has a user of its own: that user, and the owner, the group and the mode of each thing it reads and
+    # of the addresses of the links, which it must not.
+    local faults count
+    if ! darban_link_account_ours; then
+        check bad "The account $DARBAN_LINK_NAME, which the link service runs as, is missing or was changed, so links do not open $S_ARROW sudo bash -c 'curl -fsSL https://github.com/$DARBAN_REPO/releases/download/v$DARBAN_VERSION/get.sh | bash -s -- --version v$DARBAN_VERSION'"
+        return 0
+    fi
+    faults=$(link_access_faults)
+    if [[ -z $faults ]]; then
+        check ok "The link service has a user of its own, $DARBAN_LINK_NAME, and reads only the links and their certificate"
+        return 0
+    fi
+    count=$(grep -c . <<<"$faults")
+    if (( count == 1 )); then count=''; else count=" (and $(( count - 1 )) more)"; fi
+    check bad "The owner, the group or the mode of $(safe_text "$(head -n 1 <<<"$faults")")$count is wrong, so links may not open, or others may read them $S_ARROW sudo darban links-setup"
+}
 check_expiry() {
     # check_expiry <label> <epoch>
     if (( $2 <= $(date -u +%s) )); then check bad "$1 EXPIRED on $(date -u -d "@$2" +%Y-%m-%d)"
@@ -300,6 +346,7 @@ act_health() {
 
     group 'Temporary links'
     link_service_health
+    link_access_health
 
     group 'Connection events'
     events_health

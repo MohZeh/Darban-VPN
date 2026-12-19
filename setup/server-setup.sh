@@ -747,7 +747,7 @@ elif ! confirm_install; then
     info 'Cancelled; nothing was changed.'
     exit 0
 fi
-install -d -m 700 "$CONFIG_DIR"
+install -d -m 711 "$CONFIG_DIR"
 # The record remove-server.sh works from: only what this setup added is ever removed.
 if [[ ! -e $MARKER ]]; then
     printf 'ip_forward_before %s\n' "$(sysctl -n net.ipv4.ip_forward 2>/dev/null || echo unknown)" >"$MARKER"

@@ -202,7 +202,7 @@ events_drop_links() {
     for meta; do
         # Read again under the lock: the link may have ended, or changed, since.
         link_made_before "$meta" "$cn" "$boot" "$cs" "$serial" "$share" || continue
-        rm -f -- "$meta" "${meta%.meta}.ovpn" "${meta%.meta}.url" "${meta%.meta}.tmp" || return 1
+        link_drop "$meta" || return 1
         audit "temporary link ended: $cn connected"
     done
 }
@@ -349,17 +349,18 @@ events_run() {
 }
 sweep_links() {
     # Expired links, and the files of a link whose record is gone for a minute, as the link service removes them
-    # while it runs. Without it running, nothing else would.
+    # while it runs. Without it running, nothing else would; the address of a link is only ever removed by this tool.
     local meta file now
     now=$(date -u +%s)
     for meta in "$LINK_DIR"/*.meta; do
         [[ -e $meta ]] || continue
         if link_meta "$meta" && [[ $LM_EXPIRES =~ ^[0-9]+$ ]] && (( LM_EXPIRES > now )); then continue; fi
-        rm -f -- "$meta" "${meta%.meta}.ovpn" "${meta%.meta}.url" "${meta%.meta}.tmp" || return 1
+        link_drop "$meta" || return 1
         audit "temporary link ended: its time was up${LM_NAME:+: $LM_NAME}"
     done
-    for file in "$LINK_DIR"/*.ovpn "$LINK_DIR"/*.url "$LINK_DIR"/*.tmp; do
-        [[ -e $file && ! -e ${file%.*}.meta ]] || continue
+    for file in "$LINK_DIR"/*.ovpn "$LINK_DIR"/*.tmp "$LINK_URL_DIR"/*; do
+        meta=${file##*/}
+        [[ -e $file && ! -e $LINK_DIR/${meta%.*}.meta ]] || continue
         if [[ -n $(find "$file" -maxdepth 0 -mmin +1 2>/dev/null) ]]; then rm -f -- "$file"; fi
     done
 }
@@ -426,7 +427,7 @@ sweep_connected_links() {
         connected_after "$rows" "$LM_NAME" "$LM_BOOT" "$LM_CS" "$LM_US" || continue
         # A link with a certificate this tool cannot identify stays, as with an event.
         share_serial "${meta%.meta}.ovpn" "$LM_NAME" >/dev/null || continue
-        rm -f -- "$meta" "${meta%.meta}.ovpn" "${meta%.meta}.url" "${meta%.meta}.tmp" || return 1
+        link_drop "$meta" || return 1
         audit "temporary link ended: $LM_NAME connected (seen by the five-minute check, with no event)"
     done
 }
@@ -461,7 +462,7 @@ sweep_unservable() {
         [[ -e $meta ]] || continue
         link_meta "$meta" && [[ -n $LM_NAME ]] || continue
         profile_refused "$LM_NAME" || continue
-        links_locked rm -f -- "$meta" "${meta%.meta}.ovpn" "${meta%.meta}.url" "${meta%.meta}.tmp" || return 1
+        links_locked link_drop "$meta" || return 1
         audit "temporary link ended: its user may not have it now: $LM_NAME"
     done
     for file in "$OUT_DIR"/*.ovpn; do

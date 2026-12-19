@@ -636,7 +636,7 @@ printf '7\n2\n5\n2\n0\n0\n0\n' | darban | tee "$LOG/t1-share.log"
 grep -Eq "^port-share 127\.0\.0\.1 [0-9]+ /run/darban-port-share$" "$CONF"
 local_port=$(awk '$1=="port-share" {print $3}' "$CONF")
 journalctl -u "$UNIT" --since "@$t1_share_start" --no-pager | grep 'PORT SHARE PROXY: proxy starting' >/dev/null
-[[ $(stat -c '%U %G %a' /run/darban-port-share) == 'nobody root 2750' ]]
+[[ $(stat -c '%U %G %a' /run/darban-port-share) == 'nobody darban-link 2750' ]]
 systemctl is-enabled --quiet darban-links.service
 systemctl is-active --quiet darban-links.service
 ss -H -ltn "sport = :$local_port" | grep -q '127.0.0.1'
@@ -652,7 +652,7 @@ grep -q '^client$' "$LOG/t1-share.ovpn"
 journalctl -u darban-links.service -n 20 --no-pager | tee "$LOG/t1-links.log" | grep 'profile downloaded: t1tcp from 198.18.0.10' >/dev/null
 echo 'PASS: with port-share, a client connects, the same port answers HTTPS with the link page, and the link service sees the real address.'
 # Once the last link is gone, the page still answers, as the service stays up while the port is shared.
-rm -f /run/darban-links/*.meta /run/darban-links/*.ovpn /run/darban-links/*.url
+rm -f /run/darban-links/*.meta /run/darban-links/*.ovpn /run/darban-link-urls/*.url
 sleep 75
 systemctl is-active --quiet darban-links.service
 [[ $(curl -ks -o /dev/null -w '%{http_code}' "https://127.0.0.1:$T1_TCP/") == 410 ]]
@@ -783,7 +783,7 @@ if grep -Eq 'SIGUSR1|Connection reset|process restarting' "$LOG/t1-cert-client.l
     || { echo 'FAIL: a change of the certificate restarted a service.'; exit 1; }
 disconnect
 if journalctl -t darban --no-pager | grep -F "$t1_own" >/dev/null; then echo 'FAIL: the journal names the path of the certificate files.'; exit 1; fi
-rm -f /run/darban-links/*.meta /run/darban-links/*.ovpn /run/darban-links/*.url
+rm -f /run/darban-links/*.meta /run/darban-links/*.ovpn /run/darban-link-urls/*.url
 rm -rf "$t1_own" /usr/local/share/ca-certificates/darban-acceptance.crt
 update-ca-certificates --fresh >/dev/null 2>&1
 echo 'PASS: link_cert that is not confirmed is rolled back, and confirmed it stays, with the shared port, the VPN client and a request in progress undisturbed.'
@@ -1177,7 +1177,7 @@ inside() { nsenter -t "$pid" -m -- "$@"; }
 inside test -s /etc/darban/link-key.pem
 [[ -n $(inside ls -A /run/darban-links) ]]
 hidden=0
-for path in /etc/openvpn /etc/letsencrypt /var/backups/darban-pki /var/lib/darban /run/darban-events /run/openvpn-server /etc/shadow /etc/gshadow /etc/ssh /etc/ssl/private /var/log; do
+for path in /etc/openvpn /etc/letsencrypt /var/backups/darban-pki /var/lib/darban /run/darban-events /run/darban-link-urls /run/openvpn-server /etc/shadow /etc/gshadow /etc/ssh /etc/ssl/private /var/log; do
     if [[ -d $path && -n $(ls -A "$path") ]]; then
         [[ -z $(inside ls -A "$path" 2>/dev/null) ]] || { echo "FAIL: the link service sees what is in $path."; exit 1; }
     elif [[ -f $path && -s $path ]]; then
@@ -1198,6 +1198,108 @@ echo "PASS: the link service sees the link key and its files, and none of $hidde
 exposure=$(systemd-analyze security darban-links.service 2>/dev/null | sed -n 's/.*Overall exposure level for [^:]*: *//p' || true)
 echo "systemd-analyze security, darban-links.service: ${exposure:-not reported}"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then echo "Link service exposure (systemd-analyze security): ${exposure:-not reported}" >> "$GITHUB_STEP_SUMMARY"; fi
+# server.conf is 644, as OpenVPN packages keep it: the unit hides it, which the list above checked, and not its mode.
+# #140: the service runs as a user of its own. Root and that user's group share the link files; the addresses of the
+# links, the CA and the settings are root's alone.
+[[ $(stat -c %U "/proc/$pid") == darban-link ]] || { echo "FAIL: the link service runs as $(stat -c %U "/proc/$pid")."; exit 1; }
+[[ $(getent passwd darban-link | cut -d: -f6,7) == /nonexistent:/usr/sbin/nologin ]] || { echo 'FAIL: darban-link has a home or a shell.'; exit 1; }
+key=$(printf '%s' "${url##*/}" | sha256sum | awk '{print $1}')
+owned() {
+    # owned <path> <user group mode>
+    [[ $(stat -c '%U %G %a' "$1") == "$2" ]] || { echo "FAIL: $1 is $(stat -c '%U %G %a' "$1"), not $2."; exit 1; }
+}
+owned /run/darban-links 'root darban-link 2770'
+[[ $(stat -c '%G %a' /run/darban-links/.lock) == 'darban-link 660' ]]
+owned "/run/darban-links/$key.ovpn" 'root darban-link 640'
+owned "/run/darban-links/$key.meta" 'root darban-link 640'
+owned /run/darban-link-urls 'root root 700'
+owned "/run/darban-link-urls/$key.url" 'root root 600'
+owned /etc/darban 'root root 711'
+owned /etc/darban/link-cert 'root darban-link 750'
+owned "$(readlink -f /etc/darban/link-key.pem)" 'root darban-link 640'
+if compgen -G '/run/darban-links/*.url' >/dev/null; then echo 'FAIL: an address is beside the link files.'; exit 1; fi
+for path in "/run/darban-links/$key.meta" "/run/darban-links/$key.ovpn" /etc/darban/link-key.pem; do
+    runuser -u darban-link -- test -r "$path" || { echo "FAIL: darban-link cannot read $path."; exit 1; }
+done
+for path in "/run/darban-link-urls/$key.url" /root/pki/private/ca.key /root/pki/ca.crt /etc/darban/config /usr/local/lib/darban/common.sh; do
+    [[ -s $path ]] || { echo "FAIL: $path is not there to be tested."; exit 1; }
+    if runuser -u darban-link -- test -r "$path"; then echo "FAIL: darban-link can read $path."; exit 1; fi
+done
+darban status >"$LOG/links-status.log" 2>&1 || true
+grep 'The link service has a user of its own, darban-link' "$LOG/links-status.log" >/dev/null
+chmod 644 "/run/darban-link-urls/$key.url"
+darban status >"$LOG/links-status-bad.log" 2>&1 || true
+grep "$key.url is wrong" "$LOG/links-status-bad.log" >/dev/null || { echo 'FAIL: the diagnostics do not see a wrong mode.'; exit 1; }
+darban links-setup
+owned "/run/darban-link-urls/$key.url" 'root root 600'
+[[ $(systemctl show -p MainPID --value darban-links.service) == "$pid" ]] || { echo 'FAIL: links-setup restarted a service that was right.'; exit 1; }
+echo 'PASS: the link service runs as darban-link, reads the links and their certificate, and not the addresses, the CA or the settings.'
+# F-M05: the limits of the unit hold for what runs in it, not only on paper. The same unit with another program: a system
+# call outside @system-service gets EPERM, and a unix socket EAFNOSUPPORT, which systemd gives for a family that is not
+# allowed. Outside the unit, the same user gets neither.
+cat >/run/darban-linkprobe.py <<'PY'
+import ctypes, errno, socket
+libc = ctypes.CDLL(None, use_errno=True)
+ctypes.set_errno(0)
+libc.ptrace(16, 99999999, None, None)  # PTRACE_ATTACH, to a process that cannot exist
+call = errno.errorcode.get(ctypes.get_errno(), "none")
+try:
+    socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close()
+    family = "opened"
+except OSError as e:
+    family = errno.errorcode.get(e.errno, str(e.errno))
+print(f"ptrace={call} unix={family}")
+PY
+chmod 644 /run/darban-linkprobe.py
+sed -e 's#^ExecStart=.*#ExecStart=/usr/bin/python3 -I /run/darban-linkprobe.py\nStandardOutput=file:/run/darban-linkprobe.out#' -e '/^ExecReload=/d' -e '/^EnvironmentFile=/d' \
+    -e 's/^Type=simple/Type=oneshot/' /etc/systemd/system/darban-links.service >/run/systemd/system/darban-linkprobe.service
+systemctl daemon-reload
+systemctl start darban-linkprobe.service || { journalctl -u darban-linkprobe.service -n 20 --no-pager; exit 1; }
+probe=$(cat /run/darban-linkprobe.out)
+control=$(runuser -u darban-link -- /usr/bin/python3 -I /run/darban-linkprobe.py)
+rm -f /run/darban-linkprobe.py /run/darban-linkprobe.out /run/systemd/system/darban-linkprobe.service
+systemctl daemon-reload
+[[ $control == 'ptrace=ESRCH unix=opened' ]] || { echo "FAIL: the control outside the unit says: $control"; exit 1; }
+[[ $probe == 'ptrace=EPERM unix=EAFNOSUPPORT' ]] || { echo "FAIL: inside the unit of the link service: $probe"; exit 1; }
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    { printf '<details><summary>@system-service, %s</summary>\n\n```\n' "$(systemctl --version | head -n 1)"
+      systemd-analyze syscall-filter @system-service
+      printf '```\n\n</details>\n'; } >>"$GITHUB_STEP_SUMMARY"
+fi
+echo "PASS: inside the unit of the link service, $probe; outside it, $control."
+# A port under 1024, as 443, with the one capability the unit gives.
+link_answers() {
+    # link_answers <url>: it opens within a few seconds.
+    local attempt
+    for attempt in $(seq 1 40); do
+        if [[ $(curl -ks --max-time 5 -o /dev/null -w '%{http_code}' "$1") == 200 ]]; then return 0; fi
+        sleep 0.25
+    done
+    return 1
+}
+low_port=''
+for port in 443 465 563 636 989 1013; do
+    owner=$(ss -H -ltnp "sport = :$port")
+    if [[ -z $owner ]]; then low_port=$port; break; fi
+    # What has it is said. A program of this tool, or one an earlier check left, is a fault of its own; one of the runner
+    # stays, and the next port proves the same.
+    echo "NOTE: TCP $port is in use on this runner: $owner"
+    pids=$(grep -oE 'pid=[0-9]+' <<<"$owner" | sed 's/^pid=//' | sort -u | paste -sd, -) || pids=''
+    holder=''
+    if [[ -n $pids ]]; then holder=$(ps -o pid,ppid,user,cgroup,args -p "$pids") || holder=''; fi
+    printf '%s\n' "${holder:-no process is named for it}"
+    if grep -E 'darban|openvpn|unbound|pebble|tests/' <<<"$owner $holder" >/dev/null; then echo "FAIL: TCP $port is held by this tool or by an earlier check."; exit 1; fi
+done
+[[ -n $low_port ]] || { echo 'FAIL: no port under 1024 is free here, so the capability of the link service cannot be tested.'; exit 1; }
+cp /etc/darban/links.env "$LOG/links.env.before"
+sed -i "s/^LINK_PORT=.*/LINK_PORT=$low_port/" /etc/darban/links.env
+systemctl restart darban-links.service
+link_answers "https://127.0.0.1:$low_port/l/${url##*/}" || { echo "FAIL: the link service does not answer on TCP $low_port."; journalctl -u darban-links.service -n 20 --no-pager; exit 1; }
+[[ $(stat -c %U "/proc/$(systemctl show -p MainPID --value darban-links.service)") == darban-link ]]
+cp "$LOG/links.env.before" /etc/darban/links.env
+systemctl restart darban-links.service
+link_answers "$url" || { echo 'FAIL: the link does not open after the port is back.'; exit 1; }
+echo "PASS: the link service binds TCP $low_port as darban-link."
 curl -ksf -H 'Accept-Language: fa-IR,fa;q=0.9' "$url" | grep 'dir="rtl"' >/dev/null
 curl -ksf "$url/file" -o "$LOG/link.ovpn"
 grep -q '<key>' "$LOG/link.ovpn"
@@ -1208,6 +1310,8 @@ if [[ $PART == all ]]; then friendly="darban-$(cn_of accept1 | cut -c1-6)"; else
 grep -qx "setenv FRIENDLY_NAME \"$friendly\"" "$LOG/link.ovpn" \
     || { echo "FAIL: the linked profile is not shown as $friendly: $(grep FRIENDLY_NAME "$LOG/link.ovpn")"; exit 1; }
 [[ $(curl -ks -o /dev/null -w '%{http_code}' "$url/file") == 200 ]]
+# The service wrote the record again to count the download, so it is its own now; root still reads it.
+owned "/run/darban-links/$key.meta" 'darban-link darban-link 640'
 connect "$LOG/link.ovpn" "$LOG/link-client.log"
 for attempt in $(seq 1 30); do
     if [[ $(curl -ks -o /dev/null -w '%{http_code}' "$url") == 410 ]]; then break; fi
@@ -1218,6 +1322,7 @@ disconnect
 # With connection events on, the event of that connection ended the link, not the link service.
 journalctl -t darban --no-pager | grep "temporary link ended: $(cn_of accept1) connected" >/dev/null
 if journalctl -u darban-links.service --no-pager | grep '[0-9a-f]\{64\}' >/dev/null; then echo 'FAIL: a token reached the log.'; exit 1; fi
+[[ ! -e /run/darban-link-urls/$key.url ]] || { echo 'FAIL: the address of a link that ended is left.'; exit 1; }
 echo 'PASS: the temporary link works until the first connection, which its event ends, and keeps tokens out of the log.'
 
 # D3 for a file kept on the server: T50 and T63. Its time is kept by the real timer, within seconds; a timer left
@@ -1833,6 +1938,46 @@ done
 rm -rf -- "$broken"
 echo 'PASS: a new darban-core that fails, or is cut short, leaves the installed one and the whole version in place.'
 
+# H4, on the real service: no link opens for a user who is suspended, whose time is up, or who is revoked (below).
+link_for() { printf '5\n%s\n1\n1\n0\n' "$1" | darban | grep -oE 'https://[^ ]+/l/[0-9a-f]{64}'; }
+link_code_of() { curl -ks --max-time 10 -o /dev/null -w '%{http_code}' "$1/file" || true; }
+darban user create h4user --days 30 >"$LOG/h4-create.log" 2>&1
+h4_file=$(grep -l '"name": *"h4user"' /var/lib/darban/users/*.json | head -n 1)
+[[ -s $h4_file ]]
+h4_id=$(basename "$h4_file" .json)
+h4_started() { python3 -c 'import json, sys; p = sys.argv[1]; u = json.load(open(p)); u["started"] = int(sys.argv[2]); json.dump(u, open(p, "w"))' "$h4_file" "$1"; }
+url=$(link_for h4user); link_answers "$url"
+darban user suspend "$h4_id"
+[[ $(link_code_of "$url") == 410 ]] || { echo 'FAIL: the link of a suspended user opens.'; exit 1; }
+darban user resume "$h4_id"
+[[ $(link_code_of "$url") == 410 ]]
+h4_end=$(( $(date +%s) + 1800 ))
+h4_started $(( h4_end - 30 * 86400 ))
+url=$(link_for h4user); link_answers "$url"
+[[ $(sed -n 's/^expires=//p' "/run/darban-links/$(printf '%s' "${url##*/}" | sha256sum | awk '{print $1}').meta") == "$h4_end" ]] || { echo 'FAIL: a link outlives the time of its user.'; exit 1; }
+h4_started $(( $(date +%s) - 31 * 86400 ))
+systemctl start darban-sweep.service
+[[ $(link_code_of "$url") == 410 ]] || { echo 'FAIL: the link of a user whose time is up opens.'; exit 1; }
+if [[ -n $(link_for h4user || true) ]]; then echo 'FAIL: a user whose time is up gets a new link.'; exit 1; fi
+h4_started "$(date +%s)"
+echo 'PASS: a link of a suspended user, or of one whose time is up, does not open, and no link outlives the time of its user.'
+
+# #140: the link service of the version before ran as root, with the addresses beside the link files. Its unit and its
+# files are put so here, with a link open; the update then gives them to darban-link, and the link still opens.
+root_unit() { sed -i -e 's/^User=.*/User=root/' -e 's/^Group=.*/Group=root/' -e '/^AmbientCapabilities=/d' -e 's/^UMask=.*/UMask=0077/' "$1"; }
+link_runs_as() { [[ $(stat -c %U "/proc/$(systemctl show -p MainPID --value darban-links.service)") == "$1" ]]; }
+url=$(link_for h4user); link_answers "$url"
+key=$(printf '%s' "${url##*/}" | sha256sum | awk '{print $1}')
+systemctl stop darban-links.service
+bash -c 'source /usr/local/lib/darban/common.sh; darban_link_files_back && darban_link_account_remove'
+if getent passwd darban-link >/dev/null || getent group darban-link >/dev/null; then echo 'FAIL: darban-link is still there.'; exit 1; fi
+chmod 700 /usr/local/lib/darban
+root_unit /etc/systemd/system/darban-links.service
+systemctl daemon-reload
+systemctl start darban-links.service
+link_answers "$url"; link_runs_as root
+owned "/run/darban-links/$key.url" 'root root 600'
+
 # A real update and the way back. The new version is this one under another number, its darban-core built for it.
 next=$(mktemp -d)
 cp -r setup bin lib systemd VERSION scripts go.mod cmd internal api "$next/"
@@ -1841,6 +1986,12 @@ echo 9.9.9 > "$next/VERSION"
 bash "$next/scripts/build-core.sh" "$ARCH" >/dev/null
 bash "$next/setup/install.sh"
 [[ $(darban version) == 9.9.9 && $("$CORE" version) == 9.9.9 ]]
+link_runs_as darban-link || { echo 'FAIL: after the update the link service does not run as darban-link.'; exit 1; }
+link_answers "$url" || { echo 'FAIL: a link made before the update does not open after it.'; exit 1; }
+owned "/run/darban-links/$key.ovpn" 'root darban-link 640'
+owned "/run/darban-link-urls/$key.url" 'root root 600'
+[[ ! -e /run/darban-links/$key.url ]]
+echo 'PASS: an update moves the link service from root to darban-link, and a link made before it opens after it.'
 # An update leaves the access as it was: open stays open.
 systemctl is-enabled --quiet darban-api.socket && [[ -S /run/darban/api.sock ]] || { echo 'FAIL: the update closed the access for programs.'; exit 1; }
 # The update placed the manager's modules where bin/darban sources them.
@@ -1861,6 +2012,8 @@ systemctl is-active --quiet "$UNIT"
 newest=$(find /var/backups/darban -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)
 [[ $(cat "$newest/sequence") =~ ^[0-9]+$ ]] || { echo 'FAIL: the stored copy has no sequence number.'; exit 1; }
 rm -f "$newest/units/"darban-events* "$newest/units/"darban-sweep* "$newest/units/"run-darban*
+# This way back is between two versions with the user of the link service; the one to a version without it comes after.
+cp systemd/darban-links.service "$newest/units/"
 printf '9\n4\n2\n' | darban | tee "$LOG/restore.log"
 [[ $(darban version) == "$current" ]]
 grep 'does not use connection events' "$LOG/restore.log" >/dev/null
@@ -1876,6 +2029,25 @@ bash setup/install.sh | tee "$LOG/events-reinstall.log"
 grep 'Connection events are on.$' "$LOG/events-reinstall.log" >/dev/null
 systemctl is-active --quiet darban-events.path
 echo 'PASS: an update installs, Restore previous version goes back, and an older version keeps every client connecting.'
+# #140: back to a version whose link service runs as root: it works, with the link that is open, and no account is left.
+newest=$(find /var/backups/darban -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)
+root_unit "$newest/units/darban-links.service"
+url=$(link_for h4user); link_answers "$url"
+key=$(printf '%s' "${url##*/}" | sha256sum | awk '{print $1}')
+printf '9\n4\n2\n' | darban | tee "$LOG/restore-root-links.log"
+grep 'Restored v' "$LOG/restore-root-links.log" >/dev/null
+link_runs_as root || { echo 'FAIL: the older unit does not run as root.'; exit 1; }
+link_answers "$url" || { echo 'FAIL: an open link does not open on the older version.'; exit 1; }
+owned "/run/darban-links/$key.url" 'root root 600'
+owned /etc/darban 'root root 700'
+if getent passwd darban-link >/dev/null || getent group darban-link >/dev/null || [[ -e /var/lib/darban/link-group ]]; then echo 'FAIL: the older version is left with the account darban-link.'; exit 1; fi
+bash setup/install.sh >"$LOG/link-user-reinstall.log" 2>&1 || { cat "$LOG/link-user-reinstall.log"; exit 1; }
+link_runs_as darban-link
+link_answers "$url" || { echo 'FAIL: the link does not open after the update that follows.'; exit 1; }
+darban profile revoke "$(cn_of h4user)" --yes
+[[ $(link_code_of "$url") == 410 ]] || { echo 'FAIL: the link of a revoked user opens.'; exit 1; }
+darban status >/dev/null
+echo 'PASS: going back to a version whose link service runs as root leaves it working, and a revoked user'"'"'s link does not open.'
 
 # G2: a server of v1.0 updates itself with its own get.sh, which knows one archive, darban-ovpn.tar.gz. That get.sh,
 # from the v1.0.1 release, installs this version's release files, served by a stand-in for curl from a local folder,
@@ -1909,6 +2081,7 @@ echo "PASS: the get.sh of v1.0.1 updates to this version from darban-ovpn.tar.gz
 
 # Removing only the tool keeps the VPN running, and installing it again finds everything. The links' Let's Encrypt
 # certificate stays, and certbot renews it without this tool's hook; a new install gives the hook back.
+url=$(link_for accept1); link_answers "$url"
 printf 'uninstall\n' | darban uninstall | tee "$LOG/uninstall.log"
 [[ ! -e /usr/local/sbin/darban ]]
 systemctl is-active --quiet "$UNIT"
@@ -1924,6 +2097,12 @@ if [[ -e /etc/systemd/system/darban-api.socket || -e /etc/systemd/system/darban-
     || getent passwd darban-api >/dev/null || getent group darban-api >/dev/null; then
     echo 'FAIL: something of the access for programs stayed after the uninstall.'; exit 1
 fi
+# #140: nor the user, the group and the folders of the link service, which ran until now.
+for path in /run/darban-links /run/darban-link-urls /var/lib/darban/link-group /etc/systemd/system/darban-links.service; do
+    if [[ -e $path ]]; then echo "FAIL: still present after the uninstall: $path"; exit 1; fi
+done
+if getent passwd darban-link >/dev/null || getent group darban-link >/dev/null; then echo 'FAIL: darban-link stayed after the uninstall.'; exit 1; fi
+[[ -z $(find /etc/darban -nogroup) ]] || { echo 'FAIL: the uninstall left files of a group that is gone.'; exit 1; }
 unmounted
 [[ -x $EVENT_SCRIPT ]]
 grep -qx "client-connect $EVENT_SCRIPT" "$CONF"
@@ -1954,6 +2133,13 @@ if timeout 300 snap install --classic certbot >"$LOG/snap.log" 2>&1; then
 else
     not_tested "certbot from the snap could not be installed on this runner: $(tail -n 1 "$LOG/snap.log")"
 fi
+# An account of that name that this tool did not make stops the install before it changes anything, and is left.
+useradd --system --shell /usr/sbin/nologin darban-link
+if bash setup/install.sh >"$LOG/foreign-account.log" 2>&1; then echo 'FAIL: the install took over an account it did not make.'; exit 1; fi
+grep 'that this tool did not make' "$LOG/foreign-account.log" >/dev/null
+[[ ! -e /usr/local/sbin/darban ]]
+getent passwd darban-link >/dev/null
+userdel darban-link
 bash setup/install.sh
 darban status >/dev/null
 systemctl is-active --quiet darban-events.path
@@ -1976,9 +2162,10 @@ if systemctl is-active --quiet "$UNIT"; then echo 'FAIL: OpenVPN still runs afte
 if systemctl is-active --quiet darban-expire.timer; then echo 'FAIL: the timer for kept files is still set after removal.'; exit 1; fi
 for path in /root/pki /etc/openvpn/server /root/openvpn-clients /etc/darban /usr/local/sbin/darban /etc/apt/sources.list.d/openvpn-aptrepo.list /var/log/darban-setup.log \
     "$EVENT_SCRIPT" "$LEDGER" /etc/systemd/system/darban-events.path /etc/systemd/system/darban-sweep.timer /etc/systemd/system/darban-expire.service '/etc/systemd/system/run-darban\x2devents.mount' \
-    /etc/systemd/system/darban-geo.service /etc/systemd/system/darban-geo.timer /etc/systemd/system/darban-settings-boot.service; do
+    /etc/systemd/system/darban-geo.service /etc/systemd/system/darban-geo.timer /etc/systemd/system/darban-settings-boot.service /run/darban-links /run/darban-link-urls; do
     if [[ -e $path ]]; then echo "FAIL: still present after removal: $path"; exit 1; fi
 done
+if getent passwd darban-link >/dev/null || getent group darban-link >/dev/null; then echo 'FAIL: darban-link is still there after removal.'; exit 1; fi
 if dpkg-query -W -f='${Status}' openvpn 2>/dev/null | grep 'install ok installed' >/dev/null; then echo 'FAIL: the openvpn package is still installed.'; exit 1; fi
 if nft list table ip darban >/dev/null 2>&1; then echo 'FAIL: the NAT table is still loaded.'; exit 1; fi
 if (( USE_UFW )) && ufw status | grep '1194\|tun0' >/dev/null; then echo 'FAIL: the ufw rules are still there.'; exit 1; fi

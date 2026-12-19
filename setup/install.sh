@@ -44,9 +44,8 @@ server_checks() {
 }
 # Each update keeps the version it replaces, for Setup > Restore previous version.
 LIB=$DARBAN_LIB
-install -d -o root -g root -m 700 "$LIB"
-# While programs come in over SSH, the account darban-api runs darban-core from here (darban programs access remote).
-darban_api_lib_mode || true
+# Nobody but root lists it or reads its files; the accounts darban-link and darban-api only run darban-core in it.
+install -d -o root -g root -m 711 "$LIB"
 # The new darban-core runs once, from a copy beside where it goes, before anything is replaced: one that does not run
 # here, such as a broken download, leaves the installed version whole. The copy that ran is the one put in place, and
 # until then it is the one the checks below use: the CRL check of lib/common.sh needs darban-core, and an update from
@@ -62,6 +61,9 @@ if ! server_checks; then
     if (( ! UPDATING )); then echo 'Preflight FAILED; nothing installed.' >&2; exit 1; fi
     echo 'WARNING: this server has a problem; see: sudo darban status. The tool is still being updated.' >&2
 fi
+# The link service runs as a user of its own, darban-link, which this install makes. One that someone else made is never
+# taken over.
+if darban_link_foreign; then echo 'Nothing was installed or replaced.' >&2; exit 1; fi
 
 # The installed files are replaced under the lock every writer of the server takes, so the CRL renewal, a connection
 # event, the daily lists or a change in the menu waits instead of running a mix of two versions (M24-08). A restore
@@ -73,6 +75,7 @@ fi
 # waits and starts again instead of running a mix (#164). Each install has its own, even of the same version.
 GEN=$(date -u +%Y%m%dT%H%M%SZ).$$.$RANDOM$RANDOM
 DARBAN_RESTORE_OWNER=1 darban_lock 60 || { echo 'INSTALL INCOMPLETE: another Darban operation holds the lock. Nothing was replaced. Run the same command again.' >&2; exit 1; }
+darban_link_account_make || { echo 'INSTALL INCOMPLETE: the user of the link service could not be made. Nothing was replaced. Run the same command again.' >&2; exit 1; }
 # Written last, so a run that stops half way is repaired by the next one, even with the same version.
 rm -f -- "$LIB/.installed"
 if [[ -e /usr/local/sbin/darban && -e $LIB/common.sh ]]; then
@@ -170,20 +173,18 @@ flock -u 9; exec 9>&-
 if [[ -e $DARBAN_RESTORE_JOURNAL ]]; then
     /usr/local/sbin/darban restore --resume </dev/null || { echo 'INSTALL INCOMPLETE: a restore of the CA is unfinished. See: sudo darban status' >&2; exit 1; }
 fi
-# A link service from before this version runs lib/linkd.py, which is gone now. It is started again on darban-core
-# linkd, which serves the same link files, so the links that are open keep working; with port-share on it runs all
-# the time, so it would not wait for the next link. One restart cuts only a download in progress at that moment.
-links_pid=$(systemctl show -p MainPID --value darban-links.service 2>/dev/null) || links_pid=''
-if [[ $links_pid =~ ^[1-9][0-9]*$ ]] && tr '\0' ' ' <"/proc/$links_pid/cmdline" 2>/dev/null | grep -q '/linkd\.py '; then
-    systemctl restart darban-links.service || echo 'WARNING: the link service did not start again on this version; the next link starts it. See: journalctl -u darban-links.service' >&2
-fi
+# The link service of a version before this one ran as root, and one from before v1.1 ran lib/linkd.py, which is gone now.
+# Its files get the group of its new user, and one that runs is started again as that user: it serves the same link files,
+# so the links that are open keep working, and only a download in progress at that moment is cut.
+/usr/local/sbin/darban links-setup </dev/null || echo 'WARNING: the link service is not ready on this version, so open links may not open. Try again: sudo darban links-setup' >&2
 
 # What the install writes in /etc/darban and the NAT file, it writes under the lock every writer of the server's
 # configuration takes, so a CRL renewal or a change in the menu never meets half of it.
 darban_lock 60 || { echo 'INSTALL INCOMPLETE: another Darban operation holds the lock. Run the same command again.' >&2; exit 1; }
 # Download hints live in a config file instead of the script; an existing file is kept as is.
 CONFIG_DIR=/etc/darban
-install -d -o root -g root -m 700 "$CONFIG_DIR"
+# Nobody but root lists it, and its files are root's alone; the link service passes through it to its certificate.
+install -d -o root -g root -m 711 "$CONFIG_DIR"
 if [[ ! -e $CONFIG_DIR/config ]]; then
     ssh_host=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src") {print $(i+1); exit}}' || true)
     ssh_port=$( { sshd -T 2>/dev/null || true; } | awk '$1=="port" && p=="" {p=$2} END {print p}')
@@ -264,8 +265,8 @@ if [[ -e $LE_RENEWAL ]] && ! darban_renew_hook present "$LE_RENEWAL" '/usr/local
     echo "NOTE: could not add this tool's hook to $LE_RENEWAL. certbot still renews the links' certificate; links take a renewal with the next link." >&2
 fi
 # Connection events: the queue and its jobs first, then the lines in server.conf, which the tool writes only when
-# every check passes, with one restart and the way back. Without them, links end as before: when they expire, or
-# when the link service sees the connection.
+# every check passes, with one restart and the way back. Without them, links end when they expire, or when the
+# five-minute check sees the connection.
 if systemctl enable --now 'run-darban\x2devents.mount' darban-events-setup.service darban-events.path darban-sweep.timer >/dev/null 2>&1; then
     /usr/local/sbin/darban enable-events </dev/null || echo 'NOTE: connection events were not turned on. Running the same command again tries once more; see: sudo darban status' >&2
 else

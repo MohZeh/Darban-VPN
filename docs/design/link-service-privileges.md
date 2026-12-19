@@ -1,6 +1,6 @@
 # The link service without root: a feasibility report
 
-**Status:** a report only; nothing in the code changes with it. The decision on what is built, and when, is in [section 6](#6-decision-and-order).
+**Status:** step B was built before v1.0.0, and step C, the user of its own, with #140: [section 9](#9-what-was-built-for-step-c) says how. The sections before it are the report as it was.
 **Base:** `main` at `18ad731`, 2026-11-17. **Systems:** Ubuntu 24.04 (systemd 255) and Ubuntu 26.04 (systemd 259).
 
 Each fact carries where it comes from:
@@ -243,3 +243,41 @@ These are the P points:
 - Connecting to a socket on a read-only mount, and a folder made again after the service started. B does not depend on either: the service can open no unix socket at all (point 2 of the B tests).
 - A system call filter for signals. Not part of B.
 - How an older version reports a link it cannot show again. A test for that belongs with C.
+
+## 9. What was built for step C
+
+The link service runs as the system user `darban-link`, in the group of that name. `setup/install.sh` makes both once
+(`darban_link_account_make` in [`lib/common.sh`](../../lib/common.sh)): no home, no login shell, and the GID of the group in
+`/var/lib/darban/link-group`. An account or a group of that name without the mark is someone else's: the install stops before it
+replaces anything, and no uninstall removes it.
+
+| Path | Owner and group | Mode |
+|---|---|---|
+| `/run/darban-links` | root:darban-link | 2770 |
+| `.meta`, `.ovpn` in it | root:darban-link; darban-link:darban-link once the service wrote it | 640 |
+| `.serving`, `.reloadable` in it | darban-link:darban-link | 640 |
+| `.lock` in it | either, group darban-link | 660 |
+| `/run/darban-link-urls` | root:root | 700 |
+| `.url` in it | root:root | 600 |
+| `/etc/darban` | root:root | 711 |
+| `/etc/darban/link-cert`, `pairs`, the pair in use | root:darban-link | 750 |
+| `fullchain.pem`, `privkey.pem` of that pair | root:darban-link | 640 |
+| `/run/darban-port-share` | the user of OpenVPN:darban-link | 2750 |
+| `/usr/local/lib/darban` | root:root | 711 |
+| `darban-core` in it | root:root | 755 |
+
+- **Root never trusts the shared folder.** A link is made in `/run/darban-link-urls`, given to the group there, and moved in whole.
+  The lock file is only read. When the owner or the mode of a file there has to change, the folder is closed to the service
+  first, so no symlink can take the place of a file meanwhile.
+- **Who ends a link.** The service removes a link whose time is up, and looks at no connection any more: that code is gone from it.
+  The connection events end a link at the first connection, and `darban sweep`, the five-minute check, ends the link of a client
+  that is connected with no event. Both run as root. The sweep also removes the address of a link that is gone.
+- **H4.** A suspension and a revocation remove the links at once. A link never gets more time than its user has left when it is
+  made; a time shortened later is seen by the sweep.
+- **An update** runs `darban links-setup`: it fixes the files of the version before, moves the addresses, writes the tmpfiles rule of
+  port-share again with the new group, and starts a service that still runs as root again. The same command repairs what the
+  diagnostics report.
+- **Going back** to a version whose unit has another user stops the service, gives the files back to root with the addresses
+  beside them, removes the account, and starts the service again.
+- **F-M05.** In the unit, a system call outside `@system-service` fails with EPERM. A unix socket fails with EAFNOSUPPORT, which is what
+  systemd gives for `RestrictAddressFamilies=`, whatever `SystemCallErrorNumber=` says.

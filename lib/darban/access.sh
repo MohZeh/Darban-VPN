@@ -76,7 +76,6 @@ access_account_make() {
     usermod -p '*' -- "$DARBAN_API_NAME" >/dev/null 2>&1 || { fail "The password of $DARBAN_API_NAME could not be made impossible."; return 1; }
     install -d -o root -g root -m 755 "$DARBAN_API_HOME" && install -d -o root -g "$DARBAN_API_NAME" -m 750 "$DARBAN_API_HOME/.ssh" \
         || { fail "The home of $DARBAN_API_NAME, $DARBAN_API_HOME, could not be made."; return 1; }
-    darban_api_lib_mode "$DARBAN_CORE" || { fail "$DARBAN_API_NAME could not be let run $DARBAN_CORE."; return 1; }
     access_keys_sync >/dev/null || { fail "The SSH keys of the programs could not be written to $(access_keys_file)."; return 1; }
 }
 act_programs_access() {

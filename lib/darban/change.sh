@@ -823,7 +823,7 @@ change_pair_serve() {
             if [[ $active != yes ]] || ! port_share_on; then return 0; fi
             if port_share_service_now "$(domain)" && link_service_serves "$want"; then return 0; fi ;;
         # One that cannot reload came after the apply; the old certificate matters more than its download.
-        3) if [[ $1 == old ]] && systemctl restart darban-links.service 2>/dev/null && link_service_serves "$want"; then return 0; fi ;;
+        3) if [[ $1 == old ]] && link_service_restart 2>/dev/null && link_service_serves "$want"; then return 0; fi ;;
     esac
     return 1
 }

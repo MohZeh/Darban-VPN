@@ -265,7 +265,7 @@ record `partial access`, which names the state now and what is left.
 | --- | --- |
 | after an install | the two units in `/etc/systemd/system`, not enabled; no group, no account, no socket |
 | `local` | `darban-api.socket` enabled and started, listening on `/run/darban/api.sock` (root:darban-api 0660); the group `darban-api`, with its GID in `/var/lib/darban/api-group` (0600) |
-| `remote` | the same, and the system account `darban-api` (no password, shell `/bin/sh`, home `/var/lib/darban-api` root:root 0755), its `.ssh` (root:darban-api 0750) and `authorized_keys` (root:darban-api 0640); the library `/usr/local/lib/darban` is root:darban-api 0710 and `darban-core` root:darban-api 0750, so that the account can run it and nothing else there |
+| `remote` | the same, and the system account `darban-api` (no password, shell `/bin/sh`, home `/var/lib/darban-api` root:root 0755), its `.ssh` (root:darban-api 0750) and `authorized_keys` (root:darban-api 0640); the library `/usr/local/lib/darban` is root:root 0711 and `darban-core` 0755, always, so that this account and `darban-link`, that of the link service, can run it and read nothing else there |
 | `off` again | the units, not enabled, and the group with whatever accounts the owner put in it; the socket is stopped and its file gone; the account, its home and its processes are removed, and the library is 0700 again |
 | after an uninstall | nothing: the units, the socket, the account, its home and the group are removed |
 

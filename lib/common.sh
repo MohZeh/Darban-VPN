@@ -46,6 +46,18 @@ DARBAN_API_HOME=/var/lib/darban-api
 DARBAN_API_MARK=/var/lib/darban/api-group
 DARBAN_API_GECOS='Darban machine interface'
 DARBAN_API_UNITS='darban-api.socket darban-api@.service'
+# The link service (#140, docs/design/link-service-privileges.md): its system user and group, of one name; the folder of
+# the link files, which root and that group share; the folder of the addresses of the links, root's alone; the folder of
+# the certificate it serves; and the mark that the group is this tool's, its GID.
+DARBAN_LINK_NAME=darban-link
+DARBAN_LINK_DIR=/run/darban-links
+DARBAN_LINK_URLS=/run/darban-link-urls
+DARBAN_LINK_CERTS=/etc/darban/link-cert
+# The files of port-share, which the service reads through its group, and the tmpfiles rule that makes their folder.
+DARBAN_SHARE_DIR=/run/darban-port-share
+DARBAN_SHARE_RULE=/etc/tmpfiles.d/darban-port-share.conf
+DARBAN_LINK_MARK=/var/lib/darban/link-group
+DARBAN_LINK_GECOS='Darban link service'
 darban_error() { printf 'ERROR: %s\n' "$*" >&2 || true; }
 darban_api_group_ours() {
     # darban_api_group_ours: 0 when the group darban-api is there and this tool made it: its GID is the one of the mark.
@@ -62,18 +74,6 @@ darban_api_account_ours() {
 darban_api_unit_ours() {
     # darban_api_unit_ours <unit file>: 0 when it is not there, or is one this tool installed.
     [[ ! -e $1 ]] || head -n 1 -- "$1" 2>/dev/null | grep -q '^# Darban: '
-}
-darban_api_lib_mode() {
-    # darban_api_lib_mode <darban-core>...: while the account darban-api is there, it may run darban-core, its forced
-    # command, and read nothing of the library; root's alone otherwise. Each darban-core given, and the library folder.
-    local file
-    if darban_api_account_ours; then
-        chgrp -- "$DARBAN_API_NAME" "$DARBAN_LIB" && chmod 710 -- "$DARBAN_LIB" || return 1
-        for file; do chgrp -- "$DARBAN_API_NAME" "$file" && chmod 750 -- "$file" || return 1; done
-    else
-        chgrp -- root "$DARBAN_LIB" && chmod 700 -- "$DARBAN_LIB" || return 1
-        for file; do chgrp -- root "$file" && chmod 700 -- "$file" || return 1; done
-    fi
 }
 darban_api_account_remove() {
     # darban_api_account_remove: the SSH account of programs goes, with its home: its processes are ended first, so no
@@ -97,7 +97,6 @@ darban_api_account_remove() {
         groupadd --system --gid "$gid" -- "$DARBAN_API_NAME" >/dev/null 2>&1 || return 1
     fi
     rm -rf -- "$DARBAN_API_HOME"
-    darban_api_lib_mode "$DARBAN_CORE" || true
 }
 darban_api_remove() {
     # darban_api_remove <unit folder> [keep-group]: the ways in of programs go, as at an uninstall, or before going back
@@ -116,6 +115,162 @@ darban_api_remove() {
         groupdel -- "$DARBAN_API_NAME" >/dev/null 2>&1 || rc=1
     fi
     if [[ ${2:-} != keep-group ]] && ! getent group "$DARBAN_API_NAME" >/dev/null 2>&1; then rm -f -- "$DARBAN_API_MARK"; fi
+    return "$rc"
+}
+darban_link_gid() { getent group "$DARBAN_LINK_NAME" 2>/dev/null | cut -d: -f3; }
+darban_link_group_ours() {
+    # darban_link_group_ours: 0 when the group darban-link is there and this tool made it: its GID is the one of the mark.
+    local gid
+    gid=$(darban_link_gid) || return 1
+    [[ -n $gid && $gid == "$(cat -- "$DARBAN_LINK_MARK" 2>/dev/null)" ]]
+}
+darban_link_account_ours() {
+    # darban_link_account_ours: 0 when the account darban-link is there and this tool made it: in the group of this tool,
+    # with its comment, no home and no shell.
+    local line
+    darban_link_group_ours && line=$(getent passwd "$DARBAN_LINK_NAME" 2>/dev/null) || return 1
+    [[ $(cut -d: -f4- <<<"$line") == "$(darban_link_gid):$DARBAN_LINK_GECOS:/nonexistent:/usr/sbin/nologin" ]]
+}
+darban_link_foreign() {
+    # darban_link_foreign: 0, with the reason and the way out said, when an account or a group darban-link is there that
+    # this tool did not make. It is never taken over.
+    if getent passwd "$DARBAN_LINK_NAME" >/dev/null 2>&1 && ! darban_link_account_ours; then
+        darban_error "An account $DARBAN_LINK_NAME is on this server that this tool did not make. The link page runs as an account of that name, so it is needed. If nothing uses it, remove it and run the same command again: sudo userdel $DARBAN_LINK_NAME"
+        return 0
+    fi
+    if getent group "$DARBAN_LINK_NAME" >/dev/null 2>&1 && ! darban_link_group_ours; then
+        darban_error "A group $DARBAN_LINK_NAME is on this server that this tool did not make. The link page runs in a group of that name, so it is needed. If nothing uses it, remove it and run the same command again: sudo groupdel $DARBAN_LINK_NAME"
+        return 0
+    fi
+    return 1
+}
+darban_link_account_make() {
+    # darban_link_account_make: the system user and group of the link service, once; the group is marked with its GID. What
+    # was made here goes again when the rest fails.
+    local gid made=0
+    if darban_link_account_ours; then return 0; fi
+    if darban_link_foreign; then return 1; fi
+    if ! darban_link_group_ours; then
+        groupadd --system -- "$DARBAN_LINK_NAME" >/dev/null 2>&1 || { darban_error "The group $DARBAN_LINK_NAME could not be made."; return 1; }
+        made=1
+        gid=$(darban_link_gid) || gid=''
+        if [[ ! $gid =~ ^[0-9]+$ ]] || ! mkdir -p -- "${DARBAN_LINK_MARK%/*}" || ! (umask 077; printf '%s\n' "$gid" >"$DARBAN_LINK_MARK"); then
+            groupdel -- "$DARBAN_LINK_NAME" >/dev/null 2>&1 || true
+            darban_error "The group $DARBAN_LINK_NAME could not be marked as this tool's, so it was removed again."
+            return 1
+        fi
+    fi
+    if useradd --system --gid "$DARBAN_LINK_NAME" --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin \
+        --comment "$DARBAN_LINK_GECOS" -- "$DARBAN_LINK_NAME" >/dev/null 2>&1; then return 0; fi
+    if (( made )); then groupdel -- "$DARBAN_LINK_NAME" >/dev/null 2>&1 && rm -f -- "$DARBAN_LINK_MARK"; fi
+    darban_error "The account $DARBAN_LINK_NAME could not be made."
+    return 1
+}
+darban_link_rule_write() {
+    # darban_link_rule_write <file> <user of OpenVPN> <darban-link|root>: the tmpfiles rule of port-share, for a link
+    # service in that group. OpenVPN's user writes a file in the first folder for each connection it hands over, and the
+    # service reads it through the group, which setgid gives each file. The folder of the links too: the service starts at
+    # boot then, and its unit needs it. tmpfiles makes both again at each boot, before OpenVPN starts.
+    local mode=2770
+    if [[ $3 == root ]]; then mode=0700; fi
+    printf '# Darban OVPN: the files of OpenVPN port-share, for the link service.\nd %s 2750 %s %s -\nd %s %s root %s -\n' \
+        "$DARBAN_SHARE_DIR" "$2" "$3" "$DARBAN_LINK_DIR" "$mode" "$3" >"$1" && chmod 644 "$1"
+}
+darban_link_share_group() {
+    # darban_link_share_group <darban-link|root> [another rule file]: port-share, where it is on, for a link service in
+    # that group: its tmpfiles rule, and the folder and the files that are there now. Without this, an uninstall would
+    # leave a rule that names a group that is gone, and OpenVPN no folder after a reboot.
+    local file user rc=0
+    for file in "$DARBAN_SHARE_RULE" "${2:-}"; do
+        [[ -n $file && -f $file ]] || continue
+        user=$(awk -v dir="$DARBAN_SHARE_DIR" '$1 == "d" && $2 == dir {print $4; exit}' "$file")
+        [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || continue
+        darban_link_rule_write "$file.new" "$user" "$1" && mv -f -- "$file.new" "$file" || { rm -f -- "$file.new"; rc=1; }
+    done
+    if [[ -d $DARBAN_SHARE_DIR && ! -L $DARBAN_SHARE_DIR ]]; then
+        chgrp -hR -- "$1" "$DARBAN_SHARE_DIR" && chmod 2750 -- "$DARBAN_SHARE_DIR" || rc=1
+    fi
+    return "$rc"
+}
+darban_link_account_remove() {
+    # darban_link_account_remove: the user and the group of the link service go, once the service has stopped, at an
+    # uninstall or before going back to a version that does not have them. The certificate of the links, which stays, is
+    # root's alone again, so no later group with the same GID can read its key. An account or a group this tool did not
+    # make stays. Returns 1 when something of this tool is left.
+    local try rc=0
+    if darban_link_account_ours; then
+        pkill -KILL -u "$DARBAN_LINK_NAME" >/dev/null 2>&1 || true
+        for try in 1 2 3 4 5 6 7 8 9 10; do
+            pgrep -u "$DARBAN_LINK_NAME" >/dev/null 2>&1 || break
+            sleep 0.2
+        done
+        userdel -- "$DARBAN_LINK_NAME" >/dev/null 2>&1 || rc=1
+    fi
+    if [[ -d $DARBAN_LINK_CERTS ]]; then
+        chgrp -hR -- root "$DARBAN_LINK_CERTS" && chmod -R g-rwx -- "$DARBAN_LINK_CERTS" || rc=1
+    fi
+    if [[ -d ${DARBAN_LINK_CERTS%/*} ]]; then chmod 00700 -- "${DARBAN_LINK_CERTS%/*}" || rc=1; fi
+    darban_link_share_group root || rc=1
+    # userdel takes the group of the same name with it, as a rule.
+    if (( rc == 0 )) && darban_link_group_ours; then groupdel -- "$DARBAN_LINK_NAME" >/dev/null 2>&1 || rc=1; fi
+    if ! getent group "$DARBAN_LINK_NAME" >/dev/null 2>&1; then rm -f -- "$DARBAN_LINK_MARK"; fi
+    return "$rc"
+}
+darban_link_is() {
+    # darban_link_is <path> <user:group> <mode>: 0 when the path, never through a link, is exactly so.
+    [[ ! -L $1 && $(stat -c '%U:%G %a' -- "$1" 2>/dev/null) == "$2 $3" ]]
+}
+darban_link_file_set() {
+    # darban_link_file_set <group> <mode> <file>: that group and mode for a file of the links. The link service, or the
+    # end of a link, may take a file away at any moment: one that is gone needs nothing, so it is no failure.
+    if chgrp -- "$1" "$3" 2>/dev/null && chmod "$2" -- "$3" 2>/dev/null; then return 0; fi
+    [[ ! -e $3 && ! -L $3 ]]
+}
+darban_link_files_grant() {
+    # darban_link_files_grant: the folder of the link files is there, root's and of the group darban-link, and the service
+    # reads every file root put in it. The files of a version before it had this user get its group, and the addresses of
+    # links that version kept beside them move to their own folder. While a file is changed the folder is closed to the
+    # service, so it cannot put a symlink in the place of one; nothing is changed, and nothing closed, when all is right.
+    # Under the CA lock.
+    local gid file mode rc=0
+    gid=$(darban_link_gid) || gid=''
+    if [[ ! $gid =~ ^[0-9]+$ || -L $DARBAN_LINK_DIR ]]; then return 1; fi
+    if [[ ! -d $DARBAN_LINK_DIR ]]; then install -d -o root -g "$DARBAN_LINK_NAME" -m 2770 "$DARBAN_LINK_DIR"; return; fi
+    if darban_link_is "$DARBAN_LINK_DIR" "root:$DARBAN_LINK_NAME" 2770 && ! compgen -G "$DARBAN_LINK_DIR/*.url" >/dev/null \
+        && [[ -z $(find "$DARBAN_LINK_DIR" -maxdepth 1 -type f -uid "$EUID" \( ! -gid "$gid" -o ! -name .lock ! -perm 640 -o -name .lock ! -perm 660 \) -print -quit) ]]; then
+        return 0
+    fi
+    chown root:root -- "$DARBAN_LINK_DIR" && chmod 00700 -- "$DARBAN_LINK_DIR" || return 1
+    while IFS= read -r -d '' file; do
+        mode=640
+        if [[ ${file##*/} == .lock ]]; then mode=660; fi
+        darban_link_file_set "$DARBAN_LINK_NAME" "$mode" "$file" || rc=1
+    done < <(find "$DARBAN_LINK_DIR" -maxdepth 1 -type f -uid "$EUID" ! -name '*.url' -print0 2>/dev/null)
+    for file in "$DARBAN_LINK_DIR"/*.url; do
+        [[ -e $file || -L $file ]] || continue
+        if [[ -f $file && ! -L $file && -O $file ]]; then
+            install -d -o root -g root -m 700 "$DARBAN_LINK_URLS" && mv -fT -- "$file" "$DARBAN_LINK_URLS/${file##*/}" || rc=1
+        else
+            rm -f -- "$file" || rc=1
+        fi
+    done
+    chown "root:$DARBAN_LINK_NAME" -- "$DARBAN_LINK_DIR" && chmod 2770 -- "$DARBAN_LINK_DIR" || rc=1
+    return "$rc"
+}
+darban_link_files_back() {
+    # darban_link_files_back: the link files as a version before the user darban-link keeps them, with its link service
+    # stopped: root's alone, with the addresses of the links beside them, so the links that are open go on there.
+    local file rc=0
+    if [[ -d $DARBAN_LINK_DIR && ! -L $DARBAN_LINK_DIR ]]; then
+        chown root:root -- "$DARBAN_LINK_DIR" && chmod 00700 -- "$DARBAN_LINK_DIR" || return 1
+        find "$DARBAN_LINK_DIR" -maxdepth 1 -type f -exec chown root:root -- {} + || rc=1
+        find "$DARBAN_LINK_DIR" -maxdepth 1 -type f -exec chmod 600 -- {} + || rc=1
+        for file in "$DARBAN_LINK_URLS"/*.url; do
+            [[ -f $file ]] || continue
+            mv -fT -- "$file" "$DARBAN_LINK_DIR/${file##*/}" || rc=1
+        done
+    fi
+    if (( rc == 0 )); then rm -rf -- "$DARBAN_LINK_URLS"; fi
     return "$rc"
 }
 darban_events_units_remove() {
@@ -178,13 +333,9 @@ darban_core_stage() {
     # download, never takes the place of one that does.
     local new=$1 target=$2 want=${3:-} temp said rc=0 how
     temp=$(mktemp "${target%/*}/.darban-core.XXXXXXXX") || { darban_error "Could not make a temp file beside $target."; return 1; }
-    if ! cp -- "$new" "$temp" || ! chmod 700 -- "$temp"; then
-        rm -f -- "$temp"
-        darban_error "Could not copy the new darban-core beside $target. The installed one stays; nothing was replaced."
-        return 1
-    fi
-    # While programs come in over SSH, the account darban-api runs darban-core: the new one keeps that, in the same rename.
-    if darban_api_account_ours && { ! chgrp -- "$DARBAN_API_NAME" "$temp" || ! chmod 750 -- "$temp"; }; then
+    # Two accounts without any right run it too: darban-link, the link service, and darban-api, the programs that come in
+    # over SSH. It holds nothing secret, and the rest of the library stays root's alone.
+    if ! cp -- "$new" "$temp" || ! chmod 755 -- "$temp"; then
         rm -f -- "$temp"
         darban_error "Could not copy the new darban-core beside $target. The installed one stays; nothing was replaced."
         return 1

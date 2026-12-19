@@ -232,6 +232,7 @@ sudo darban update list    # the version installed, a newer release, and the one
 sudo darban backup set-key age1...   # the public key backups are locked with
 sudo darban update         # check for a release and install it
 sudo darban enable-events  # turn on connection events (one OpenVPN restart)
+sudo darban links-setup    # let the link service read what it serves, and nothing else
 sudo darban about          # version, project address and contact
 sudo darban uninstall      # remove only this tool
 sudo darban remove-all     # remove this tool, OpenVPN, the CA and profiles

@@ -33,7 +33,7 @@ backup_key_fact() {
 backup_set_recipient() {
     # backup_set_recipient <key> <who> <now> [fingerprint of the key it replaces]: backup.conf, whole or not at all.
     local temp
-    install -d -m 700 "$CONFIG_DIR" || return 1
+    install -d -m 711 "$CONFIG_DIR" || return 1
     temp=$(mktemp "$CONFIG_DIR/.backup.XXXXXXXX") || return 1
     darban_tmp_register "$temp"
     {

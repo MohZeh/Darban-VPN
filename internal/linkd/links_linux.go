@@ -25,7 +25,7 @@ func Links(dir string) ([]Link, error) {
 	out := []Link{}
 	for _, e := range list {
 		key, ok := strings.CutSuffix(e.Name(), ".meta")
-		if !ok || !tokenRE.MatchString(key) {
+		if !ok || !tokenRE.MatchString(key) || !e.Type().IsRegular() {
 			continue
 		}
 		if r := s.read(key); r != nil {

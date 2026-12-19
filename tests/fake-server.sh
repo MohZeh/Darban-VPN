@@ -149,12 +149,19 @@ STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$E/bin/chown"
 printf '#!/usr/bin/env bash\necho "chgrp $*" >> "${STUB_LOG:-/dev/null}"\nexit 0\n' > "$E/bin/chgrp"
 # The accounts and groups of the system, for the ways in of programs: lines of passwd and group in files of their own.
+# The user of the link service is there, as after an install, until $E/no-link-user is.
 # Every other question of getent goes to the real one. FAKE_USERDEL_FAILS: userdel fails; FAKE_USERADD_FAILS: useradd fails.
-: > "$E/passwd"; : > "$E/group"
+: > "$E/passwd"; : > "$E/group"; echo 989 > "$E/link-group"
 cat > "$E/bin/getent" <<STUB
 #!/usr/bin/env bash
 case \$1 in
-  passwd|group) [[ \$# -ge 2 ]] || exec cat "$E/\$1"; grep -m1 "^\$2:" "$E/\$1" ;;
+  passwd|group)
+    [[ \$# -ge 2 ]] || exec cat "$E/\$1"
+    if [[ \$2 == darban-link && ! -e "$E/no-link-user" ]]; then
+        if [[ \$1 == passwd ]]; then echo 'darban-link:x:989:989:Darban link service:/nonexistent:/usr/sbin/nologin'; else echo 'darban-link:x:989:'; fi
+        exit 0
+    fi
+    grep -m1 "^\$2:" "$E/\$1" ;;
   *) exec /usr/bin/getent "\$@" ;;
 esac
 STUB
@@ -185,17 +192,19 @@ cat > "$E/bin/userdel" <<STUB
 #!/usr/bin/env bash
 echo "userdel \$*" >> "\$STUB_LOG"
 [[ -z \${FAKE_USERDEL_FAILS:-} ]] || exit 8
-name=\${*: -1}; grep -q "^\$name:" "$E/passwd" || exit 6
+name=\${*: -1}
+if [[ \$name == darban-link && ! -e "$E/no-link-user" ]]; then : > "$E/no-link-user"; exit 0; fi
+grep -q "^\$name:" "$E/passwd" || exit 6
 sed -i "/^\$name:/d" "$E/passwd" "$E/group"
 STUB
 printf '#!/usr/bin/env bash\necho "usermod $*" >> "$STUB_LOG"\nexit 0\n' > "$E/bin/usermod"
-# pkill and pgrep: only the account darban-api is a stand-in; every other call, as the tests that kill a process of
+# pkill and pgrep: only the accounts darban-api and darban-link are stand-ins; every other call, as the tests that kill a process of
 # their own make, goes to the real one.
 for tool in pkill pgrep; do
     real=/usr/bin/$tool; [[ -x $real ]] || real=/bin/$tool
     # shellcheck disable=SC2016 # the text of the stub, expanded when it runs
     if [[ $tool == pkill ]]; then fake='echo "pkill $*" >> "$STUB_LOG"; exit 1'; else fake='exit 1'; fi
-    printf '#!/usr/bin/env bash\ncase " $* " in *" darban-api "*) %s ;; esac\nexec %s "$@"\n' "$fake" "$real" > "$E/bin/$tool"
+    printf '#!/usr/bin/env bash\ncase " $* " in *" darban-api "*|*" darban-link "*) %s ;; esac\nexec %s "$@"\n' "$fake" "$real" > "$E/bin/$tool"
 done
 # sshd -T: FAKE_SSHD_T, or a configuration that lets darban-api in.
 cat > "$E/bin/sshd" <<'STUB'
@@ -296,8 +305,13 @@ sed -e "s#^DARBAN_LIB=.*#DARBAN_LIB=$E/lib#" -e "s#^DARBAN_PKI=.*#DARBAN_PKI=$P#
     -e "s#^DARBAN_CONFIG=.*#DARBAN_CONFIG=$E/cfg/config#" \
     -e "s#^DARBAN_API_SOCKET=.*#DARBAN_API_SOCKET=$E/run/darban/api.sock#" -e "s#^DARBAN_API_HOME=.*#DARBAN_API_HOME=$E/api-home#" \
     -e "s#^DARBAN_API_MARK=.*#DARBAN_API_MARK=$E/varlib/api-group#" \
+    -e "s#^DARBAN_LINK_DIR=.*#DARBAN_LINK_DIR=$E/links#" -e "s#^DARBAN_LINK_URLS=.*#DARBAN_LINK_URLS=$E/link-urls#" \
+    -e "s#^DARBAN_LINK_CERTS=.*#DARBAN_LINK_CERTS=$E/cfg/link-cert#" -e "s#^DARBAN_LINK_MARK=.*#DARBAN_LINK_MARK=$E/link-group#" \
+    -e "s#^DARBAN_SHARE_DIR=.*#DARBAN_SHARE_DIR=$E/run/darban-port-share#" -e "s#^DARBAN_SHARE_RULE=.*#DARBAN_SHARE_RULE=$E/tmpfiles/darban-port-share.conf#" \
     "$SRC/lib/common.sh" > "$E/lib/common.sh"
 echo 'darban_require_root() { :; }' >> "$E/lib/common.sh"
+# The tests are not root, so no file can have the owners of a server: each is right, unless $E/link-wrong/<name> is there.
+echo "darban_link_is() { [[ ! -e '$E/link-wrong/'\${1##*/} ]]; }" >> "$E/lib/common.sh"
 cp "$SRC/lib/ui.sh" "$E/lib/ui.sh"
 # darban-core where paths.sh finds it, $DARBAN_LIB/darban-core: DARBAN_TEST_CORE, or the one scripts/build-core.sh built
 # for this machine, as CI does before the tests.

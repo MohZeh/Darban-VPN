@@ -5,6 +5,8 @@ LIB=/usr/local/lib/darban
 SBIN=/usr/local/sbin
 UNITS=/etc/systemd/system
 LINKS=/run/darban-links
+# The addresses of the links, which only root reads.
+LINK_URLS=/run/darban-link-urls
 CONFIG_DIR=/etc/darban
 LE_DIR=/etc/letsencrypt
 # The deploy hook this tool puts in certbot's renewal file of the links' certificate.
@@ -73,7 +75,11 @@ rm -rf -- "$UNITS/darban-links.service.d"
 rm -f -- "$UNITS/darban-crl.timer" "$UNITS/darban-crl.service" "$UNITS/darban-links.service" "$UNITS/darban-backup.service" \
     "$UNITS/darban-geo.timer" "$UNITS/darban-geo.service" "$UNITS/darban-settings-boot.service"
 # Links hold copies of profiles with private keys.
-rm -rf -- "$LINKS"
+rm -rf -- "$LINKS" "$LINK_URLS"
+# The user and the group the link service ran as, once it has stopped; ones this tool did not make stay.
+if declare -F darban_link_account_remove >/dev/null; then
+    darban_link_account_remove || echo 'WARNING: the account or the group darban-link could not be removed. See: getent passwd darban-link; getent group darban-link' >&2
+fi
 systemctl daemon-reload >/dev/null 2>&1 || true
 rm -f -- "$SBIN/darban" "$SBIN/darban-crl-maintain" /usr/local/libexec/darban-backup-send
 rm -rf -- "$LIB"

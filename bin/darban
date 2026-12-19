@@ -118,6 +118,7 @@ Commands:
   connected  list the clients connected right now
   update     check for a new release and install it; update list only says which versions there are
   enable-events turn on connection events, with one OpenVPN restart (the installer does this)
+  links-setup   let the link service read what it serves, and nothing else (the installer does this)
   welcome    show the next steps of a new server
   about      show the version, project address and contact
   uninstall  remove this tool; OpenVPN, the PKI and the CRL are kept
@@ -216,12 +217,13 @@ main() {
                 cli_parse "$cmd" "$@" || exit $?
                 CLI_ARGS=("$@")
                 break ;;
-            # For systemd only: the jobs of connection events, which need nothing of the menu.
-            events|sweep|events-setup)
+            # For systemd and the installer: the jobs of connection events, and what the link service needs. They need
+            # nothing of the menu.
+            events|sweep|events-setup|links-setup)
                 darban_require_root || exit 1
                 # The hours of Settings and the SSH user, for the files kept on the server.
                 load_config
-                case $1 in events) run_action events_worker ;; sweep) run_action sweep ;; *) run_action events_setup ;; esac
+                case $1 in events) run_action events_worker ;; sweep) run_action sweep ;; links-setup) run_action links_setup ;; *) run_action events_setup ;; esac
                 exit "$ACTION_RC" ;;
             # "update" alone is the screen of menu 9; "update list" is a command without the menu.
             update)

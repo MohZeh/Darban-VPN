@@ -525,7 +525,7 @@ share_rows() {
     share_records_load || true
     if [[ -d $LINK_DIR ]]; then
         for meta in "$LINK_DIR"/*.meta; do
-            [[ -e $meta ]] || continue
+            [[ -f $meta && ! -L $meta ]] || continue
             name=$(awk -F= '$1=="name" {print substr($0, 6); exit}' "$meta")
             if [[ ! -e ${meta%.meta}.ovpn ]]; then share_row_add orphan link "$name" "$meta" '' 0; continue; fi
             serial=$(share_serial "${meta%.meta}.ovpn" "$name") || serial=''
@@ -598,7 +598,7 @@ drop_share() {
     # drop_share <kind> <file>: a link goes with all its files, under the lock the link service takes too.
     local serial
     if [[ $1 == link ]]; then
-        links_locked rm -f -- "$2" "${2%.meta}.ovpn" "${2%.meta}.url" "${2%.meta}.tmp"
+        links_locked link_drop "$2"
     elif [[ $1 == server ]]; then
         rm -f -- "$2" "${2%.ovpn}.share"
     elif [[ $1 == copy ]]; then
@@ -663,6 +663,10 @@ share_by_link() {
     minutes=$(( hours * 60 ))
     if (( hours < $(link_hours) )); then warn "The link certificate ends sooner than $(hours_label "$(link_hours)"), so this link works for at most $label."; fi
     act_link_make "$name" $(( minutes * 60 )) "${2:-auto}" || return
+    if [[ -n $PROFILE_UNTIL && $LINK_EXPIRES == "$PROFILE_UNTIL" ]]; then
+        label="until $(date -u -d "@$LINK_EXPIRES" '+%Y-%m-%d %H:%M') UTC"
+        warn "The time of this user is up before the $(hours_label "$hours") of a link, so this link works $label."
+    fi
     url=$LINK_URL
     note=$(link_note)
     LINK_MORE_LABEL=$label LINK_MORE_NOTE=$note
@@ -687,24 +691,33 @@ act_link_make() {
     # user suspended (H4).
     client_valid "$name" || { warn "\"$name\" no longer has a valid certificate, so no link was made."; return 1; }
     profile_servable "$name" || return "$ACT_INVALID"
-    install -d -m 700 "$LINK_DIR" || return 1
+    # The link service shares the folder of the links, so nothing is written there: the files of this link are made in a
+    # folder of root's own on the same disk, given to its group, and moved in whole.
+    darban_link_files_grant || { fail "The folder of the links could not be prepared for the link service, so no link was made. Run the install command again: it makes the account $DARBAN_LINK_NAME when it is missing."; return 1; }
+    install -d -o root -g root -m 700 "$LINK_URL_DIR" || return 1
     token=$(openssl rand -hex 32) || return 1
     key=$(printf '%s' "$token" | sha256sum | awk '{print $1}')
     now=$(date -u +%s)
     expires=$(( now + seconds ))
-    install -m 600 "$OUT_DIR/$name.ovpn" "$LINK_DIR/$key.ovpn" || return 1
+    # A link never outlives the time of its user: the link service does not know the users, and the five-minute check
+    # would come after it (H4).
+    if [[ -n $PROFILE_UNTIL ]] && (( expires > PROFILE_UNTIL )); then
+        expires=$PROFILE_UNTIL seconds=$(( PROFILE_UNTIL - now ))
+        (( seconds > 0 )) || { warn "The time of this user is up, so no link was made."; return "$ACT_INVALID"; }
+    fi
+    install -m 600 "$OUT_DIR/$name.ovpn" "$LINK_URL_DIR/$key.ovpn" || return 1
     url=https://$host
     public=$(link_public_port)
     if [[ $public != 443 ]]; then url+=:$public; fi
     url+=/l/$token
     # The address itself, so menu 6 can show a link again. Only root reads it, and root can read the profile
     # anyway; the link service never reads it.
-    printf '%s\npassword=%s\n' "$url" "$([[ -n $PROFILE_PASSWORD ]] && echo yes || echo no)" >"$LINK_DIR/$key.url" || return 1
-    chmod 600 "$LINK_DIR/$key.url"
+    printf '%s\npassword=%s\n' "$url" "$([[ -n $PROFILE_PASSWORD ]] && echo yes || echo no)" >"$LINK_URL_DIR/$key.url" || return 1
+    chmod 600 "$LINK_URL_DIR/$key.url"
     # The .meta file appears last: until then, the link does not exist for the server. Besides the time in seconds,
     # which an older link service reads, it records the boot and the hundredth of a second since it, a clock NTP
     # cannot move: a connection event ends only a link made before it.
-    temp=$LINK_DIR/$key.tmp
+    temp=$LINK_URL_DIR/$key.tmp
     read -r boot </proc/sys/kernel/random/boot_id || boot=''
     cs=$(uptime_cs) || cs=''
     us=${EPOCHREALTIME//[!0-9]/}
@@ -719,9 +732,14 @@ act_link_make() {
     printf 'file=%s\n' "$(offered=$(client_offered_name "$name"); printf '%s' "${offered%.ovpn}")" >>"$temp" || return 1
     # The transport the profile was written for, for the list of the machine interface; none for every endpoint.
     if [[ $transport == udp || $transport == tcp ]]; then printf 'transport=%s\n' "$transport" >>"$temp" || return 1; fi
-    mv -f -- "$temp" "$LINK_DIR/$key.meta" || return 1
+    if ! chgrp -- "$DARBAN_LINK_NAME" "$LINK_URL_DIR/$key.ovpn" "$temp" || ! chmod 640 "$LINK_URL_DIR/$key.ovpn" "$temp" \
+        || ! mv -fT -- "$LINK_URL_DIR/$key.ovpn" "$LINK_DIR/$key.ovpn" || ! mv -fT -- "$temp" "$LINK_DIR/$key.meta"; then
+        rm -f -- "$LINK_URL_DIR/$key.ovpn" "$temp"
+        link_drop "$LINK_DIR/$key.meta"
+        return 1
+    fi
     if ! start_link_service "$host"; then
-        rm -f -- "$LINK_DIR/$key.meta" "$LINK_DIR/$key.ovpn" "$LINK_DIR/$key.url"
+        link_drop "$LINK_DIR/$key.meta"
         fail "The link service did not start on TCP $(link_listen_port). Check: $(cmd journalctl -u darban-links.service -n 30 --no-pager)"
         return 1
     fi

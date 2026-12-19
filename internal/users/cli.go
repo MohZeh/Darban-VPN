@@ -79,7 +79,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
   denied   one "denied CN" for each active profile of a suspended user: what the connection script refuses
   servable --profile CN
            whether the profile may be handed out now (H4): refused when its user holds it suspended, past their
-           time, or the profile is not active; a certificate no user holds is the CA's to decide. Prints nothing
+           time, or the profile is not active; a certificate no user holds is the CA's to decide. Prints
+           "until EPOCH" when the user's time has an end, so nothing handed out lasts longer
   plan-list
            prints "plan ID KIND VOLUME DURATION RESET START PROFILES NAME" for each plan
   plan-get --plan ID
@@ -449,7 +450,13 @@ func run(args []string, stdout io.Writer) error {
 	case "profile-remove":
 		err = changedUser(store.RemoveProfile(root, o("id"), o("profile")))
 	case "servable":
-		_, err = store.Servable(o("profile"))
+		var u *User
+		if u, err = store.Servable(o("profile")); err != nil {
+			return err
+		}
+		if u != nil && u.Duration > 0 && u.Started > 0 {
+			w.Write("until", strconv.FormatInt(u.Started+int64(u.Duration)*86400, 10))
+		}
 	case "suspend":
 		err = changedUser(store.Suspend(root, o("id")))
 	case "resume":

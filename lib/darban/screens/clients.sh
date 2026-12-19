@@ -233,7 +233,8 @@ scr_links_and_files() {
 }
 link_actions() {
     # link_actions <meta> <name>: show the link again, or cancel it.
-    local meta=$1 name=$2 saved=${1%.meta}.url url='' locked='' rc=0
+    local meta=$1 name=$2 saved=${1##*/} url='' locked='' rc=0
+    saved=$LINK_URL_DIR/${saved%.meta}.url
     if [[ -s $saved ]]; then { IFS= read -r url; IFS= read -r locked; } <"$saved" || true; fi
     if [[ -n $url ]]; then
         choose_one "The link for $name" 'Show the link again and copy it' 'Cancel the link' 'Back' || return 0

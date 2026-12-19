@@ -8,7 +8,9 @@ DARBAN_EMAIL=zehtabex@gmail.com
 BACKUP_ROOT=/var/backups/darban
 SBIN_DIR=/usr/local/sbin
 UNIT_DIR=/etc/systemd/system
-LINK_DIR=/run/darban-links
+LINK_DIR=$DARBAN_LINK_DIR
+# The address of each link, and a link while it is being written: root's alone, apart from what the link service reads.
+LINK_URL_DIR=$DARBAN_LINK_URLS
 # Connection events: the script OpenVPN runs, its queue in a tmpfs of its own, and when each client was seen.
 EVENT_SCRIPT=/usr/local/libexec/darban-ovpn-event
 EVENT_DIR=/run/darban-events
@@ -174,8 +176,8 @@ OPENVPN_BOTH_MIN=2.7.5
 # port-share: OpenVPN hands a connection to its TCP port that is not OpenVPN to the link service, and writes a file
 # here for each, named by the address the link service sees and holding the real one. In /run, made at boot by
 # tmpfiles: OpenVPN's user writes it, the link service reads it, and nothing in it outlives a reboot.
-PORT_SHARE_DIR=/run/darban-port-share
-PORT_SHARE_TMPFILES=/etc/tmpfiles.d/darban-port-share.conf
+PORT_SHARE_DIR=$DARBAN_SHARE_DIR
+PORT_SHARE_TMPFILES=$DARBAN_SHARE_RULE
 # The link service stays up while port-share is on, and starts again if it fails.
 LINK_UNIT_DROPIN=$UNIT_DIR/darban-links.service.d/darban-port-share.conf
 # The kernel's connection tracking table, which NAT uses; Diagnostics read how full it is.
@@ -300,6 +302,8 @@ CHANGE_CERT_MISMATCH=false
 CHANGE_PAIR_OLD='' CHANGE_PAIR_NEW=''
 LIST_HIDDEN=0
 PROFILE_PASSWORD=''
+# When the time of the user of a profile is up, set by profile_servable; empty when it has no end.
+PROFILE_UNTIL=''
 # The protocol a profile is shared for: auto, udp or tcp. Menu 5 asks only when the server listens on both.
 PICKED_PROTOCOL=auto
 CHOSEN=1

@@ -165,8 +165,8 @@ Taken in this order, never the other way round, and never twice in a process:
    it checks the password, and takes the identity lock inside it, and nothing else. `programs.json.lock`, beside them, is
    held around each write of the programs, with no lock taken inside it: the sessions of a console are ended after it is let
    go. Who reads the programs takes no lock, since a write replaces the whole file.
-6. **The lock of the link files**, `links_locked` (`$LINK_DIR/.lock`): the innermost of the manager's. The link service
-   takes it and nothing else, and nothing run under it takes any lock above.
+6. **The lock of the link files**, `links_locked` (`$LINK_DIR/.lock`): the innermost of the manager's. The link service,
+   which runs as the user `darban-link`, takes it and nothing else, and nothing run under it takes any lock above.
 7. **The consoles' sessions and the stores of the machine interface** (G8b, `docs/design/machine-api.md`):
    `sessions.json.lock` beside the identity directory, and `rate.json.lock`, `requests.json.lock`,
    `downloads.json.lock` and `audit.jsonl.lock` in `/var/lib/darban/api`, and `upload.json.lock` in

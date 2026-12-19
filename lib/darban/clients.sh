@@ -492,9 +492,14 @@ profile_servable() {
     # profile_servable <name>: the profile may be handed out now (H4), by a link or as a file kept on the server: its user
     # is active and their time is not up, and the profile is active. Says why not. A store that cannot be read refuses
     # too. A certificate no user holds yet is the CA's to decide.
+    # PROFILE_UNTIL is when its user's time is up, in seconds since 1970, or empty.
     local out
+    PROFILE_UNTIL=''
     [[ -e $USERS_DIR/profiles.index || -d $USERS_DIR ]] || return 0
-    out=$(users_core servable --profile "$1" 2>&1) && return 0
+    if out=$(users_core servable --profile "$1" 2>&1); then
+        PROFILE_UNTIL=$(awk -F '\t' '$1 == "until" && $2 ~ /^[0-9]+$/ {print $2; exit}' <<<"$out")
+        return 0
+    fi
     case $out in
         'REFUSED: not_servable: '*|'REFUSED: user_expired: '*) warn "$(safe_text "$(client_label "$1")") is not handed out: $(safe_text "${out#*: *: }")." ;;
         *) warn "Could not read the state of the user of $(safe_text "$(client_label "$1")"), so it is not handed out: $(safe_text "$out")" ;;
@@ -1116,10 +1121,10 @@ act_shares_list() {
     share_records_load || true
     if [[ -d $LINK_DIR ]]; then
         for meta in "$LINK_DIR"/*.meta; do
-            [[ -e $meta ]] || continue
+            [[ -f $meta && ! -L $meta ]] || continue
             expires=$(awk -F= '$1=="expires" {print $2}' "$meta")
             if [[ ! $expires =~ ^[0-9]+$ ]] || (( expires <= now )); then
-                if ca_lock; then links_locked rm -f -- "$meta" "${meta%.meta}.ovpn" "${meta%.meta}.url" || true; ca_unlock; fi
+                if ca_lock; then links_locked link_drop "$meta" || true; ca_unlock; fi
                 continue
             fi
             name=$(awk -F= '$1=="name" {print $2}' "$meta")
@@ -1148,7 +1153,7 @@ act_link_cancel() {
     ca_lock || return 1
     # Checked again under the lock: the link may have ended meanwhile, at its client's first connection.
     if [[ ! -e $meta ]]; then ca_unlock; info "The link for \"$(safe_text "$name")\" has already ended."; return "$ACT_NOT_FOUND"; fi
-    links_locked rm -f -- "$meta" "${meta%.meta}.ovpn" "${meta%.meta}.url" || return 1
+    links_locked link_drop "$meta" || return 1
     ca_unlock
     record cancelled "$name"
     audit "temporary link cancelled: $name"

@@ -101,7 +101,7 @@ link_service_serves() {
 link_service_reloadable() {
     # Only a service from this version reloads on SIGHUP; an older one would end.
     local pid=''
-    [[ -s $LINK_DIR/.reloadable ]] && IFS= read -r pid <"$LINK_DIR/.reloadable"
+    [[ -f $LINK_DIR/.reloadable && ! -L $LINK_DIR/.reloadable ]] && IFS= read -r pid <"$LINK_DIR/.reloadable"
     [[ -n $pid && $pid == "$(systemctl show -p MainPID --value darban-links.service 2>/dev/null)" ]]
 }
 link_service_take() {
@@ -153,9 +153,79 @@ link_service_stays() {
     # under the same lock when it decides to end.
     local pid='' sum='' source=''
     systemctl is-active --quiet darban-links.service 2>/dev/null || return 1
+    # The service writes it, so nothing but a plain file is read, and nothing but a plain file is summed.
+    [[ -f $LINK_DIR/.serving && ! -L $LINK_DIR/.serving ]] || return 1
     { IFS= read -r pid && IFS= read -r sum && IFS= read -r source; } 2>/dev/null <"$LINK_DIR/.serving" || return 1
     [[ $pid =~ ^[1-9][0-9]*$ && $pid == "$(systemctl show -p MainPID --value darban-links.service 2>/dev/null)" ]] || return 1
-    valid_abs_path "$source" && [[ $sum =~ ^[0-9a-f]{64}$ && $(sha256sum -- "$source" 2>/dev/null) == "$sum "* ]]
+    valid_abs_path "$source" && [[ -f $source && $sum =~ ^[0-9a-f]{64}$ && $(sha256sum -- "$source" 2>/dev/null) == "$sum "* ]]
+}
+link_access_grant() {
+    # link_access_grant: the user of the link service, darban-link, reads what it serves and nothing else of this tool: the
+    # link files, and the certificate in use with its key. Under the CA lock. Quick when all is right already.
+    local id file rc=0
+    darban_link_files_grant || { fail "The link files could not be given to the group $DARBAN_LINK_NAME, so links do not open. Run the install command again: it makes what is missing."; return 1; }
+    chmod 711 -- "$CONFIG_DIR" || return 1
+    if id=$(link_pair_current); then link_pair_grant "$id" || return 1; fi
+    # The addresses of the links are root's alone.
+    if [[ -d $LINK_URL_DIR ]]; then
+        chown root:root -- "$LINK_URL_DIR" && chmod 00700 -- "$LINK_URL_DIR" || return 1
+        for file in "$LINK_URL_DIR"/*; do
+            if [[ -f $file && ! -L $file ]]; then darban_link_file_set root 600 "$file" || rc=1; fi
+        done
+    fi
+    return "$rc"
+}
+link_service_restart() {
+    # link_service_restart: the link service starts again, able to read its files. One that runs as another user, as root
+    # before an update, stops first, so it writes no file after they were given. Nothing is touched once the new one
+    # starts: it writes its own files then, and a folder closed for a moment would keep it from that.
+    local pid
+    pid=$(systemctl show -p MainPID --value darban-links.service 2>/dev/null) || pid=''
+    if [[ $pid =~ ^[1-9][0-9]*$ ]] && ! link_process_ours "$pid"; then systemctl stop darban-links.service 2>/dev/null || true; fi
+    link_access_grant && systemctl restart darban-links.service
+}
+links_setup() {
+    # darban links-setup, which an install runs: what the link service needs on this version, also for links made by a
+    # version whose service ran as root. One that runs as another user than its own is started again, so the links that are
+    # open keep working. 1: something of it did not work.
+    local pid rc=0 had=0
+    if ! darban_link_account_ours; then
+        fail "The account $DARBAN_LINK_NAME, which the link service runs as, is missing or was changed. Run the install command again: it makes it."
+        return 1
+    fi
+    ca_lock || return 1
+    link_pair_migrate || true
+    if [[ -d $LINK_DIR ]]; then had=1; fi
+    link_access_grant || rc=1
+    # Made again with the first link: the five-minute check has nothing to look at until then.
+    if (( ! had )); then rmdir -- "$LINK_DIR" 2>/dev/null || true; fi
+    # A change of settings that waits keeps the rule it would put back.
+    darban_link_share_group "$DARBAN_LINK_NAME" "$CHANGE_DIR/pending/services/rule" || { warn "The files of port-share could not be given to the group $DARBAN_LINK_NAME."; rc=1; }
+    if systemctl is-active --quiet darban-links.service 2>/dev/null; then
+        pid=$(systemctl show -p MainPID --value darban-links.service 2>/dev/null) || pid=''
+        if [[ $pid =~ ^[1-9][0-9]*$ ]] && ! link_process_ours "$pid"; then
+            if ! link_service_restart; then
+                rc=1
+            else
+                sleep "${DARBAN_LINKS_SETTLE:-1}"
+                systemctl is-active --quiet darban-links.service 2>/dev/null || rc=1
+            fi
+            if (( rc )); then warn "The link service did not start again. See: $(cmd journalctl -u darban-links.service -n 30 --no-pager)"; fi
+        fi
+    fi
+    ca_unlock
+    return "$rc"
+}
+link_process_ours() {
+    # link_process_ours <pid>: the process runs as the user of the link service.
+    [[ $(stat -c '%U' -- "/proc/$1" 2>/dev/null) == "$DARBAN_LINK_NAME" ]]
+}
+link_drop() {
+    # link_drop <meta file>: the link goes, with all its files. The link service removes its own files of a link that
+    # ended; the address goes here, or with the five-minute check.
+    local key=${1##*/}
+    key=${key%.meta}
+    rm -f -- "$LINK_DIR/$key.meta" "$LINK_DIR/$key.ovpn" "$LINK_DIR/$key.tmp" "$LINK_URL_DIR/$key.url"
 }
 start_link_service() {
     # start_link_service <host>: the link service runs, and serves the links written. One that stays, on the same
@@ -175,7 +245,7 @@ start_link_service() {
         && link_service_serves "$(cert_fingerprint "$LINK_CERT")"; then
         return 0
     fi
-    systemctl restart darban-links.service || return 1
+    link_service_restart || return 1
     for attempt in 1 2 3 4 5 6; do
         if tcp_port_open "$port"; then return 0; fi
         sleep 0.5
@@ -198,15 +268,11 @@ link_public_port() {
 }
 port_share_rule_write() {
     # port_share_rule_write <file>: the tmpfiles rule of the folder OpenVPN writes a file in for each connection it hands
-    # over. OpenVPN's user owns it, and the link service, root without CAP_DAC_OVERRIDE, reads it through the group:
-    # setgid gives each file the group root. tmpfiles makes it again at each boot, before OpenVPN starts.
+    # over (darban_link_rule_write).
     local user
     user=$(darban_conf_single user 2>/dev/null) || user=root
     [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || return 1
-    # The folder of the links too: the link service starts at boot then, and its unit needs it.
-    printf '# Darban OVPN: the files of OpenVPN port-share, for the link service.\nd %s 2750 %s root -\nd %s 0700 root root -\n' \
-        "$PORT_SHARE_DIR" "$user" "$LINK_DIR" >"$1" || return 1
-    chmod 644 "$1"
+    darban_link_rule_write "$1" "$user" "$DARBAN_LINK_NAME"
 }
 port_share_dir_make() {
     # port_share_dir_make <rule file>: the folder itself, now.
@@ -233,7 +299,7 @@ port_share_boot_off() {
 }
 port_share_service_now() {
     # port_share_service_now <host>: the link service runs now, on its local port.
-    install -d -m 700 "$LINK_DIR" && start_link_service "$1"
+    link_access_grant && start_link_service "$1"
 }
 port_share_service_on() {
     # port_share_service_on <host>: the link service listens on its local port, stays up, starts at boot, and
@@ -371,8 +437,15 @@ port_share_health() {
 links_locked() {
     # links_locked <command>...: changes the link files while holding the lock the link service takes too, so a
     # download in progress never writes back a link that is being removed.
+    # The link service may write in the folder, so the lock file is only ever read here: root never writes through a name
+    # there, and what is not a plain file is no lock.
+    local lock=$LINK_DIR/.lock
     [[ -d $LINK_DIR ]] || { "$@"; return; }
-    ( flock -w 10 8 || { warn 'The link service did not let go of its files.'; exit 1; }; "$@" ) 8>"$LINK_DIR/.lock"
+    if [[ ! -f $lock || -L $lock ]]; then
+        rm -f -- "$lock"
+        ( umask 007; set -o noclobber; : >"$lock" ) 2>/dev/null || true
+    fi
+    ( flock -w 10 8 || { warn 'The link service did not let go of its files.'; exit 1; }; "$@" ) 8<"$lock"
 }
 remove_links_for() {
     # A revoked client must not stay reachable through a link that is still open.
@@ -383,7 +456,7 @@ drop_links_of() {
     # Every link of the name: only revoke calls this, when no other certificate of the name is valid.
     local meta
     for meta in "$LINK_DIR"/*.meta; do
-        [[ -e $meta ]] || continue
-        if grep -qFx "name=$1" "$meta"; then rm -f -- "$meta" "${meta%.meta}.ovpn" "${meta%.meta}.url" "${meta%.meta}.tmp"; fi
+        [[ -f $meta && ! -L $meta ]] || continue
+        if grep -qFx "name=$1" "$meta"; then link_drop "$meta"; fi
     done
 }

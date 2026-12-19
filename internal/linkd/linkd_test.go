@@ -97,8 +97,7 @@ func startService(t *testing.T, change func(*options)) *testService {
 	writePair(t, cert, key)
 	o := options{
 		dir: links, cert: cert, key: key, host: "127.0.0.1", port: 0, bind: "127.0.0.1",
-		serverConf: filepath.Join(dir, "server.conf"), interval: 100 * time.Millisecond,
-		eventScript: "/nonexistent", certCheck: time.Minute, deadline: 10 * time.Second,
+		interval: 100 * time.Millisecond, certCheck: time.Minute, deadline: 10 * time.Second,
 	}
 	if change != nil {
 		change(&o)
@@ -493,29 +492,6 @@ func TestTheLinkServiceKeepsFieldsItDoesNotKnow(t *testing.T) {
 	want := fmt.Sprintf("name=alice\nexpires=%d\ncreated=1\ndownloads=1\ncreated_boot=abc\ncreated_cs=42\ncreated_us=1700000000000000\n", expires)
 	if string(got) != want {
 		t.Fatalf("record:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestEventsOn(t *testing.T) {
-	dir := t.TempDir()
-	conf, script := filepath.Join(dir, "server.conf"), "/usr/local/libexec/darban-ovpn-event"
-	for _, c := range []struct {
-		what, lines string
-		want        bool
-	}{
-		{"without the lines it reads the management interface", "", false},
-		{"with them it leaves that to the events", "client-connect S\nclient-disconnect S\n", true},
-		{"the connect line alone is not enough", "client-connect S\n", false},
-		{"another path with the same name is not it", "client-connect /other/darban-ovpn-event\nclient-disconnect /other/darban-ovpn-event\n", false},
-		{"nor a line given twice", "client-connect S\nclient-disconnect S\nclient-connect S\n", false},
-	} {
-		os.WriteFile(conf, []byte("port 1194\nscript-security 2\n"+strings.ReplaceAll(c.lines, "S", script)), 0o600)
-		if got := eventsOn(conf, script); got != c.want {
-			t.Errorf("%s: got %v", c.what, got)
-		}
-	}
-	if eventsOn(filepath.Join(dir, "none"), script) {
-		t.Error("a server.conf it cannot read")
 	}
 }
 

@@ -248,7 +248,8 @@ setup() {
     local cmd serial
     darban_require_root
     for cmd in systemctl ss find cp chmod chown timeout; do command -v "$cmd" >/dev/null || { darban_error "Missing dependency: $cmd"; return 1; }; done
-    install -d -o root -g root -m 700 "$CONFIG_DIR" "$OUT_DIR"
+    install -d -o root -g root -m 711 "$CONFIG_DIR"
+    install -d -o root -g root -m 700 "$OUT_DIR"
     load_config
     # The serial of the server's certificate, read once: the check of the server files needs only to know it reads.
     serial=$(darban_server_serial 2>/dev/null) || serial=''

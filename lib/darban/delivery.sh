@@ -23,7 +23,7 @@ delivery_put() {
     for pair in "$@"; do
         [[ $pair =~ ^[A-Z_]+= && $pair != *[[:cntrl:]]* ]] || { darban_error 'A setting holds a character that cannot be saved.'; return 1; }
     done
-    install -d -o root -g root -m 700 "$CONFIG_DIR" || return 1
+    install -d -o root -g root -m 711 "$CONFIG_DIR" || return 1
     temp=$(mktemp "$CONFIG_DIR/.backup-send.XXXXXXXX") || return 1
     darban_tmp_register "$temp"
     keep=$(printf '%s\n' "${@%%=*}")

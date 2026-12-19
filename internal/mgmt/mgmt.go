@@ -1,6 +1,6 @@
 // Package mgmt speaks to OpenVPN's management interface: one connection, one command, the reply read to its end,
 // then quit, all under one deadline, and one lock around it so two callers never collide. The interface takes one
-// connection at a time, and the menu, the five-minute check, the link service and the API all use it.
+// connection at a time, and the menu, the five-minute check and the API all use it.
 package mgmt
 
 import (
