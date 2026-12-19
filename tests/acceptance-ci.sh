@@ -2198,26 +2198,39 @@ python_away() {
 }
 # It comes back however this ends.
 trap python_back EXIT
+without_python_failed() {
+    # without_python_failed <what> [log]: says what failed and shows all the output of that step.
+    echo "FAIL: without Python, $1"
+    if [[ -s ${2:-} ]]; then cat "$2"; fi
+    exit 1
+}
 without_python() {
-    # What the server does with no Python, after its install: a client, a link that opens, a copy for the SSH user.
-    local url home copy
-    darban status || { echo 'FAIL: without Python, darban status reports a problem.'; exit 1; }
-    printf '1\nnopython\n0\n' | darban >"$LOG/nopython-client.log" 2>&1
-    [[ -s /root/openvpn-clients/$(cn_of nopython).ovpn ]] || { echo 'FAIL: without Python, no client was made.'; cat "$LOG/nopython-client.log"; exit 1; }
+    # After the setup of the server, which installs OpenVPN only: the tool itself, then what it does every day: a
+    # client, a copy for the SSH user, a link that opens. The server has TCP only and the address 127.0.0.1, so a share
+    # asks for no protocol and a link for no trusted certificate: the answers are the same as for the links above.
+    local url home copy id log=$LOG/nopython
+    bash setup/install.sh >"$log-install.log" 2>&1 || without_python_failed 'setup/install.sh failed.' "$log-install.log"
+    darban status >"$log-status.log" 2>&1 || without_python_failed 'darban status reports a problem.' "$log-status.log"
+    printf '1\nnopython\n0\n' | darban >"$log-client.log" 2>&1 || without_python_failed 'the menu failed while it made a client.' "$log-client.log"
+    id=$(cn_of nopython) || without_python_failed 'the new client has no ID.' "$log-client.log"
+    [[ -s /root/openvpn-clients/$id.ovpn ]] || without_python_failed 'no client was made.' "$log-client.log"
     if [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]]; then
-        home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-        copy=$home/$(cn_of nopython).ovpn
-        printf '5\nnopython\n2\n0\n' | darban >"$LOG/nopython-copy.log" 2>&1
-        [[ $(stat -c '%U %a' "$copy") == "$SUDO_USER 600" ]] && cmp -s "$copy" "/root/openvpn-clients/$(cn_of nopython).ovpn" \
-            || { echo 'FAIL: without Python, the SSH user got no copy of the profile.'; cat "$LOG/nopython-copy.log"; exit 1; }
+        home=$(getent passwd "$SUDO_USER" | cut -d: -f6) || without_python_failed "the home of $SUDO_USER was not found."
+        copy=$home/$id.ovpn
+        printf '5\nnopython\n2\n0\n' | darban >"$log-copy.log" 2>&1 || without_python_failed 'the menu failed while it made a copy.' "$log-copy.log"
+        [[ -s $copy ]] || without_python_failed "$SUDO_USER got no copy of the profile." "$log-copy.log"
+        [[ $(stat -c '%U %a' "$copy") == "$SUDO_USER 600" ]] || without_python_failed "the copy is not private to $SUDO_USER: $(stat -c '%U %a' "$copy")"
+        cmp "$copy" "/root/openvpn-clients/$id.ovpn" || without_python_failed 'the copy is not the profile.'
         rm -f -- "$copy"
     else
         not_tested 'the copy for an SSH user without Python: this run has no SUDO_USER'
     fi
-    printf '5\nnopython\n1\n1\n0\n' | darban >"$LOG/nopython-link.log" 2>&1
-    url=$(grep -oE 'https://[^ ]+/l/[0-9a-f]{64}' "$LOG/nopython-link.log") || { echo 'FAIL: without Python, no link was made.'; cat "$LOG/nopython-link.log"; exit 1; }
-    curl -ksf --max-time 10 "$url" | grep 'Download profile' >/dev/null || { echo 'FAIL: without Python, the link does not open.'; exit 1; }
-    echo 'PASS: with no Python on the server: the install, darban status, a new client, a link that opens, and the copy for the SSH user.'
+    printf '5\nnopython\n1\n1\n0\n' | darban >"$log-link.log" 2>&1 || without_python_failed 'the menu failed while it made a link.' "$log-link.log"
+    url=$(grep -oE 'https://[^ ]+/l/[0-9a-f]{64}' "$log-link.log") || without_python_failed 'no link was made.' "$log-link.log"
+    curl -ksSf --max-time 10 -o "$log-page.html" "$url" 2>"$log-curl.log" || without_python_failed 'the link does not open.' "$log-curl.log"
+    grep 'Download profile' "$log-page.html" >/dev/null || without_python_failed 'the link opens another page.' "$log-page.html"
+    if command -v python3 || [[ -e /usr/bin/python3 ]]; then without_python_failed 'a Python came back during the test, so it shows nothing.'; fi
+    echo 'PASS: with no Python on the server: the setup, the install, darban status, a new client, the copy for the SSH user, and a link that opens.'
 }
 if (( USE_UFW )); then not_tested 'an install without Python here: ufw is on, and is a Python program itself (the other Ubuntu version tests it)'; fi
 for t2_proto in tcp both; do
