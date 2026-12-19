@@ -75,11 +75,11 @@ func usersAdd(s *Service, c *Call, ref v1.UserRef, cmd, amount, reference string
 	if !limited(u) {
 		return Outcome{Target: ref.User}, fmt.Errorf("%w: %s", identity.ErrInvalid, none)
 	}
-	partial, _, err := h.darban("user", cmd, opts, u.ID, amount)
+	partial, records, err := h.darban("user", cmd, opts, u.ID, amount)
 	if err != nil {
 		return Outcome{Target: u.ID}, err
 	}
-	now, partial := h.userAfter(c, u.ID, partial)
+	now, partial := h.userAfter(c, u.ID, withOpenSession(partial, records, u.ID))
 	return Outcome{Result: now, Partial: partial, Target: u.ID}, nil
 }
 

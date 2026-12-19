@@ -30,10 +30,10 @@ func (s *Store) Ending(req identity.Request, now int64, within int) ([]Ending, e
 		}
 		limit := now + int64(within)*86400
 		for _, u := range all {
-			if !reaches(d, u) || u.Status != Active || u.Duration <= 0 || u.Started <= 0 {
+			if !reaches(d, u) || u.Status != Active || u.Ends() == 0 {
 				continue
 			}
-			if ends := u.Started + int64(u.Duration)*86400; ends <= limit {
+			if ends := u.Ends(); ends <= limit {
 				out = append(out, Ending{ID: u.ID, Name: u.Name, Duration: u.Duration, Ends: ends})
 			}
 		}

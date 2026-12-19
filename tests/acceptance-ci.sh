@@ -1736,6 +1736,30 @@ connect "$LOG/api-download.ovpn" "$LOG/api-download-client.log" \
     || { echo 'FAIL: the file of profiles.download does not connect.'; tail -n 30 "$LOG/api-download-client.log"; exit 1; }
 disconnect
 echo 'PASS: the file from profiles.download connects.'
+# G21: the days of that user, with the real client. They wait for the first connection, which begins them; once they are
+# over, the five-minute check ends the session and OpenVPN refuses the profile; with more days the same file connects.
+dl_json=/var/lib/darban/users/$dl_user.json
+dl_started() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("started", 0))' "$dl_json"; }
+dl_open() { darban connected | grep apidl >/dev/null; }
+darban user set-days "$dl_user" 30 | grep 'count from the next connection' >/dev/null
+[[ $(dl_started) == 0 ]] || { echo 'FAIL: days that wait have a start.'; exit 1; }
+connect "$LOG/api-download.ovpn" "$LOG/days-1.log" || { echo 'FAIL: a user whose days wait does not connect.'; tail -n 30 "$LOG/days-1.log"; exit 1; }
+for _ in $(seq 1 20); do if [[ $(dl_started) != 0 ]]; then break; fi; sleep 0.5; done
+(( $(dl_started) > $(date +%s) - 60 )) || { echo 'FAIL: the first connection did not begin the days.'; journalctl -u darban-events.service --no-pager | tail -n 20; exit 1; }
+dl_open || { echo 'FAIL: the session is not listed.'; exit 1; }
+python3 -c 'import json, sys; p = sys.argv[1]; u = json.load(open(p)); u["started"] -= 31 * 86400; json.dump(u, open(p, "w"))' "$dl_json"
+systemctl start darban-sweep.service
+for _ in $(seq 1 10); do if ! dl_open; then break; fi; sleep 0.5; done
+grep -qx "$dl_cn" /etc/openvpn/server/darban-denied || { echo 'FAIL: the check did not write the list of refused connections.'; journalctl -u darban-sweep.service --no-pager | tail -n 10; exit 1; }
+if dl_open; then echo 'FAIL: the session of a user whose time is up stays open.'; darban connected; exit 1; fi
+disconnect
+refused "$LOG/api-download.ovpn" "$LOG/days-2.log" 'Failed running command (--client-connect)' \
+    || { echo 'FAIL: a user whose time is up connects.'; tail -n 15 "$LOG/days-2.log"; journalctl -u "$UNIT" --no-pager | tail -n 15; exit 1; }
+disconnect
+darban user add-days "$dl_user" 30 >/dev/null
+connect "$LOG/api-download.ovpn" "$LOG/days-3.log" || { echo 'FAIL: the same profile does not connect with more days.'; tail -n 30 "$LOG/days-3.log"; exit 1; }
+disconnect
+echo 'PASS: the days begin at the first connection, their end disconnects and refuses the user, and more days let the same profile in.'
 # G24 (#134): a service that reaches only the users it made. It makes one, changes that one and no other, and is refused a
 # setting, a session and a sign-in; its user stays when the service is removed. Asked twice with one reference it makes one
 # user and one certificate, and past its max_users it is refused before a certificate is issued.

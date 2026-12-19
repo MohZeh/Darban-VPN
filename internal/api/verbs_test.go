@@ -337,8 +337,8 @@ func TestTheResponsesOfG8cMatchTheExamples(t *testing.T) {
 	srv.Host.Events.Append(eventlog.Connected, srv.sara, saraProfile, "")
 	ids := strings.NewReplacer("6f1c2a9e4b7d40e8a3c5f0b2d9e81a47", srv.sara, "h3ve8zb5c2mq7xks", saraProfile,
 		"p4w9t2kx8m3qz6rb", strings.Repeat("a", 64), `"since":1041`, `"since":0`)
-	// The fields a user has only when they are set: Sara has no plan, and her time has not started.
-	optional := map[string]bool{"plan": true, "started": true}
+	// The fields a user has only when they are set: Sara has no plan and no time limit.
+	optional := map[string]bool{"plan": true, "started": true, "time": true, "ends": true}
 	answers := map[string]string{
 		"status": `{"version":1,"kind":"status","generated":5,"ok":true,"counts":{"ok":1,"warn":0,"bad":0,"info":0},"checks":[],"vpn_network":{"cidr":"10.8.0.0/24","pool_size":253,"connected":1,"free":252}}`,
 		"shares.create": `{"version":1,"kind":"result","command":"profile link","status":"ok","exit":0,"reason":null,"records":[` +

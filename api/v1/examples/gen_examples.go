@@ -56,15 +56,31 @@ var profiles = []v1.Profile{
 	{ID: profile2, Name: "Phone", Engine: v1.EngineOpenVPN, Status: v1.ProfileActive, Created: now - 86400*20, OpenVPN: issuedBy},
 }
 
-var user = v1.User{ID: userID, Name: "Sara", Status: v1.UserActive,
+var user = timed(v1.User{ID: userID, Name: "Sara", Status: v1.UserActive,
 	Version: 7, Created: now - 86400*20, Plan: planID, Volume: 50 * gib, Reset: v1.ResetNever, Duration: 30,
-	Start: v1.StartFirst, Started: now - 86400*19, Program: serviceID, Profiles: profiles}
+	Start: v1.StartFirst, Started: now - 86400*19, Program: serviceID, Profiles: profiles})
+
+// timed is u with the state of its days and their end, as the core works them out.
+func timed(u v1.User) v1.User {
+	u.Time, u.Ends = "", 0
+	switch {
+	case u.Duration == 0:
+	case u.Started == 0:
+		u.Time = v1.TimeWaiting
+	default:
+		u.Time, u.Ends = v1.TimeRunning, u.Started+int64(u.Duration)*86400
+		if u.Ends <= now {
+			u.Time = v1.TimeEnded
+		}
+	}
+	return u
+}
 
 func userWith(change func(*v1.User)) v1.User {
 	u := user
 	u.Profiles = append([]v1.Profile(nil), user.Profiles...)
 	change(&u)
-	return u
+	return timed(u)
 }
 
 var person = v1.Person{ID: personID, Name: "Reza", Role: v1.RoleOperator, Origin: serverID, Version: 3,

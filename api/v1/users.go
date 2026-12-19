@@ -9,6 +9,13 @@ const (
 	UserSuspended = "suspended"
 )
 
+// The states of a user's duration.
+const (
+	TimeWaiting = "waiting"
+	TimeRunning = "running"
+	TimeEnded   = "ended"
+)
+
 // Volume resets and the starts of a duration, as internal/users has them.
 const (
 	ResetNever = "never"
@@ -35,8 +42,14 @@ type User struct {
 	Reset    string `json:"reset"`
 	Duration int    `json:"duration"`
 	Start    string `json:"start"`
-	// Started is the start of the duration, once known, in seconds since the epoch.
-	Started  int64     `json:"started,omitempty"`
+	// Started is the start of the duration, once known, in seconds since the epoch. With StartFirst it is the first
+	// connection the server accepted since the user was given days, recorded once.
+	Started int64 `json:"started,omitempty"`
+	// Time is the state of the duration, left out when there is none: TimeWaiting, TimeRunning or TimeEnded. Ends is when
+	// it ends, or ended, in seconds since the epoch, once it has started. From then on every profile of the user is
+	// refused, and no link and no file is handed out; nothing is revoked. Status does not say it.
+	Time     string    `json:"time,omitempty"`
+	Ends     int64     `json:"ends,omitempty"`
 	Program  string    `json:"program,omitempty"`
 	Profiles []Profile `json:"profiles"`
 }
@@ -142,7 +155,9 @@ type UsersSetVolumeParams struct {
 	Volume uint64 `json:"volume"`
 }
 
-// UsersSetDurationParams are users.set_duration's: the duration in days, 0 for no limit.
+// UsersSetDurationParams are users.set_duration's: the duration in days, 0 for no limit. Days given to a user who had no
+// limit, with StartFirst, count from the next connection. A change of the days or of their start acts at once: a user
+// who has time again may connect, and one whose time is now up is refused and disconnected.
 type UsersSetDurationParams struct {
 	UserRef
 	Duration int `json:"duration"`

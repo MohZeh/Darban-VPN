@@ -38,6 +38,8 @@ IDENTITY_FILE=/var/lib/darban/identity.json
 # The users and their profiles, a file for each user, and the plans: a client of the menu is a user with one profile.
 # Only darban-core users reads and writes them (internal/users); they are in each backup, as users/.
 USERS_DIR=/var/lib/darban/users
+# The users whose time was up at the last look, "<ID> <when it ended>" each, so the audit log says it once for each end.
+USERS_ENDED=${USERS_DIR%/*}/users-ended
 # The events of the machine interface's events.since, beside the users: written by darban-core eventlog only.
 EVENTLOG_DIR=${USERS_DIR%/*}/events
 # The long-running jobs (G15): a file for each job, which only darban-core job reads and writes (internal/jobs).
@@ -131,7 +133,7 @@ GEO_DIR=$CONFIG_DIR/geo
 DIRECT_ROUTES=$DARBAN_SERVER_DIR/darban-direct.routes
 DIRECT_ROUTES_SMALL=$DARBAN_SERVER_DIR/darban-direct-small.routes
 DIRECT_INFO=$CONFIG_DIR/geo/direct.info
-# The profiles of the suspended users, one for each line: bin/darban-ovpn-event refuses their connections, as OpenVPN's
+# The profiles of the users who are suspended or whose time is up, one for each line: bin/darban-ovpn-event refuses their connections, as OpenVPN's
 # user, so it lives beside server.conf too.
 DARBAN_DENIED=$DARBAN_SERVER_DIR/darban-denied
 # Nine tenths of what OpenVPN 3 counts at most, 786432 bytes from 3.11.1 and 262144 before, so the other pushed

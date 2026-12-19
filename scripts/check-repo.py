@@ -155,13 +155,17 @@ def subshell_global_problems(root, paths):
             names = {m.group(1) for line in body for m in GLOBAL_SET.finditer(line.split(' #', 1)[0])} - declared - {'IFS'}
             if names:
                 setters[name] = names
+    # Compiled once for each name, not at each line: re keeps only 512 patterns of its own, so past about 170 names it
+    # would compile every one of them again at every line, which takes minutes.
+    calls = {name: (re.compile(rf'\$\(\s*{name}\b'), re.compile(rf'(?<!\|)\|\s*{name}\b'),
+                    re.compile(rf'\s*{name}\b[^|]*(?<!\|)\|(?!\|)')) for name in setters}
     problems = []
     for path, text in sorted(texts.items()):
         for number, line in enumerate(text.splitlines(), 1):
             code = line.split(' #', 1)[0]
             for name, names in setters.items():
-                if (re.search(rf'\$\(\s*{name}\b', code) or re.search(rf'(?<!\|)\|\s*{name}\b', code)
-                        or re.match(rf'\s*{name}\b[^|]*(?<!\|)\|(?!\|)', code)):
+                substituted, piped_into, piped_from = calls[name]
+                if substituted.search(code) or piped_into.search(code) or piped_from.match(code):
                     problems.append(f'{path}:{number}: {name} sets {", ".join(sorted(names))}, which a subshell here loses')
     return problems
 

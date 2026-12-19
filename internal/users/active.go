@@ -20,7 +20,7 @@ var (
 // neither revoked nor removed. A suspended user counts: suspending is not ending, and a resume must not take an owner
 // over a limit on their active users.
 func counts(u *User, now int64) bool {
-	if u.Duration > 0 && u.Started > 0 && u.Started+int64(u.Duration)*86400 <= now {
+	if u.Ended(now) {
 		return false
 	}
 	for _, p := range u.Profiles {

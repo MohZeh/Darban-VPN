@@ -140,7 +140,7 @@ If you send the password separately, add:
 - The link service finds a link by a hash of its token and never keeps the token. The tool keeps the whole address in `/run/darban-link-urls`, which only root reads, so menu 6 can show it again; a link made before `v1.0.0-rc.8` cannot be shown again.
 - The copy of the profile is kept in `/run/darban-links`, which a reboot clears.
 - The link service runs as a system user of its own, `darban-link`, which the install makes and an uninstall removes. It can read the open links and the certificate they are served with, and nothing else of this tool: not the addresses of the links, the CA, the clients or the settings. `sudo darban status` checks this under **Temporary links**, and `sudo darban links-setup` puts it right.
-- No link is made to last past the time of its user, and the links of a user who is suspended or revoked end at once.
+- No link is made to last past the time of its user, and the links of a user who is suspended or revoked end at once; when their time is up, within five minutes.
 - Revoking a client deletes its open links.
 - A copy left behind by a crash is removed after a minute.
 - The link service runs only while a link exists, and tokens never reach the logs. Creating a link and each download are recorded with the client's name and IP address.

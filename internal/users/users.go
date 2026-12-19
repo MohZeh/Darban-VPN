@@ -61,7 +61,7 @@ const (
 	MaxDays = 36500
 )
 
-// The states of a user. G10 suspends and resumes; nothing here sets "suspended" yet.
+// The states of a user. A user whose days have ended stays in theirs: Ended says it, from the time.
 const (
 	Active    = "active"
 	Suspended = "suspended"
@@ -81,7 +81,7 @@ const (
 	Reset30    = "30d"
 )
 
-// The starts of a user's duration: StartFirst waits for the first accepted connection, which G21 records once in
+// The starts of a user's duration: StartFirst waits for the first accepted connection, which Connected records once in
 // Started; StartAt has its start in Started already, the time of creation or one the owner set.
 const (
 	StartFirst = "first"
@@ -117,7 +117,7 @@ type User struct {
 	Duration int    `json:"duration"`
 	Start    string `json:"start"`
 	// Started is when the duration started, in seconds since the epoch: 0 while Start is StartFirst and the user has
-	// not connected yet.
+	// not connected yet since they were given days. With no duration no connection is recorded (Connected).
 	Started  int64     `json:"started,omitempty"`
 	Profiles []Profile `json:"profiles"`
 	// References are the last requests that named a reference and changed the user, the oldest first (reference.go).

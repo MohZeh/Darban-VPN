@@ -114,7 +114,7 @@ if [[ -e $CONFIG_DIR/backup-send.conf ]]; then
     printf '  The small files darban-send-* in %s/backup-hooks no longer work. Delete them too.\n' "$CONFIG_DIR"
 fi
 if [[ -e $(dirname -- "$server_conf")/darban-denied ]]; then
-    printf '\nKept: %s/darban-denied   (the profiles of suspended users, which the kept script above still refuses)\n' "$(dirname -- "$server_conf")"
+    printf '\nKept: %s/darban-denied   (the profiles of users who are suspended or whose time is up, which the kept script above still refuses)\n' "$(dirname -- "$server_conf")"
     printf '  To let them connect again, empty it: sudo rm %s/darban-denied\n' "$(dirname -- "$server_conf")"
 fi
 for name in "${hook_left[@]}"; do

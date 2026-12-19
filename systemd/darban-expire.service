@@ -17,6 +17,8 @@ ProtectSystem=full
 # This check also takes a renewal of the link certificate that was put off while a change of settings waited. It writes
 # the new pair in /etc/darban/link-cert, and, for the files of a version before v1.0.0, their names in /etc/darban.
 ReadWritePaths=-/etc/darban
+# The list of the profiles OpenVPN refuses, darban-denied, is written beside server.conf.
+ReadWritePaths=-/etc/openvpn/server
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectKernelLogs=true

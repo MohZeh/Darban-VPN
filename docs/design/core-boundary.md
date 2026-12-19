@@ -59,7 +59,7 @@ users' store assume no engine (#228). This is what another one would have to bri
 | A profile's file | Check every value, then write the file from the list of the server's endpoints. | `engine_profile_name`, `engine_profile_check`, `engine_profile_write` |
 | The type of that file | A constant, as `ovpn` is. | `FileTypeOVPN` in `api/v1`, `fileTypes` in `internal/api` |
 | Its part of a profile | Only what no other engine has, in an optional part with the engine's name. It is absent when there is nothing to say. | `openvpn`, with `ca_id`, in `api/v1` and `internal/users` |
-| Suspension | Refuse the profiles of a suspended user at connect, and say whether it can. | `engine_deny_write`, `engine_deny_ready` |
+| Suspension and the end of the days | Refuse the profiles of a user who is suspended or whose time is up at connect, and say whether it can. | `engine_deny_write`, `engine_deny_ready` |
 | Events | Report each connection and its end, with the bytes. Usage, the volume limit and the first connection need them. | `enable_events` and the `events_*` functions |
 | Routes and DNS | Tell its clients the routes and the DNS server. | `engine_push`, `engine_pushed_routes` |
 | Words for the screens | Its version, and what it lacks when it cannot say who is connected. | `engine_version_line`, `engine_sessions_need` |

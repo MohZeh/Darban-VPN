@@ -445,6 +445,9 @@ command (H1). The installer, its checksums and the way back are those of the men
 
 ## The last verbs of users and profiles
 
+- **`users.set_duration` and `users.set_start`** run `darban user set-days` and `set-start`, under the CA lock, since a change of
+  the days decides at once who may connect ([The time of a user](users-and-profiles.md#the-time-of-a-user-g21)). A session
+  that could not be ended, or a list that could not be written, is `partial`. `if_version` is checked again under the users' lock.
 - **`users.add_days` and `users.add_volume`** run `darban user add-days` and `add-volume`, with the bounds and refusals
   of the group actions: a user with no limit has nothing to add to. The result is the user after the change. One whose
   `reference` did it before is answered with the user, before `if_version` and the limits are looked at.

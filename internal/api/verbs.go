@@ -252,11 +252,11 @@ func (h *Host) withoutGone(list []users.UserView) {
 func (h *Host) apiUser(u users.UserView) (*v1.User, error) {
 	one := []users.UserView{u}
 	h.withoutGone(one)
-	return userShown(one[0])
+	return h.userShown(one[0])
 }
 
 // userShown is apiUser for a user whose program withoutGone looked at.
-func userShown(u users.UserView) (*v1.User, error) {
+func (h *Host) userShown(u users.UserView) (*v1.User, error) {
 	data, err := json.Marshal(u)
 	if err != nil {
 		return nil, err
@@ -265,6 +265,7 @@ func userShown(u users.UserView) (*v1.User, error) {
 	if err := strictjson.Decode(data, &out); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInternal, err)
 	}
+	out.Time = h.Users.TimeState(u)
 	return &out, nil
 }
 
@@ -595,6 +596,9 @@ func profilesAdd(s *Service, c *Call) (Outcome, error) {
 	}
 	if u.Status != users.Active {
 		return Outcome{Target: p.User}, fmt.Errorf("%w: the user is %s", users.ErrNotServable, u.Status)
+	}
+	if h.Users.TimeState(u.View()) == users.TimeEnded {
+		return Outcome{Target: p.User}, fmt.Errorf("%w: the user's time is up", users.ErrEnded)
 	}
 	caller, err := callerOf(c.Request)
 	if err != nil {

@@ -358,3 +358,15 @@ the contract only grows (README.md).
     with a new value of `what`, `ssh`: it is saved, and the SSH keys could not be written again.
 - The programs in a backup (#134, part 4): `RestorePreview` gives `programs`, how many programs the backup holds. A backup
   holds `programs.json` as it is: the hashes of the keys and the SSH public keys, never a key. This is an addition.
+
+## 2026-12-19
+
+- The time of a user (G21, #131). No verb and no code is added.
+  - `User` has `time`, where its days stand: `waiting` for the first connection, `running`, or `ended`; it is left out for a
+    user with no duration. `ends` is when the days end, or ended, in seconds since the epoch; it is left out while they wait.
+  - `started` is recorded at the first accepted connection, only for a user with a duration. Days given to a user who had
+    none wait for the next connection, so `started` goes then.
+  - At the end the user is refused at connect, and their sessions end, within five minutes. `users.set_duration`,
+    `users.set_start`, `users.add_days`, `groups.add_days` and `users.addon` act on that at once, so they may be `partial`, with the
+    values of `what` that `users.suspend` has: `connect`, `session` and `links`.
+  - `profiles.add` for a user whose time is up is `user_expired` (DRB-USER-201). `users.set_start` takes no time after the year 9999.
