@@ -534,6 +534,8 @@ users_say_refusal() {
         'REFUSED: no_store'*) warn 'The users are not ready yet. Open the menu again.' ;;
         'REFUSED: in_use'*) warn 'Not changed: another user holds this profile.' ;;
         'REFUSED: user_limit_reached: '*) warn "Not changed: $(safe_text "${said#REFUSED: user_limit_reached: }")." ;;
+        'REFUSED: conflict'*) warn 'Not changed: this user changed meanwhile.' ;;
+        'REFUSED: user_expired: '*) warn "Not changed: $(safe_text "${said#REFUSED: user_expired: }")." ;;
         'REFUSED: reference_used: '*) warn 'Not changed: this reference was used before, by another request.' ;;
         'REFUSED: users_unread: '*) warn "Not changed: $(safe_text "${said#REFUSED: users_unread: }")." ;;
         'REFUSED: invalid: '*) warn "Not changed: $(safe_text "${said#REFUSED: invalid: }")." ;;
@@ -548,9 +550,9 @@ act_users_change() {
     # users_refusal_rc; ACT_INVALID: another refusal of the rules, as a name with a line break; 1: the store could not be
     # read or written. Days or bytes whose reference was used for them before are not added again, and the record gives the
     # limit as it is.
-    local out rc=0 verb=$1 user line what value profile='' arg prev=''
+    local out rc=0 verb=$1 user line what value profile='' given='' arg prev=''
     for arg in "$@"; do
-        if [[ ${prev:-} == --profile ]]; then profile=$arg; fi
+        case ${prev:-} in --profile) profile=$arg ;; --days|--start) given=$arg ;; esac
         prev=$arg
     done
     # DARBAN_TEST_FAIL=users_change makes the store refuse once, as a full disk would.
@@ -565,6 +567,8 @@ act_users_change() {
             profile-remove) record member "$user" "$profile" removed ;;
             suspend) record user "$user" suspended ;;
             resume) record user "$user" resumed ;;
+            set-duration) record limit "$user" duration "$given" ;;
+            set-start) record limit "$user" start "$given" ;;
             add-days|add-volume)
                 line=$(sed -n 's/^limit\t//p' <<<"$out")
                 IFS=$'\t' read -r what value <<<"$line"
@@ -576,25 +580,55 @@ act_users_change() {
     return "$(users_refusal_rc "$out")"
 }
 denied_sync() {
-    # denied_sync: the profiles of the suspended users are the ones OpenVPN refuses at connect: the list is written from the
-    # users, whole, so a connection is never judged by a half-written one. 1: it could not be read or written, and the
-    # list stays as it was.
-    local out
-    darban_failpoint denied_sync && return 1
+    # denied_sync: the profiles of the users who are suspended, or whose time is up, are the ones OpenVPN refuses at
+    # connect: the list is written from the users, whole, so a connection is never judged by a half-written one. Sets
+    # LIMITS_NOW to what darban-core users denied says, "" when it cannot be read. 1: it could not be read or written, and
+    # the list stays as it was.
+    LIMITS_NOW=''
     if [[ ! -d $USERS_DIR ]]; then engine_deny_write; return; fi
-    out=$(users_core denied 2>/dev/null) || return 1
+    LIMITS_NOW=$(users_core denied 2>/dev/null) || { LIMITS_NOW=''; return 1; }
+    darban_failpoint denied_sync && return 1
     # shellcheck disable=SC2046 # a profile's ID has no space or glob character
-    engine_deny_write $(sed -n 's/^denied\t//p' <<<"$out")
+    engine_deny_write $(sed -n 's/^denied\t//p' <<<"$LIMITS_NOW")
+}
+user_shut_out() {
+    # user_shut_out <user> <why, in words> <session|open_session> [what finishes it]: the open links and the open sessions of
+    # every active profile of a user who may not connect any more end now, under the CA lock. The words begin each record
+    # partial <what> <id> <detail> of a step that was not done. A session that only a restart of OpenVPN ends is partial
+    # session <profile>, or the record open_session <profile>. Sets SHUT_LEFT to 1 when a step is partial, else to 0.
+    local user=$1 said=$2 open=$3 later=${4:-} out kind id state name rc
+    local -a active=()
+    SHUT_LEFT=0
+    if out=$(users_core get --id "$user" 2>/dev/null); then
+        while IFS=$'\t' read -r kind id state _; do
+            if [[ $kind == profile && $state == active ]]; then active+=("$id"); fi
+        done <<<"$out"
+    else
+        record partial session "$user" "$said, but their profiles could not be read, so their links and sessions were not ended: ${later:-run the same command again}"
+        SHUT_LEFT=1
+    fi
+    for name in "${active[@]}"; do
+        if ! remove_links_for "$name"; then
+            record partial links "$name" "$said, but some of its links are still open: ${later:-sudo darban repair-crl}"
+            SHUT_LEFT=1
+        fi
+        rc=0
+        act_session_end "$name" || rc=$?
+        if (( rc != ACT_PARTIAL )); then continue; fi
+        if [[ $open == open_session ]]; then record open_session "$name"; continue; fi
+        record partial session "$name" "$said, but a connection of this profile could not be ended, and may last until OpenVPN restarts"
+        SHUT_LEFT=1
+    done
 }
 act_user_suspend() {
     # act_user_suspend <user> suspend|resume: suspends the user, or lets them connect again, under the CA lock, without
     # revoking anything. A suspended user's profiles are refused at connect, their open sessions end, and every open link
     # of their profiles is removed now, not at the next sweep (B5-06). A resume brings back connect for the profiles that
-    # are not revoked; it does not bring back a link. Records: user <ID> suspended|resumed, open_session <name> when only
+    # are not revoked, unless the user's time is up; it does not bring back a link. Records: user <ID> suspended|resumed,
+    # open_session <name> when only
     # a restart of OpenVPN would end its session, and partial <what> <id> <detail> for each step that was not done.
     # ACT_NOT_FOUND: no such user; 1: nothing was changed; ACT_PARTIAL: the status changed, and a step after it did not.
-    local user=$1 verb=$2 out line kind id state name rc=0 left=0
-    local -a active=()
+    local user=$1 verb=$2 left=0
     ca_lock || return 1
     act_users_change "$verb" --id "$user" || return
     # The status is written: from here on nothing is "failed".
@@ -606,41 +640,121 @@ act_user_suspend() {
         left=1
     fi
     if [[ $verb == suspend ]]; then
-        if out=$(users_core get --id "$user" 2>/dev/null); then
-            while IFS=$'\t' read -r kind id state _; do
-                if [[ $kind == profile && $state == active ]]; then active+=("$id"); fi
-            done <<<"$out"
-        else
-            record partial session "$user" 'the user is suspended, but their profiles could not be read, so their links and sessions were not ended: run the same command again'
-            left=1
-        fi
-        for name in "${active[@]}"; do
-            if ! remove_links_for "$name"; then
-                record partial links "$name" 'the user is suspended, but some of its links are still open: sudo darban repair-crl'
-                left=1
-            fi
-            rc=0
-            act_session_end "$name" || rc=$?
-            if (( rc == ACT_PARTIAL )); then record open_session "$name"; fi
-        done
+        user_shut_out "$user" 'the user is suspended' open_session
+        if (( SHUT_LEFT )); then left=1; fi
         audit "user suspended: $user"
     else
         audit "user resumed: $user"
+        if user_time_over "$user"; then warn "The time of this user is up, so they still cannot connect. Give more days: sudo darban user add-days $user DAYS"; fi
     fi
     ca_unlock
     if (( left )); then return "$ACT_PARTIAL"; fi
     return 0
 }
+user_time_over() {
+    # user_time_over <user>: the time of the user is up, as LIMITS_NOW has it.
+    [[ $'\n'$LIMITS_NOW == *$'\nended\t'"$1"$'\t'* ]]
+}
+users_ended_note() {
+    # users_ended_note: one line in the audit log for each user of LIMITS_NOW whose time ended since the last look, and the
+    # list of them in $USERS_ENDED, under the CA lock. The same end is never said twice; a later end, after more days, is
+    # another one. A list that cannot be written says nothing, and the next look tries again.
+    local now old='' line
+    now=$(sed -n 's/^ended\t//p' <<<"$LIMITS_NOW")
+    if [[ -f $USERS_ENDED ]]; then old=$(cat -- "$USERS_ENDED" 2>/dev/null) || old=''; fi
+    if [[ $now == "$old" ]]; then return 0; fi
+    if ! (umask 077 && printf '%s\n' "$now" >"$USERS_ENDED.new") 2>/dev/null || ! mv -f -- "$USERS_ENDED.new" "$USERS_ENDED" 2>/dev/null; then
+        rm -f -- "$USERS_ENDED.new" 2>/dev/null || true
+        return 0
+    fi
+    while IFS= read -r line; do
+        if [[ -z $line || $'\n'$old$'\n' == *$'\n'"$line"$'\n'* ]]; then continue; fi
+        audit "user's time ended: ${line%%$'\t'*}, at $(utc_minute "${line##*$'\t'}")"
+    done <<<"$now"
+}
+users_limits_act() {
+    # users_limits_act <session|open_session> <user>...: what a change of the days of these users, or of their start, means
+    # for who may connect, under the CA lock, once the change is written. It is the one place for it, whatever the
+    # way the change came. The list OpenVPN refuses by is written again, so whoever has time again connects at once; whoever of
+    # them has none is refused, and their sessions and links end now, as for a suspension. Records: open_session, or partial
+    # for each step that was not done; LIMITS_LEFT is " <user> ..." of the users with a partial. ACT_PARTIAL: there is one.
+    local open=$1 id
+    shift
+    LIMITS_LEFT=' '
+    if ! denied_sync; then
+        for id in "$@"; do
+            record partial connect "$id" 'the days are changed, but the list of the connections OpenVPN refuses could not be written, so who may connect has not changed yet: the five-minute check writes it'
+            LIMITS_LEFT+="$id "
+        done
+    fi
+    users_ended_note
+    for id in "$@"; do
+        user_time_over "$id" || continue
+        if ! engine_deny_ready; then
+            record partial connect "$id" "the user's time is up, but the connection events are not on in OpenVPN, so a new connection is not refused, and lasts until the five-minute check: sudo darban status says how to turn them on"
+            LIMITS_LEFT+="$id "
+        fi
+        user_shut_out "$id" "the user's time is up" "$open" 'the five-minute check ends them'
+        if (( SHUT_LEFT )); then LIMITS_LEFT+="$id "; fi
+    done
+    if [[ $LIMITS_LEFT != ' ' ]]; then return "$ACT_PARTIAL"; fi
+}
+utc_minute() { date -u -d "@$1" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || printf '%s' "$1"; }
+user_time_text() {
+    # user_time_text <waiting|running|ended> <when they end>: the state of a user's days, in words that follow "active, ".
+    case $1 in
+        waiting) printf 'waits for the first connection\n' ;;
+        running) printf 'until %s\n' "$(utc_minute "$2")" ;;
+        ended) printf 'time ended %s\n' "$(utc_minute "$2")" ;;
+    esac
+}
+user_time_say() {
+    # user_time_say <user>: after a change of the days: when they end now, or what they wait for. Record: limit <user> ends
+    # <seconds since the epoch>, when they have an end.
+    local out kind state ends='' time='' status=''
+    out=$(users_core get --id "$1" 2>/dev/null) || return 0
+    while IFS=$'\t' read -r kind _ state ends _; do
+        case $kind in user) status=$state ;; time) time=$state; break ;; esac
+    done <<<"$out"
+    case $time in
+        waiting) info 'The days count from the next connection the server accepts.' ;;
+        running) record limit "$1" ends "$ends"; info "The time of this user ends at $(utc_minute "$ends")." ;;
+        ended)
+            record limit "$1" ends "$ends"
+            warn "The time of this user ended at $(utc_minute "$ends"), so they cannot connect. Nothing is revoked: with more days, or a start at the next connection, the same profiles connect again." ;;
+        *) info 'This user has no time limit.' ;;
+    esac
+    if [[ $status == suspended ]]; then info "The user is suspended, whatever their days: sudo darban user resume $1"; fi
+    if [[ -n $time ]] && ! engine_deny_ready; then warn 'The connection events are off, so OpenVPN does not refuse a connection after the end: sudo darban status says how to turn them on.'; fi
+}
+act_user_days() {
+    # act_user_days <set-duration|set-start|add-days> <user> <option of darban-core users>...: a change of the days of a user,
+    # or of when they start, and what it means for who may connect (users_limits_act), all under the CA lock. Records: limit
+    # <user> duration|start|ends <value>, open_session <name>, partial <what> <id> <detail>. ACT_PARTIAL: the days
+    # changed, and a step after it did not; any other status of act_users_change, or 1 without the lock: nothing changed.
+    local verb=$1 user=$2 rc=0
+    shift 2
+    ca_lock || return 1
+    act_users_change "$verb" --id "$user" "$@" || rc=$?
+    if (( rc == 0 )); then
+        audit "days of user $user changed: $verb ${2:-}"
+        users_limits_act open_session "$user" || rc=$?
+        user_time_say "$user"
+    fi
+    ca_unlock
+    return "$rc"
+}
 act_batch() {
     # act_batch <suspend|resume|add-days|add-volume> <the number to add, or ''> <user ID>...: one action on each user, under
     # one CA lock, and a result for each, in the order asked (record item <user> ok|partial|failed <reason or ->). A user
     # that fails does not stop the others. A suspension writes the list of refused connections once for the group, then
-    # ends the sessions and removes the links of every user it suspended; a resume writes it once. Whatever is not done
+    # ends the sessions and removes the links of every user it suspended; a resume writes it once, and so do days added, after
+    # which whoever has time again may connect (users_limits_act). Whatever is not done
     # for a user is partial <what> <user> <detail>, and the status is ACT_PARTIAL as soon as one user is not ok.
     # 1: nothing was done (the lock).
-    local verb=$1 number=$2 id out rc line kind state p behind=0
+    local verb=$1 number=$2 id out rc p behind=0
     local -A status=() why=()
-    local -a changed=() active=()
+    local -a changed=()
     shift 2
     ca_lock || return 1
     for id in "$@"; do
@@ -689,31 +803,13 @@ act_batch() {
     fi
     if [[ $verb == suspend ]]; then
         for id in "${changed[@]}"; do
-            active=()
-            if out=$(users_core get --id "$id" 2>/dev/null); then
-                while IFS=$'\t' read -r kind line state _; do
-                    if [[ $kind == profile && $state == active ]]; then active+=("$line"); fi
-                done <<<"$out"
-            else
-                status[$id]=partial
-                record partial session "$id" 'the user is suspended, but their profiles could not be read, so their links and sessions were not ended: run the same command again'
-                behind=1
-            fi
-            for line in "${active[@]}"; do
-                if ! remove_links_for "$line"; then
-                    status[$id]=partial
-                    record partial links "$line" 'the user is suspended, but some of its links are still open: sudo darban repair-crl'
-                    behind=1
-                fi
-                rc=0
-                act_session_end "$line" || rc=$?
-                if (( rc == ACT_PARTIAL )); then
-                    status[$id]=partial
-                    record partial session "$line" 'the user is suspended, but a connection of this profile could not be ended, and may last until OpenVPN restarts'
-                    behind=1
-                fi
-            done
+            user_shut_out "$id" 'the user is suspended' session
+            if (( SHUT_LEFT )); then status[$id]=partial behind=1; fi
         done
+    fi
+    if [[ $verb == add-days ]] && (( ${#changed[@]} )) && ! users_limits_act session "${changed[@]}"; then
+        for id in $LIMITS_LEFT; do status[$id]=partial; done
+        behind=1
     fi
     for id in "$@"; do record item "$id" "${status[$id]}" "${why[$id]:--}"; done
     ca_unlock
@@ -826,10 +922,11 @@ act_client_create() {
 }
 users_refusal_rc() {
     # users_refusal_rc <what darban-core users said>: the act_ status of a refusal of the store; 1 for anything else.
-    # ACT_LIMIT: the service has as many active users as it may; ACT_REFERENCE: the reference was used for another request;
+    # ACT_CONFLICT: the user is at another version than --if-version; ACT_LIMIT: the service has as many active users as it may; ACT_REFERENCE: the reference was used for another request;
     # ACT_UNAVAILABLE: a user's file cannot be read, and the answer needs every user.
     case $1 in
         'REFUSED: not_found'*) printf '%s\n' "$ACT_NOT_FOUND" ;;
+        'REFUSED: conflict'*) printf '%s\n' "$ACT_CONFLICT" ;;
         'REFUSED: user_limit_reached'*) printf '%s\n' "$ACT_LIMIT" ;;
         'REFUSED: reference_used'*) printf '%s\n' "$ACT_REFERENCE" ;;
         'REFUSED: users_unread'*) printf '%s\n' "$ACT_UNAVAILABLE" ;;
@@ -845,7 +942,8 @@ act_user_addon() {
     # client <ID> created, member <user> <ID> added, limit <user> volume|duration <value>, partial. With ADDON_REFERENCE,
     # an add-on it was used for before issues nothing and changes nothing: user <user> again. ACT_NOT_FOUND,
     # ACT_INVALID, ACT_CONFLICT, ACT_LIMIT, ACT_REFERENCE, ACT_UNAVAILABLE, 1: nothing was changed;
-    # ACT_PARTIAL: certificates were issued, or one was signed, and the add-on was not put on the user.
+    # ACT_PARTIAL: certificates were issued, or one was signed, and the add-on was not put on the user; or it was, and a step
+    # after it was not done (users_limits_act).
     local user=$1 plan=$2 out name uname='' kind state rows valid in_use used reused client rc=0 line what value
     local -a caller=() names=() ids=() core_args=()
     if [[ -n ${ADDON_CALLER:-} ]]; then caller=(--caller "$ADDON_CALLER"); fi
@@ -909,9 +1007,12 @@ act_user_addon() {
     done <<<"$out"
     for line in "${ids[@]}"; do record member "$user" "$line" added; done
     audit "add-on $plan put on user $user"
+    # Its days may give the user time again: they connect at once, not at the next check.
+    users_limits_act open_session "$user" || rc=$?
     backup_auto "add-on put on user $user"
     ca_unlock
     backup_hooks_start
+    return "$rc"
 }
 revoke_preconditions() {
     # revoke_preconditions <name>: all that must hold before a certificate is revoked: it is the one valid certificate of

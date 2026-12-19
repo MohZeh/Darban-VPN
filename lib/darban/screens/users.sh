@@ -7,7 +7,7 @@
 scr_users() {
     # Menu 2: the users, a page at a time. A number opens one; any other text searches by a name, part of one, a
     # user's ID or a profile's; > and < turn the pages.
-    local search='' page=1 pages=1 total=0 data kind id state count name n
+    local search='' page=1 pages=1 total=0 data kind id state count name n row
     local -a ids=() find=()
     users_ready || true
     info 'A user is a person. Each of its profiles is one device, with a certificate of its own.'
@@ -20,18 +20,23 @@ scr_users() {
         fi
         ids=()
         n=0
+        row=''
         say
+        # The line of a user is shown once the next one is read: a line "time" after it says where the user's days stand.
         while IFS=$'\t' read -r kind id state count name; do
+            if [[ $kind == time ]]; then row+=", $(user_time_text "$state" "$count")"; continue; fi
+            if [[ -n $row ]]; then say "$row"; row=''; fi
             case $kind in
                 user)
                     if (( n == 0 )); then printf '  %s     %-28s %-9s %s%s\n' "$C_BOLD" USER PROFILES STATE "$C_RESET" || true; fi
                     n=$((n + 1))
                     ids+=("$id")
-                    printf '  %s%3d%s  %-28s %-9s %s\n' "$C_KEY" "$n" "$C_RESET" "$(safe_text "$name")" "$count" "$state" || true ;;
+                    printf -v row '  %s%3d%s  %-28s %-9s %s' "$C_KEY" "$n" "$C_RESET" "$(safe_text "$name")" "$count" "$state" ;;
                 page) pages=$state total=$count ;;
                 damaged) warn "The record of the user $id cannot be read. It is left as it was." ;;
             esac
         done <<<"$data"
+        if [[ -n $row ]]; then say "$row"; fi
         if (( n == 0 )); then
             if [[ -n $search ]]; then
                 warn "No user matches \"$(safe_text "$search")\"."
@@ -71,12 +76,12 @@ scr_users() {
     done
 }
 users_limit_text() {
-    # users_limit_text <volume> <reset> <duration> <start> <started>: the limits of a user, as one line.
+    # users_limit_text <volume> <reset> <duration> <start> <started, 0 for not yet>: the limits of a user, as one line.
     local volume=$1 reset=$2 duration=$3 start=$4 started=$5 text
     if [[ $volume == 0 ]]; then text='no volume limit'; else text="$(human_bytes "$volume")"; fi
     if [[ $volume != 0 && $reset == 30d ]]; then text+=' every 30 days'; fi
     if [[ $duration == 0 ]]; then text+=" $S_SEP no time limit"; else text+=" $S_SEP $duration days"; fi
-    if [[ $started != - ]]; then
+    if [[ $duration != 0 && $started != 0 ]]; then
         text+=" from $(date -u -d "@$started" +%Y-%m-%d 2>/dev/null || printf '%s' "$started")"
     elif [[ $start == first && $duration != 0 ]]; then
         text+=' from the first connection'
@@ -85,18 +90,20 @@ users_limit_text() {
 }
 scr_user() {
     # scr_user <ID>: one user, its profiles, and what can be done with them.
-    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits rc
+    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time=''
     local -a profiles=() pnames=() pstates=()
     while :; do
         if ! data=$(users_core get --id "$user" 2>&1); then
             users_say_refusal "$data"
             return 1
         fi
-        profiles=() pnames=() pstates=()
+        profiles=() pnames=() pstates=() time=''
         while IFS=$'\t' read -r kind id state plan volume reset duration start started version name; do
             if [[ $kind == user ]]; then
-                uname=$name
+                uname=$name days=$duration status=$state
                 limits=$(users_limit_text "$volume" "$reset" "$duration" "$start" "$started")
+            elif [[ $kind == time ]]; then
+                time=$(user_time_text "$state" "$plan")
             fi
         done <<<"$data"
         # A profile's line: profile ID STATUS CA_ID NAME.
@@ -105,6 +112,7 @@ scr_user() {
         done <<<"$data"
         clear_screen
         section "User: $(safe_text "$uname")"
+        kv State "$status${time:+, $time}"
         kv Limits "$limits"
         kv ID "$user"
         say
@@ -125,7 +133,8 @@ scr_user() {
             'Rename the user' \
             'Rename a profile' \
             'Revoke a profile (permanent)' \
-            'Remove a profile (revoke it and hide it)' || return 0
+            'Remove a profile (revoke it and hide it)' \
+            'Change the days (how long the user may connect)' || return 0
         say
         rc=0
         case $CHOSEN in
@@ -138,6 +147,7 @@ scr_user() {
                scr_revoke_client "$PICKED_PROFILE" || rc=$? ;;
             6) pick_profile 'Remove which profile?' any || continue
                scr_profile_remove "$user" "$PICKED_PROFILE" "$PICKED_STATE" || rc=$? ;;
+            7) scr_user_days "$user" "$uname" "$days" || rc=$? ;;
         esac
         if (( rc == ACT_NOT_FOUND )); then pause; return 0; fi
         pause
@@ -208,6 +218,30 @@ scr_user_rename() {
     if ! ask 'New name of the user (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     act_users_change rename --id "$user" --name "$REPLY" || return
     ok "Renamed to \"$(safe_text "$REPLY")\"."
+}
+scr_user_days() {
+    # scr_user_days <user> <name> <days now, 0 for no limit>: how long the user may connect. Days added count on from where
+    # the user is; a number sets the days from the start the user has; f counts them anew from the next connection.
+    local user=$1 uname=$2 now=$3 rc=0
+    if (( now )); then info "$(safe_text "$uname") has $now days."; else info "$(safe_text "$uname") has no time limit."; fi
+    info 'When the days end, OpenVPN refuses every profile of the user within five minutes. Nothing is revoked: with more'
+    info 'days the same profiles connect again.'
+    say
+    info '+30 adds 30 days. 30 makes it 30 days in all. 0 is no time limit. f counts the days anew, from the next connection.'
+    if ! ask 'Days (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if [[ $REPLY =~ ^\+[0-9]{1,5}$ ]] && (( 10#${REPLY#+} >= 1 )); then
+        act_user_days add-days "$user" --days "$((10#${REPLY#+}))" || rc=$?
+    elif [[ $REPLY =~ ^[0-9]{1,5}$ ]] && (( 10#$REPLY <= 36500 )); then
+        act_user_days set-duration "$user" --days "$((10#$REPLY))" || rc=$?
+    elif [[ $REPLY == [fF] ]]; then
+        if (( now == 0 )); then warn 'Set the days first: a user with no time limit has none to count.'; return 0; fi
+        act_user_days set-start "$user" --start first || rc=$?
+    else
+        warn "\"$(safe_text "$REPLY")\" is not a number of days: +30, 30, 0 or f. Nothing was changed."
+        return 0
+    fi
+    if (( rc == ACT_PARTIAL )); then warn 'The days are changed, but not all of it is done: see above.'; fi
+    return "$rc"
 }
 scr_profile_rename() {
     # scr_profile_rename <user> <profile>: a new name for one of its profiles; its certificate does not change.

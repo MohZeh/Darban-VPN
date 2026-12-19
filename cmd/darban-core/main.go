@@ -169,7 +169,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "programs":
 		return programs.Run(args[1:], stdin, stdout, stderr, auth.Programs)
 	case "users":
-		return users.Run(args[1:], stdout, stderr)
+		return users.Run(args[1:], stdin, stdout, stderr)
 	case "eventlog":
 		return eventlog.Run(args[1:], stdout, stderr)
 	case "home-copy":

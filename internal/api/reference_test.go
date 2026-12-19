@@ -156,7 +156,7 @@ func TestWhoseAUserIs(t *testing.T) {
 	refused(t, "assign to a console", assign(srv.owner, srv.omid, srv.console.id), "invalid")
 	refused(t, "assign at another version", srv.as(srv.owner, "users.assign", fmt.Sprintf(`{"user":%q,"if_version":9}`, srv.omid)), "conflict")
 	var u v1.User
-	shaped(t, "users.assign", assign(srv.owner, srv.omid, srv.mine.id), &u, "plan", "started")
+	shaped(t, "users.assign", assign(srv.owner, srv.omid, srv.mine.id), &u, "plan", "started", "time", "ends")
 	if u.Program != srv.mine.id || len(u.Profiles) != 1 {
 		t.Errorf("assign: %+v", u)
 	}
@@ -235,9 +235,11 @@ func TestTheCapThroughTheInterface(t *testing.T) {
 	}
 	srv.set(other.ID, ended)
 	longer := fmt.Sprintf(`{"user":%q,"duration":0}`, other.ID)
+	srv.answer = doc("user set-days", "failed", 1, "user_limit_reached", "")
 	refused(t, "at the cap", srv.as(srv.mine, "users.set_duration", longer), "user_limit_reached")
-	if resp := srv.as(srv.owner, "users.set_duration", longer); resp.Status != v1.StatusOK {
-		t.Errorf("the owner: %+v", resp)
+	// What darban does for the owner, whom no cap binds.
+	if _, err := srv.Host.Users.SetDuration(root, other.ID, 0); err != nil {
+		t.Errorf("the owner: %v", err)
 	}
 	two := 2
 	check("above the cap", whoami(srv.mine), 1, &two)
@@ -247,6 +249,7 @@ func TestTheCapThroughTheInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("with a file that cannot be read", whoami(srv.mine), 1, nil)
+	srv.answer = doc("user set-days", "failed", 1, "unavailable", "")
 	resp := srv.as(srv.mine, "users.set_duration", longer)
 	refused(t, "with a file that cannot be read", resp, "unavailable")
 	if strings.Contains(resp.Detail, srv.omid) {

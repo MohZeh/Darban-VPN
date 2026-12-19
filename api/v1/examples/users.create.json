@@ -36,6 +36,7 @@
       "reset": "never",
       "duration": 30,
       "start": "first",
+      "time": "waiting",
       "profiles": [
         {
           "id": "k7m2p9xq4tw8n3ra",

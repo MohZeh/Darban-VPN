@@ -37,8 +37,29 @@ Press `2` **Users and profiles**. It lists the users, 20 to a page. Type a user'
 - rename the user or a profile, in any language. The certificates do not change.
 - revoke a profile (permanent). It stays listed, as revoked.
 - remove a profile. It is revoked first, then hidden from the lists.
+- change the days: how long the user may connect ([below](#give-a-user-a-number-of-days)).
 
 Type `c` in the list to see the certificates. The table shows who is valid, when each certificate expires, and when each device was last seen: `now`, `12 min ago`, or `never`, which means not since [connection events](advanced.md#connection-events) were turned on. The end of a session counts when the server closes it, which can be up to about two minutes after the device went away. Revoked clients are hidden, and the tool offers to show them. `sudo darban list` prints the same table.
+
+## Give a user a number of days
+
+For example, 30 days that begin when the person first connects:
+
+1. Open the user in `2` **Users and profiles**, and press `7` **Change the days**.
+2. Type `30`. For a user who had no time limit, the days wait for the next connection: the list then says `waits for the first connection`.
+3. At that connection the 30 days begin, and the list says until when, in UTC.
+
+In the same place, `+30` adds 30 days to what the user has, `0` is no time limit, and `f` counts the days anew from the next connection.
+
+When the days end:
+
+- The person's device is disconnected and cannot connect again. The app shows that the connection failed; it does not say why, so tell the person yourself.
+- It happens within five minutes after the time, not at the exact second.
+- Their open links and the files kept for them go too. Nothing is revoked.
+
+To let the person in again, give more days: `+30`, or `f` to begin anew. The same profile on the same device connects at once; no new file is needed. If the days ended long ago, adding a few may not be enough: the tool says when the new end is. Suspending a user does not stop the days: they go on counting.
+
+`sudo darban status` warns when this server cannot refuse or disconnect such a user, and how to fix it: refusing needs [connection events](advanced.md#connection-events), which a normal install has.
 
 ## Send a profile again
 
@@ -115,6 +136,8 @@ For a script, or a program that manages this server, everything menu 2 does with
 sudo darban user create NAME [--plan ID] [--volume BYTES] [--days N] [--reset never|30d] [--start first|created] \
     [--profile-name NAME] [--reference TEXT] [--caller CALLER]
 sudo darban user rename USER NAME
+sudo darban user set-days USER DAYS [--if-version N] [--caller CALLER]
+sudo darban user set-start USER first|created|DATE|SECONDS [--if-version N] [--caller CALLER]
 sudo darban user add-days USER DAYS [--reference TEXT] [--caller CALLER]
 sudo darban user add-volume USER BYTES [--reference TEXT] [--caller CALLER]
 sudo darban user addon USER PLAN [--reference TEXT] [--caller CALLER]
@@ -135,6 +158,7 @@ sudo darban expiring [--days N]
 
 - **Choosing a user or a profile.** Give an ID, as menu 2 shows it. A user can also be given by name, found as menu 2 searches; a profile by name only together with `--user`, among that user's profiles. A name that two users, or two profiles, have is an error, never a guess: nothing is changed, and the command lists the IDs.
 - **Limits.** `user create` takes a plan, or the limits themselves (bytes, days, volume reset, when the days start); a value given with a plan wins over the plan's. `add-days` and `add-volume` add to what the user has when the command runs, never to what you last saw. A user with no limit has nothing to add to, and the command refuses.
+- **Days.** `user set-days` sets the number of days, 0 for no time limit, and `user set-start` when they begin: at the `first` connection from now on, when the user was `created`, on a date such as `2027-01-31` (UTC), or at a time in seconds since 1970. Each says when the days end now. They, `add-days` and an add-on with days act at once: whoever has time again connects, and whoever has none left is refused and disconnected. If a step after the change fails, the exit status is 3 and the result says what is left; the five-minute check finishes it. `--if-version` changes the user only when nobody changed it since you read that version.
 - **First profile and caller.** `--profile-name` names the user's first profile. `--caller` is for the machine interface: who asked (`root`, the default, `person:ID` or `program:ID`), checked again under the lock.
 - **Doing it once.** `--reference` takes a text of your own, 1 to 64 letters, digits and `. _ : -`. The same command again with it changes nothing and succeeds, also months later, so a script that does not know whether its command ran can just run it again. Any other command with that text is refused. Each user keeps the last 1,000.
 - **Add-ons.** `user addon` puts an add-on plan on a user: its bytes and days are added to the user's limits as they are when the command runs, and each profile it gives is a new certificate. A user with no volume limit, or no time limit, has nothing to add the add-on's bytes or days to, and the command refuses. Everything is checked before any certificate is issued.

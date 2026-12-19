@@ -11,7 +11,7 @@ import (
 func call(f *fixture, args ...string) (int, string, string) {
 	full := append(append([]string{}, args...), "--dir", f.store.Dir, "--identity", f.store.Identity.Path)
 	var out, errText bytes.Buffer
-	rc := Run(full, &out, &errText)
+	rc := Run(full, strings.NewReader(f.stdin), &out, &errText)
 	return rc, out.String(), errText.String()
 }
 
@@ -44,8 +44,9 @@ func TestTheCommands(t *testing.T) {
 		{[]string{"set-reset", "--id", user, "--reset", "30d"}, "user\t" + user + "\t5\n"},
 		{[]string{"profile-rename", "--profile", id, "--name", "گوشی"}, "user\t" + user + "\t6\n"},
 		{[]string{"get", "--id", user}, "user\t" + user + "\tactive\t-\t1073741824\t30d\t30\tat\t1700000000\t6\tAli\n" +
+			"time\t" + user + "\tended\t1702592000\n" +
 			"profile\t" + id + "\tactive\t" + caID + "\tگوشی\n"},
-		{[]string{"list", "--search", "ali", "--per-page", "10"}, "user\t" + user + "\tactive\t1\tAli\npage\t1\t1\t1\n"},
+		{[]string{"list", "--search", "ali", "--per-page", "10"}, "user\t" + user + "\tactive\t1\tAli\ntime\t" + user + "\tended\t1702592000\npage\t1\t1\t1\n"},
 		// Asked before a certificate is issued: P1 is free again since the profile was renamed.
 		{[]string{"profile-name", "--id", user}, "name\tP1\n"},
 		{[]string{"profile-name", "--id", user, "--name", " Tablet "}, "name\tTablet\n"},

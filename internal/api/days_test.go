@@ -1,0 +1,107 @@
+//go:build linux
+
+package api
+
+import (
+	"fmt"
+	"slices"
+	"testing"
+
+	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/internal/users"
+)
+
+// users.set_duration and users.set_start run darban user set-days|set-start for the caller, so the list of refused
+// connections and the open sessions follow the change at once. What was not done after it is partial.
+func TestTheDaysAreChangedThroughDarban(t *testing.T) {
+	srv := newServer(t)
+	viewer := srv.add(identity.Viewer)
+	sara, err := srv.Host.Users.Read(srv.sara)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ verb, good, cmd, word, bad string }{
+		{"users.set_duration", `,"duration":45`, "set-days", "45", `,"duration":-1`},
+		{"users.set_duration", `,"duration":0`, "set-days", "0", fmt.Sprintf(`,"duration":%d`, users.MaxDays+1)},
+		{"users.set_start", `,"start":"at","at":1796083200`, "set-start", "1796083200", `,"start":"at"`},
+		{"users.set_start", `,"start":"created"`, "set-start", "created", `,"start":"created","at":5`},
+		{"users.set_start", `,"start":"first"`, "set-start", "first", `,"start":"soon"`},
+	} {
+		on := func(user string, rest string) string { return fmt.Sprintf(`{"user":%q%s}`, user, rest) }
+		srv.asked = nil
+		refused(t, c.verb+" of a viewer", srv.as(viewer, c.verb, on(srv.sara, c.good)), "role_forbidden")
+		refused(t, c.verb+c.bad, srv.as(srv.mine, c.verb, on(srv.sara, c.bad)), "invalid")
+		refused(t, c.verb+" at another version", srv.as(srv.mine, c.verb, on(srv.sara, c.good+`,"if_version":99`)), "conflict")
+		notFound(t, c.verb+" of another's", srv.as(srv.mine, c.verb, on(srv.omid, c.good)))
+		if len(srv.asked) != 0 {
+			t.Errorf("%s: darban was asked %v for a refused request", c.verb, srv.asked)
+		}
+
+		command := func(status string, exit int, reason, records string) {
+			srv.answer = doc("user "+c.cmd, status, exit, reason, records)
+		}
+		command("ok", 0, "null", "")
+		var got v1.User
+		resp := srv.as(srv.mine, c.verb, on(srv.sara, c.good))
+		result(t, resp, &got)
+		want := []string{"user", c.cmd, "--json", "--caller", "program:" + srv.mine.id, "--", srv.sara, c.word}
+		if resp.Status != v1.StatusOK || got.ID != srv.sara || !slices.Equal(srv.asked[0], want) {
+			t.Errorf("%s%s: %+v, darban asked %q", c.verb, c.good, resp, srv.asked)
+		}
+		srv.as(srv.mine, c.verb, on(srv.sara, c.good+fmt.Sprintf(`,"if_version":%d`, sara.Version)))
+		if last := srv.asked[len(srv.asked)-1]; !slices.Contains(last, "--if-version") || !slices.Contains(last, fmt.Sprint(sara.Version)) {
+			t.Errorf("%s: the version is not given on: %q", c.verb, last)
+		}
+		command("ok", 0, "null", `{"kind":"open_session","fields":{"name":"`+saraProfile+`"}}`)
+		if resp := srv.as(srv.mine, c.verb, on(srv.sara, c.good)); resp.Status != v1.StatusPartial || len(resp.Partial) != 1 || resp.Partial[0].What != partSession {
+			t.Errorf("%s with a session left open: %+v", c.verb, resp)
+		}
+		command("partial", 3, "error", `{"kind":"partial","fields":{"what":"connect","id":"`+srv.sara+`","detail":"no list"}}`)
+		if resp := srv.as(srv.mine, c.verb, on(srv.sara, c.good)); resp.Status != v1.StatusPartial || len(resp.Partial) != 1 {
+			t.Errorf("%s partial: %+v", c.verb, resp)
+		}
+		for _, reason := range []string{"conflict", "user_limit_reached"} {
+			command("failed", 1, reason, "")
+			refused(t, c.verb+" refused by darban", srv.as(srv.mine, c.verb, on(srv.sara, c.good)), reason)
+		}
+	}
+}
+
+// A user says where their days stand: nothing without a limit, then waiting, until when, and ended.
+func TestAUserSaysWhenTheirDaysEnd(t *testing.T) {
+	srv := newServer(t)
+	now := srv.now.Unix()
+	for _, c := range []struct {
+		days    int
+		start   string
+		started int64
+		time    string
+		ends    int64
+	}{
+		{0, "first", now, "", 0},
+		{30, "first", 0, v1.TimeWaiting, 0},
+		{30, "first", now, v1.TimeRunning, now + 30*86400},
+		{30, "at", now - 30*86400, v1.TimeEnded, now},
+	} {
+		srv.set(srv.sara, func(u map[string]any) {
+			u["duration"], u["start"] = c.days, c.start
+			delete(u, "started")
+			if c.started != 0 {
+				u["started"] = c.started
+			}
+		})
+		var got v1.User
+		result(t, srv.as(srv.mine, "users.get", fmt.Sprintf(`{"user":%q}`, srv.sara)), &got)
+		var page v1.UsersPage
+		result(t, srv.as(srv.mine, "users.list", `{}`), &page)
+		if got.Time != c.time || got.Ends != c.ends || len(page.Users) != 1 || page.Users[0].Time != c.time || page.Users[0].Ends != c.ends {
+			t.Errorf("%d days, %s at %d: %+v, %+v", c.days, c.start, c.started, got, page.Users)
+		}
+	}
+	before := len(srv.asked)
+	refused(t, "a profile for an ended user", srv.as(srv.mine, "profiles.add", fmt.Sprintf(`{"user":%q}`, srv.sara)), "user_expired")
+	if len(srv.asked) != before {
+		t.Errorf("darban was asked for it: %q", srv.asked)
+	}
+}

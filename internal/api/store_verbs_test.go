@@ -65,13 +65,6 @@ func TestTheVerbsOfAUser(t *testing.T) {
 		{"users.rename", `,"name":"Sara B"`, `,"name":""`, func(u v1.User) bool { return u.Name == "Sara B" }},
 		{"users.set_volume", `,"volume":5368709120`, fmt.Sprintf(`,"volume":%d`, uint64(users.MaxVolume)+1),
 			func(u v1.User) bool { return u.Volume == 5<<30 }},
-		{"users.set_duration", `,"duration":45`, `,"duration":-1`, func(u v1.User) bool { return u.Duration == 45 }},
-		{"users.set_start", `,"start":"at","at":1796083200`, `,"start":"at"`,
-			func(u v1.User) bool { return u.Start == v1.StartAt && u.Started == 1796083200 }},
-		{"users.set_start", `,"start":"created"`, `,"start":"created","at":5`,
-			func(u v1.User) bool { return u.Start == v1.StartAt && u.Started == u.Created }},
-		{"users.set_start", `,"start":"first"`, `,"start":"soon"`,
-			func(u v1.User) bool { return u.Start == v1.StartFirst && u.Started == 0 }},
 		{"users.set_reset", `,"reset":"30d"`, `,"reset":"weekly"`, func(u v1.User) bool { return u.Reset == v1.Reset30 }},
 	} {
 		before, err := srv.Host.Users.Read(srv.sara)
@@ -88,7 +81,7 @@ func TestTheVerbsOfAUser(t *testing.T) {
 			t.Errorf("%s: a refused change was made: %+v, %v", c.verb, now, err)
 		}
 		var u v1.User
-		shaped(t, c.verb, srv.as(srv.mine, c.verb, on(before.Version, c.good)), &u, "plan", "started")
+		shaped(t, c.verb, srv.as(srv.mine, c.verb, on(before.Version, c.good)), &u, "plan", "started", "time", "ends")
 		if !c.is(u) || u.Version != before.Version+1 || u.ID != srv.sara || len(u.Profiles) != 1 {
 			t.Errorf("%s%s: %+v", c.verb, c.good, u)
 		}
@@ -98,8 +91,8 @@ func TestTheVerbsOfAUser(t *testing.T) {
 		notFound(t, c.verb+" of another's at a version", srv.as(srv.mine, c.verb, other))
 	}
 	var u v1.User
-	shaped(t, "users.get", srv.as(viewer, "users.get", fmt.Sprintf(`{"user":%q}`, srv.sara)), &u, "plan", "started")
-	if u.Name != "Sara B" || u.Duration != 45 {
+	shaped(t, "users.get", srv.as(viewer, "users.get", fmt.Sprintf(`{"user":%q}`, srv.sara)), &u, "plan", "started", "time", "ends")
+	if u.Name != "Sara B" || u.Reset != v1.Reset30 {
 		t.Errorf("users.get: %+v", u)
 	}
 	refused(t, "users.get at a version that is not now",
@@ -109,7 +102,7 @@ func TestTheVerbsOfAUser(t *testing.T) {
 	rename := func(m member, user, name string) v1.Response {
 		return srv.as(m, "profiles.rename", fmt.Sprintf(`{"user":%q,"profile":%q,"name":%q}`, user, saraProfile, name))
 	}
-	shaped(t, "profiles.rename", rename(srv.mine, srv.sara, "Laptop"), &u, "plan", "started")
+	shaped(t, "profiles.rename", rename(srv.mine, srv.sara, "Laptop"), &u, "plan", "started", "time", "ends")
 	if u.Profiles[0].Name != "Laptop" {
 		t.Errorf("profiles.rename: %+v", u)
 	}
@@ -226,7 +219,7 @@ func TestARemovalThatIsDone(t *testing.T) {
 			resp := srv.as(srv.mine, "profiles.remove", params)
 			var u v1.User
 			if records == "" {
-				shaped(t, "profiles.remove", resp, &u, "plan", "started")
+				shaped(t, "profiles.remove", resp, &u, "plan", "started", "time", "ends")
 			} else if result(t, resp, &u); len(resp.Partial) != 1 || resp.Partial[0].What != partSession {
 				t.Errorf("%+v", resp)
 			}

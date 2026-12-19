@@ -14,11 +14,6 @@ var (
 	ErrEnded       = errors.New("user_expired")
 )
 
-// Ended reports whether u's time is up at now: a duration that has started, and has passed.
-func (u *User) Ended(now int64) bool {
-	return u.Duration > 0 && u.Started > 0 && now >= u.Started+int64(u.Duration)*86400
-}
-
 // Servable is the one check of every route that hands a profile out (H4): a share link when it is made and while it
 // waits, the link service through the sweep that ends its links, the machine interface, and a download through a console.
 // A profile a user holds is servable only when it is active, and its user is active and their time is not up; it

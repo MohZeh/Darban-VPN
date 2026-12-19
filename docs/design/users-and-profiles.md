@@ -41,7 +41,7 @@ connection with the same profile ends the first. The code is `internal/users`; r
 | `volume` | Bytes the user may move, download and upload together; 0 is no limit. |
 | `reset` | `never`, or `30d`: every 30 days from the user's start. |
 | `duration` | Days from the start; 0 is no limit. |
-| `start` | `first`: the first accepted connection, recorded once in `started` (G21). `at`: `started` holds it already. |
+| `start` | `first`: the first accepted connection, recorded once in `started` (G21), while the user has a duration. `at`: `started` holds it already. |
 | `references` | The last 1,000 requests that named a `reference`, so each acts once. No verb shows them. |
 
 A user's file is at most 768 KiB: 500 profiles and 1,000 references, each with the longest of everything, fit in it. A backup
@@ -79,13 +79,56 @@ as an active one (below). Suspending ends the user's open sessions and removes t
 links of their profiles at that moment; a resume brings no link back (B5-06).
 
 A new connection is refused by `bin/darban-ovpn-event`, which OpenVPN runs at each connection. It reads
-`darban-denied`, beside `server.conf`: a first line `# darban-denied 1`, then the active profiles of the suspended
-users, one for each line. Root writes the file whole, from the users (`darban-core users denied`): at a suspend and a
-resume, in a restore before OpenVPN starts, and by the five-minute check,
+`darban-denied`, beside `server.conf`: a first line `# darban-denied 1`, then the active profiles of the users
+who are suspended or whose time is up, one for each line. Root writes the file whole, from the users (`darban-core users denied`): at a suspend and a
+resume, at a change of a user's days, in a restore before OpenVPN starts, and by the five-minute check,
 which makes a lost or stale file again and writes nothing when the list is the same. A suspended user gets no new profile (`profiles.add` and an add-on that gives profiles are refused, under the CA lock
 that a suspension takes too), so the list needs no write for one. A file that is missing or does not
 start with that line refuses nothing, so the script never holds up a connection for any other reason. It works only
 while the connection events are on in `server.conf`; a suspension on a server where they are off is `partial`.
+
+### The time of a user (G21)
+
+A user's days count from `started`, and end `duration` days of 86,400 seconds later: the first second after them is the
+first in which the user may not connect (`User.Ends`, `internal/users/limits.go`). A user is then in one of three states,
+which the menu and `User.time` of the interface show: `waiting`, `running`, with the end, or `ended`.
+
+**The first connection.** With the start `first`, the days wait until OpenVPN accepts a connection of any of the user's
+profiles. `darban-core users connected` records that moment in `started`, under the store's lock, once.
+
+- It is recorded only for a user who has a duration. Without one nothing counts from it. So days given to a user who had no
+  limit wait for the next connection, also when the user connected before; otherwise 30 days given today to a user of last
+  year would have ended already. The command and the menu say what the days wait for, or when they end, as soon as they are
+  set.
+- The moment is the wall clock of the event when it agrees, within two seconds, with the age of the event by the clock since
+  boot, which nothing moves. When it does not, the clock was changed in between, and the moment is now less that age. It is
+  never after now, nor before the user was made.
+- The job that reads the events (`darban events`) records it, with one call for all the connections of a run, which reads only the
+  users of those profiles. A user whose days do not wait is not written. An event that cannot be applied yet and waits for a
+  later run is looked at the first time only, so it cannot begin days that were set anew after it.
+- An event can be lost, and events can be off. So the five-minute check asks OpenVPN who is connected, when some user's days
+  wait, and records the time of the check for a client that is. A connection that began and ended between two checks, with no
+  event, begins nothing: the next one does.
+
+**The end.** The profiles of a user whose time is up join the list `darban-denied`, which the connection script reads already; it
+does not know the two reasons apart. The five-minute check (`sweep_limits`) writes the list, ends the open sessions of those
+users, and then removes their links and kept files, as for a suspension. So access ends within five minutes after the time.
+The check reads the users once, without the CA lock; it asks OpenVPN only when a user waits or is over, and takes the lock and
+writes only when something is to be done. Ending is not revoking: every certificate stays valid.
+
+A session is ended through the management interface. Where there is none, it lasts until OpenVPN restarts; where the connection
+events are off, the script refuses nobody, and only the check ends what connects. `darban status` says both while a user has a
+duration. `/var/lib/darban/users-ended` holds the users whose time was up at the last look and when it ended, so
+the audit log says each end once. It is made again when it is missing, and is in no backup.
+
+**A change of the days** acts at once. `users_limits_act` (`lib/darban/clients.sh`) is the one place for it, under the CA lock and
+after the change is written: for the menu, `darban user set-days`, `set-start` and `add-days`, `darban batch add-days`, an add-on, and
+so for every verb of the interface, which runs those commands. It writes the list, and ends the sessions and links of a user who has no
+time left. What fails after the change makes it `partial`.
+
+**Suspended and ended** are two things. A resume does not let in a user whose time is up, and more days do not let in one who is
+suspended. A suspension does not stop the clock. A user whose time is up gets no new profile; an add-on that gives profiles and enough
+days is put on them.
 
 ### Who is an active user
 

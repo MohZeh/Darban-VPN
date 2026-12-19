@@ -181,11 +181,11 @@ func usersAddon(s *Service, c *Call) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	partial, _, err := h.darban("user", "addon", append([]string{"--caller", caller}, opts...), u.ID, p.Plan)
+	partial, records, err := h.darban("user", "addon", append([]string{"--caller", caller}, opts...), u.ID, p.Plan)
 	if err != nil {
 		return Outcome{Target: u.ID}, err
 	}
-	now, partial := h.userAfter(c, u.ID, partial)
+	now, partial := h.userAfter(c, u.ID, withOpenSession(partial, records, u.ID))
 	return Outcome{Result: now, Partial: partial, Target: u.ID}, nil
 }
 

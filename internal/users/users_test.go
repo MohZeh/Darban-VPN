@@ -58,6 +58,8 @@ func writeFile(t *testing.T, path, text string) {
 type fixture struct {
 	store              *Store
 	pki, ledger, files string
+	// stdin is what call gives a command to read.
+	stdin string
 }
 
 func newFixture(t *testing.T) *fixture {

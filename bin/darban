@@ -132,7 +132,7 @@ Commands:
              | pending (darban settings --help); without confirm within 120 seconds it is rolled back
   persons    the persons who manage the server: persons list | add-owner [--setup-code] | reset-password ID
              | reset-2fa ID
-  user       users without the menu: user create | rename | add-days | add-volume | addon | suspend | resume (darban user --help)
+  user       users without the menu: user create | rename | set-days | set-start | add-days | add-volume | addon | suspend | resume (darban user --help)
   batch      one action on up to 50 users at once: batch suspend | resume | add-days | add-volume (darban batch --help)
   profile    their profiles without the menu: profile add | rename | revoke | remove | share (darban profile --help)
   backup     the key backups are locked with: backup set-key KEY

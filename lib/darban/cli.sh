@@ -20,6 +20,8 @@ Usage: darban user create NAME [--plan ID] [--volume BYTES] [--days N] [--reset 
                                [--profile-name NAME] [--reference TEXT] [--caller CALLER]
        darban user rename USER NAME
        darban user add-days USER DAYS [--reference TEXT] [--caller CALLER]
+       darban user set-days USER DAYS [--if-version N] [--caller CALLER]
+       darban user set-start USER first|created|DATE|SECONDS [--if-version N] [--caller CALLER]
        darban user add-volume USER BYTES [--reference TEXT] [--caller CALLER]
        darban user addon USER PLAN [--reference TEXT] [--caller CALLER]
        darban user suspend USER
@@ -58,6 +60,9 @@ USER is a user's ID, or its name when exactly one user has it; PROFILE is a prof
 user's profiles. Revoking and removing a profile are permanent, so they need --yes.
 Suspending a user refuses all their profiles at connect, ends their sessions and removes their open links, and revokes
 nothing; resuming lets the profiles that are not revoked connect again, and brings no link back.
+The days of a user count from the first connection, from when the user was made, or from a time: a DATE such as 2027-01-31 (UTC),
+or SECONDS since 1970. set-days 0 is no time limit. When the days end, the user is refused as a suspended one is, within five
+minutes, and nothing is revoked; more days, or a later start, let the same profiles connect again at once.
 A group is 1 to 50 users, each by ID and once, under one lock; each user has a result of its own, and the exit status is 3 when
 any of them is not done.
 KEY is the public key the next backups are locked with, as age-keygen prints it: age1 and 58 more characters. The private
@@ -114,7 +119,7 @@ cli_parse() {
     CLI_JSON=0 CLI_YES=0 CLI_PLAN='' CLI_VOLUME='' CLI_DAYS='' CLI_RESET='' CLI_START='' CLI_PROTOCOL=auto CLI_USER_REF=''
     CLI_LIFETIME='' CLI_PROFILE_NAME='' CLI_CALLER='' CLI_REFERENCE='' CLI_DIGEST='' CLI_ADDON='' CLI_FINGERPRINT=''
     CLI_REF='' CLI_NAME='' CLI_NUMBER='' CLI_GIVEN='' CLI_COMMAND=$group CLI_IDS=()
-    CLI_KIND='' CLI_SCOPES='' CLI_REACH='' CLI_MAX_USERS=''
+    CLI_KIND='' CLI_SCOPES='' CLI_REACH='' CLI_MAX_USERS='' CLI_IF_VERSION=''
     if [[ $group != expiring ]]; then
         verb=${1:-}
         if (( $# )); then shift; fi
@@ -126,7 +131,7 @@ cli_parse() {
         case $arg in
             --json) CLI_JSON=1 ;;
             --yes) CLI_YES=1 ;;
-            --plan|--volume|--days|--reset|--start|--protocol|--user|--lifetime|--profile-name|--caller|--reference|--digest|--ca-fingerprint|--kind|--scopes|--reach|--max-users)
+            --plan|--volume|--days|--reset|--start|--protocol|--user|--lifetime|--profile-name|--caller|--reference|--digest|--ca-fingerprint|--kind|--scopes|--reach|--max-users|--if-version)
                 if (( ! $# )); then cli_bad "$arg needs a value."; return 2; fi
                 value=$1
                 shift
@@ -149,6 +154,7 @@ cli_parse() {
                     --scopes) CLI_SCOPES=$value ;;
                     --reach) CLI_REACH=$value ;;
                     --max-users) CLI_MAX_USERS=$value ;;
+                    --if-version) CLI_IF_VERSION=$value ;;
                 esac ;;
             --) words+=("$@"); break ;;
             -*) cli_bad "Unknown option: $(safe_text "$arg")"; return 2 ;;
@@ -160,6 +166,7 @@ cli_parse() {
     if [[ $CLI_DAYS != '' && ! $CLI_DAYS =~ ^[0-9]{1,6}$ ]]; then cli_bad '--days is a number of days.'; return 2; fi
     if [[ $CLI_RESET != '' && $CLI_RESET != never && $CLI_RESET != 30d ]]; then cli_bad '--reset is never or 30d.'; return 2; fi
     if [[ $CLI_START != '' && $CLI_START != first && $CLI_START != created ]]; then cli_bad '--start is first or created.'; return 2; fi
+    if [[ "$CLI_GIVEN " == *' if-version '* && ! $CLI_IF_VERSION =~ ^[1-9][0-9]{0,17}$ ]]; then cli_bad '--if-version is the version of the user, a number.'; return 2; fi
     case $CLI_PROTOCOL in auto|udp|tcp) ;; *) cli_bad '--protocol is auto, udp or tcp.'; return 2 ;; esac
     if [[ $CLI_CALLER != '' && ! $CLI_CALLER =~ ^(root|(person|program):[0-9a-f]{32})$ ]]; then
         cli_bad '--caller is root, person:ID or program:ID.'; return 2
@@ -215,6 +222,19 @@ cli_parse() {
             (( ${#words[@]} == 2 )) || { cli_bad "$CLI_COMMAND takes the user and a number."; return 2; }
             if [[ ! ${words[1]} =~ ^[0-9]{1,19}$ || ${words[1]} =~ ^0+$ ]]; then cli_bad "$CLI_COMMAND adds a number above 0."; return 2; fi
             CLI_REF=${words[0]} CLI_NUMBER=${words[1]} ;;
+        'user set-days')
+            cli_allow caller if-version || return 2
+            (( ${#words[@]} == 2 )) || { cli_bad 'user set-days takes the user and the days, 0 for no time limit.'; return 2; }
+            if [[ ! ${words[1]} =~ ^[0-9]{1,6}$ ]] || (( 10#${words[1]} > 36500 )); then cli_bad 'user set-days takes 0 to 36500 days.'; return 2; fi
+            CLI_REF=${words[0]} CLI_NUMBER=$(( 10#${words[1]} )) ;;
+        'user set-start')
+            cli_allow caller if-version || return 2
+            (( ${#words[@]} == 2 )) || { cli_bad 'user set-start takes the user, and first, created, a date or a time.'; return 2; }
+            CLI_REF=${words[0]} CLI_START=${words[1]}
+            if [[ $CLI_START =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then CLI_START=$(date -u -d "$CLI_START" +%s 2>/dev/null) || CLI_START=''; fi
+            if [[ ! $CLI_START =~ ^(first|created|[1-9][0-9]{0,11})$ ]]; then
+                cli_bad 'The start is first, created, a date such as 2027-01-31 (UTC), or seconds since 1970.'; return 2
+            fi ;;
         'profile add')
             cli_allow caller || return 2
             (( ${#words[@]} == 1 || ${#words[@]} == 2 )) || { cli_bad 'profile add takes the user, and a name for the profile.'; return 2; }
@@ -427,8 +447,20 @@ cli_do_batch_add_volume() { users_ready || true; act_batch add-volume "$CLI_NUMB
 cli_do_user_add_days() {
     users_ready || true
     cli_find_user "$CLI_REF" || return
-    act_users_change add-days --id "$CLI_USER_ID" --days "$CLI_NUMBER" \
+    act_user_days add-days "$CLI_USER_ID" --days "$CLI_NUMBER" \
         ${CLI_CALLER:+--caller "$CLI_CALLER"} ${CLI_REFERENCE:+--reference "$CLI_REFERENCE"}
+}
+cli_do_user_set_days() {
+    users_ready || true
+    cli_find_user "$CLI_REF" || return
+    act_user_days set-duration "$CLI_USER_ID" --days "$CLI_NUMBER" \
+        ${CLI_CALLER:+--caller "$CLI_CALLER"} ${CLI_IF_VERSION:+--if-version "$CLI_IF_VERSION"}
+}
+cli_do_user_set_start() {
+    users_ready || true
+    cli_find_user "$CLI_REF" || return
+    act_user_days set-start "$CLI_USER_ID" --start "$CLI_START" \
+        ${CLI_CALLER:+--caller "$CLI_CALLER"} ${CLI_IF_VERSION:+--if-version "$CLI_IF_VERSION"}
 }
 cli_do_user_add_volume() {
     users_ready || true
@@ -667,7 +699,8 @@ cli_report() {
             user) if [[ $b == again ]]; then ok "User $a: this was done before with the same reference. Nothing was changed."; else ok "User $a: $b."; fi ;;
             client) ok "Certificate $a: $b." ;;
             member) ok "Profile $b of user $a: $c." ;;
-            limit) ok "User $a: $b is now $c." ;;
+            # When the days end is said already, as a date (user_time_say).
+            limit) if [[ $b != ends ]]; then ok "User $a: $b is now $c."; fi ;;
             item) if [[ $c == - ]]; then ok "User $a: $b."; else warn "User $a: $b ($c)."; fi ;;
             revoked) ok "Revoked: $(safe_text "$(client_label "$a")")." ;;
             share) ok "Link $a, until $(date -u -d "@$b" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || printf '%s' "$b"): $c" ;;

@@ -8,7 +8,8 @@
 # each entry to work/ under a name of its own, checks it there, where the script's user cannot reach it, applies it
 # and deletes it. A malformed entry goes to bad/ with its reason; one that cannot be applied now stays for a later
 # run. "darban sweep", every five minutes, takes what is left, ends expired links, and ends the links of a client
-# that is connected although no event said so. A connection may end with the identity of the share its profile
+# that is connected although no event said so. Both record the first connection of a user whose days wait for it, and the
+# five-minute check refuses and disconnects a user whose time is up. A connection may end with the identity of the share its profile
 # came from, when the profile carries one. The lines of server.conf that run the script, and the user it runs as,
 # are the engine's: lib/darban/engine.sh.
 events_units_installed() { [[ -e $UNIT_DIR/darban-events.path ]]; }
@@ -254,7 +255,7 @@ events_apply_claimed() {
     # lock. An event that is not due yet waits. Each entry is read once: its checks, its order and what is applied
     # all come from that one copy, so a change to the file afterwards, through a descriptor its writer kept open,
     # changes nothing. This run stops at EVENT_MAX entries or its deadline; what is left waits for the next run.
-    local file uid boot now rows count=0 cs busy=0 restore tries next fields SR_LISTED=0
+    local file uid boot now rows seen='' count=0 cs busy=0 restore tries next fields SR_LISTED=0
     local -a event=()
     local -A LEDGER_WHY=() SR_LIST=()
     uid=$(stat -c %u -- "$EVENT_DIR/new" 2>/dev/null) || return 0
@@ -274,9 +275,13 @@ events_apply_claimed() {
         # The queue is a tmpfs, so an event of another boot cannot be real.
         if [[ ${EVENT_FIELDS[2]} != "$boot" ]]; then event_reject "$file" 'from another boot'; continue; fi
         # The fields hold no space or tab, so the copy travels in the row itself.
+        # Each event is looked at for the first connection of a user once, when it is first read. One that waits after that
+        # is not: the owner may have set the start anew meanwhile.
+        if [[ ${EVENT_FIELDS[0]} == connect && ! -f $file.next ]]; then seen+="${EVENT_FIELDS[1]} ${EVENT_FIELDS[3]} ${EVENT_FIELDS[4]}"$'\n'; fi
         rows+="${EVENT_FIELDS[3]}"$'\t'"$file"$'\t'"${EVENT_FIELDS[*]}"$'\n'
     done
     eval "$restore"
+    if [[ -n $seen ]]; then users_connected "$(printf '%s' "$seen" | sort -k2,2n)"; fi
     if [[ -n $rows ]]; then
         # printf, not a here-string: no empty line joins the rows.
         rows=$(printf '%s' "$rows" | sort -t $'\t' -k1,1n -k2,2)
@@ -311,6 +316,20 @@ events_apply_claimed() {
         audit "connection events set aside as malformed: $EVENT_REJECTED; the last: $EVENT_REJECT_WHY"
         EVENT_REJECTED=0
     fi
+}
+users_connected() {
+    # users_connected <lines>: the connections OpenVPN accepted, "<name> <cs> <us>" each, as their events have them, the
+    # oldest first; or "<name>" alone for a client that is connected now. The first connection of each user whose days wait
+    # for it is recorded, once (darban-core users connected, under the users' lock): when the days began. Nobody else is
+    # written. What cannot be recorded now is not tried again from the event: the five-minute check sees a client that is
+    # still connected, and for one that is not the next connection counts.
+    local up out user at
+    [[ -d $USERS_DIR ]] || return 0
+    up=$(uptime_cs) || return 0
+    out=$(users_core connected --uptime "$up" 2>/dev/null <<<"$1") || true
+    while IFS=$'\t' read -r _ user at; do
+        if [[ -n $user ]]; then audit "user's days began: $user, first connection at $(utc_minute "$at")"; fi
+    done <<<"$out"
 }
 events_worker_lock() {
     # events_worker_lock <seconds>: waits that long for another worker to finish, 0 for not at all; 1 if it did not.
@@ -455,9 +474,6 @@ sweep_unservable() {
     # The links and the files kept on the server of a profile whose user is suspended or past their time, or that is no
     # longer active (H4), under the CA lock. The link service never reads the users, so this is what ends them.
     local meta file name
-    # The list of the connections OpenVPN refuses is made again from the users: a restore, or a lost file, never leaves a
-    # suspended user connecting for long.
-    if [[ -d $USERS_DIR ]]; then denied_sync || true; fi
     for meta in "$LINK_DIR"/*.meta; do
         [[ -e $meta ]] || continue
         link_meta "$meta" && [[ -n $LM_NAME ]] || continue
@@ -472,6 +488,49 @@ sweep_unservable() {
         kept_file_drop "$name" 'its user may not have it now' || return 1
     done
 }
+limits_connected() {
+    # limits_connected <over|waiting> <what darban-core users denied said> <rows of engine_sessions>: the profiles of that
+    # kind that are connected, one a line.
+    awk -F '\t' -v k="$1" 'NR == FNR {if ($1 == k) want[$2] = 1; next} ($1 in want) && !said[$1]++ {print $1}' <(printf '%s\n' "$2") <(printf '%s\n' "$3")
+}
+sweep_limits() {
+    # The duration of the users (G21), also on a server with no link and no file: a user whose days wait for the first
+    # connection and who is connected has it recorded now, when no event did it; a user whose time is up since the last
+    # check is refused from now on, and their open sessions end. The list of the connections OpenVPN refuses is made again
+    # when it is not what the users say: a lost file never lets a suspended user in for long. One read of the
+    # users and no lock when nothing is to be done. Fills rows and asked of sweep: OpenVPN is asked once, and only when a user
+    # waits or is over.
+    local out name ended
+    [[ -d $USERS_DIR ]] || return 0
+    out=$(users_core denied 2>/dev/null) || return 0
+    if [[ $'\n'$out == *$'\nwaiting\t'* || $'\n'$out == *$'\nover\t'* ]]; then sweep_ask; fi
+    if [[ -n $rows ]]; then
+        name=$(limits_connected waiting "$out" "$rows") || name=''
+        if [[ -n $name ]]; then users_connected "$name"; fi
+        name=$(limits_connected over "$out" "$rows") || name=''
+    fi
+    ended=$(cat -- "$USERS_ENDED" 2>/dev/null) || ended=''
+    # shellcheck disable=SC2046 # a profile's ID has no space or glob character
+    if [[ -z ${name:-} && $(sed -n 's/^ended\t//p' <<<"$out") == "$ended" ]] && engine_deny_is $(sed -n 's/^denied\t//p' <<<"$out"); then return 0; fi
+    events_lock || return 0
+    # Read again under the lock: the days may have changed since. The list goes first, so whoever is disconnected cannot
+    # come back.
+    denied_sync || true
+    users_ended_note
+    if [[ -n $rows ]]; then
+        while IFS= read -r name; do
+            if [[ -n $name ]]; then act_session_end "$name" >/dev/null 2>&1 || true; fi
+        done < <(limits_connected over "$LIMITS_NOW" "$rows")
+    fi
+    ca_unlock
+}
+sweep_ask() {
+    # Who is connected, into rows of sweep, asked once and before any lock is taken: the management interface may be slow,
+    # and nothing waits on it.
+    if (( asked )); then return 0; fi
+    asked=1
+    if engine_sessions_available; then rows=$(MGMT_TIMEOUT=3 engine_sessions 2>/dev/null) || rows=''; fi
+}
 sweep_queue() {
     # What the script left half way, malformed entries older than a week, and more than the newest 100 of them.
     local file
@@ -485,17 +544,17 @@ sweep_queue() {
 sweep() {
     # darban sweep (darban-sweep.timer: a minute after boot, then every five minutes; darban-expire.timer: when the
     # next kept file is due). Quick when there is nothing to do.
-    local rows='' files=0
+    local rows='' asked=0 files=0
     # The watcher of the queue, failed for example under a burst of starts, is started again.
     if events_units_installed && systemctl is-failed --quiet darban-events.path 2>/dev/null; then
         systemctl reset-failed darban-events.path 2>/dev/null || true
         if systemctl start darban-events.path 2>/dev/null; then audit 'connection events: the queue watcher had failed, and was started again'; fi
     fi
     events_run
+    sweep_limits
     if compgen -G "$OUT_DIR/*.ovpn" >/dev/null || compgen -G "$OUT_DIR/*.share" >/dev/null || compgen -G "$OUT_DIR/.homecopy.*" >/dev/null; then files=1; fi
     if [[ -d $LINK_DIR ]] || (( files )); then
-        # Asked before any lock is taken: the management interface may be slow, and nothing waits on it.
-        if engine_sessions_available; then rows=$(MGMT_TIMEOUT=3 engine_sessions 2>/dev/null) || rows=''; fi
+        sweep_ask
         if events_lock; then
             if [[ -d $LINK_DIR ]]; then
                 links_locked sweep_links 2>/dev/null || true
@@ -517,11 +576,35 @@ sweep() {
     restore_sweep
     sweep_queue
 }
+events_turn_on() { printf '%s\n' "sudo bash -c 'curl -fsSL https://github.com/$DARBAN_REPO/releases/download/v$DARBAN_VERSION/get.sh | bash -s -- --version v$DARBAN_VERSION'"; }
+limits_health() {
+    # What stands in the way of the users' time limits; nothing when no user has one.
+    local out limited reason rows names name
+    [[ -d $USERS_DIR ]] || return 0
+    out=$(users_core denied 2>/dev/null) || return 0
+    limited=$(sed -n 's/^limited\t//p' <<<"$out")
+    [[ $limited =~ ^[0-9]+$ ]] || return 0
+    if ! engine_deny_ready; then
+        if reason=$(events_blocker); then
+            check warn "$limited user(s) have a time limit, and OpenVPN does not refuse their connections after its end: connection events are off, since $reason. The five-minute check ends such a connection"
+        else
+            check warn "$limited user(s) have a time limit, and OpenVPN does not refuse their connections after its end: connection events are off. The five-minute check ends such a connection. To turn them on $S_ARROW $(events_turn_on)"
+        fi
+    fi
+    if ! engine_sessions_available; then
+        check warn "$limited user(s) have a time limit, and a connection that is open at its end lasts until OpenVPN restarts: ending one needs $(engine_sessions_need) $S_ARROW sudo systemctl restart $DARBAN_UNIT"
+    elif [[ $'\n'$out == *$'\nover\t'* ]] && rows=$(engine_sessions 2>/dev/null) && [[ -n $rows ]]; then
+        names=$(limits_connected over "$out" "$rows" | while IFS= read -r name; do client_label "$name"; done | join_lines) || names=''
+        if [[ -n $names ]]; then
+            check warn "Connected although their time is up: $(safe_text "$names"). The next five-minute check ends it; if it stays $S_ARROW sudo systemctl restart $DARBAN_UNIT"
+        fi
+    fi
+}
 events_health() {
     # The Diagnostics group "Connection events": what can be seen of the way from OpenVPN to this tool. A lost event
     # of a short connection cannot be seen; that link then lasts until it expires.
     local user value limit tasks count reason rows name since connect now late='' before=$((HEALTH_BAD + HEALTH_WARN)) reinstall
-    reinstall="sudo bash -c 'curl -fsSL https://github.com/$DARBAN_REPO/releases/download/v$DARBAN_VERSION/get.sh | bash -s -- --version v$DARBAN_VERSION'"
+    reinstall=$(events_turn_on)
     if ! events_lines_on; then
         if events_units_installed; then
             if reason=$(events_blocker); then

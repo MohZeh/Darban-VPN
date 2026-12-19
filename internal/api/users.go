@@ -15,15 +15,14 @@ import (
 // The users, their limits and the names of their profiles (G20): each is the store's own verb of internal/users, which is
 // the whole action, as in the menu and on the command line. It runs the one check again under the users' lock, finds only
 // the users the caller reaches (H5), and compares if_version there too (users.Store.At). Removing a profile is more than the
-// store's change, so it is a command of darban (profilesRemove, verbs.go).
+// store's change, so it is a command of darban (profilesRemove, verbs.go); so are the days of a user and their start, which
+// decide who may connect (days.go).
 func init() {
 	handlers["users.list"] = usersList
 	handlers["users.get"] = usersGet
 	handlers["users.assign"] = usersAssign
 	handlers["users.rename"] = usersRename
 	handlers["users.set_volume"] = usersSetVolume
-	handlers["users.set_duration"] = usersSetDuration
-	handlers["users.set_start"] = usersSetStart
 	handlers["users.set_reset"] = usersSetReset
 	handlers["profiles.rename"] = profilesRename
 }
@@ -80,7 +79,7 @@ func usersList(s *Service, c *Call) (Outcome, error) {
 	out := v1.UsersPage{Users: []v1.User{}, Total: page.Total, Page: page.Page, Pages: page.Pages, Damaged: page.Damaged}
 	h.withoutGone(page.Users)
 	for _, u := range page.Users {
-		shown, err := userShown(u)
+		shown, err := h.userShown(u)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -127,26 +126,6 @@ func usersSetVolume(s *Service, c *Call) (Outcome, error) {
 	}
 	p := c.Params.(*v1.UsersSetVolumeParams)
 	u, err := h.Users.At(p.IfVersion).SetVolume(c.Request, p.User, p.Volume)
-	return h.userOutcome(c, p.User, u, err)
-}
-
-func usersSetDuration(s *Service, c *Call) (Outcome, error) {
-	h, err := s.toChange()
-	if err != nil {
-		return Outcome{}, err
-	}
-	p := c.Params.(*v1.UsersSetDurationParams)
-	u, err := h.Users.At(p.IfVersion).SetDuration(c.Request, p.User, p.Duration)
-	return h.userOutcome(c, p.User, u, err)
-}
-
-func usersSetStart(s *Service, c *Call) (Outcome, error) {
-	h, err := s.toChange()
-	if err != nil {
-		return Outcome{}, err
-	}
-	p := c.Params.(*v1.UsersSetStartParams)
-	u, err := h.Users.At(p.IfVersion).SetStart(c.Request, p.User, p.Start, p.At)
 	return h.userOutcome(c, p.User, u, err)
 }
 

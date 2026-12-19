@@ -326,8 +326,9 @@ restore_commit() {
     done
     restore_extras_note "$stage/files/clients" || true
     restore_users_locked restore_put_users "$stage/files/users" || return 1
-    # The suspended users of the backup stay refused: the list is made from the users now here, before OpenVPN starts.
-    denied_sync || { RESTORE_WHY='the list of the connections OpenVPN refuses for suspended users could not be written'; return 1; }
+    # The users of the backup who are suspended, or whose time is up by now, are refused from the first moment: the list is
+    # made from the users now here, before OpenVPN starts.
+    denied_sync || { RESTORE_WHY='the list of the connections OpenVPN refuses could not be written'; return 1; }
     # DNS on this server as it runs now is kept before it is built from the backup: a rollback puts it back, so
     # Unbound answers again on the gateway the old server.conf gives clients. Kept once; a resume finds it kept.
     if [[ -z $(journal_value saved_dns) ]]; then

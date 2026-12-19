@@ -83,6 +83,10 @@ engine_deny_write() {
     if cmp -s -- "$new" "$DARBAN_DENIED"; then rm -f -- "$new"; return 0; fi
     mv -f -- "$new" "$DARBAN_DENIED" || { rm -f -- "$new"; return 1; }
 }
+engine_deny_is() {
+    # engine_deny_is <profile>...: the list is there already, with these profiles and no other.
+    cmp -s -- "$DARBAN_DENIED" <(printf '# darban-denied 1\n'; if (( $# )); then printf '%s\n' "$@"; fi)
+}
 engine_deny_ready() {
     # engine_deny_ready: OpenVPN runs the connection script, and the script is one that reads the list.
     events_lines_on && grep -q 'darban-denied' "$EVENT_SCRIPT" 2>/dev/null

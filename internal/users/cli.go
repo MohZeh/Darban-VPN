@@ -26,7 +26,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            two users: USER holds it here (or came first in DIR), OTHER is the user of DIR that holds it too. Writes nothing
   list [--search TEXT] [--status active|suspended] [--program ID] [--page N] [--per-page N] [--shares DIR]
            prints "user ID STATUS PROFILES NAME" for each user of the page, and after it "program USER PROGRAM" when the
-           user belongs to a service, also one that was removed; then "page N PAGES TOTAL", then
+           user belongs to a service, also one that was removed, and "time USER waiting|running|ended ENDS" when the user
+           has a duration, ENDS being "-" while it waits for the first connection; then "page N PAGES TOTAL", then
            "damaged ID" for each user whose file cannot be read; TEXT is a user's ID, part of a name, a profile's
            ID, or the ID of a share of the files kept in DIR
   active --program ID
@@ -34,7 +35,7 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            user's file cannot be read, since nobody can tell then
   get --id USER
            prints "user ID STATUS PLAN VOLUME RESET DURATION START STARTED VERSION NAME", then
-           "program USER PROGRAM" when the user belongs to a service, then
+           "program USER PROGRAM" and "time USER STATE ENDS" as list does, then
            "profile ID STATUS CA_ID NAME" for each profile that is not removed
   create --name NAME [--plan PLAN] [--bytes N] [--days N] [--reset R] [--start S] [--profile CN --ledger DIR]
          [--profile-name NAME] [--caller CALLER] [--reference TEXT [--digest HEX]]
@@ -46,7 +47,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            whole request, for the machine interface, which adds the further profiles with commands of their own
   rename --id USER --name NAME
   set-volume --id USER --bytes N             0 is no limit
-  set-duration --id USER --days N            0 is no limit
+  set-duration --id USER --days N [--caller CALLER] [--if-version N]
+                                             0 is no limit
   create-check --name NAME [the options of create but --profile and --ledger]
            runs every check of create, and writes nothing: a refusal as create would give it, no output, or
            "again USER" when the reference made that user before
@@ -63,7 +65,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            the add-on plan on the user: its volume and days added to the user's, and its profiles, the certificates
            issued for it, as many as it gives, with the names addon-check gave; prints "user ID VERSION", "limit volume
            BYTES" and "limit duration DAYS"
-  set-start --id USER --start first|created|EPOCH
+  set-start --id USER --start first|created|EPOCH [--caller CALLER] [--if-version N]
+           with --if-version both refuse a user who is not at that version
   set-reset --id USER --reset never|30d
   assign --id USER [--program ID]
            gives the user to the service ID, or without one to the server; prints "user ID VERSION"
@@ -76,7 +79,15 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
   profile-remove [--id USER] --profile CN
   suspend --id USER, resume --id USER
            each prints "user ID VERSION"; a user's change of status is the same again, and changes nothing
-  denied   one "denied CN" for each active profile of a suspended user: what the connection script refuses
+  denied   one "denied CN" for each active profile of a user who is suspended or whose time is up: what the connection
+           script refuses; then "ended USER ENDS" and "over CN USER" for each user whose time is up and each of their
+           active profiles, "waiting CN" for each active profile of a user whose days wait for the first connection, and
+           "limited N", how many users have a duration
+  connected --uptime CS
+           reads the connections OpenVPN accepted on standard input, a line "CN CS US" each: the hundredths of a second
+           since boot, and the wall clock in microseconds; or "CN" alone for a profile that is connected now. CS is the
+           time since boot now. Records the first connection of each user whose days wait for it, and prints
+           "started USER EPOCH" for each. Nobody else is written
   servable --profile CN
            whether the profile may be handed out now (H4): refused when its user holds it suspended, past their
            time, or the profile is not active; a certificate no user holds is the CA's to decide. Prints
@@ -96,8 +107,8 @@ migrate, ...) is "REFUSED: REASON" with exit status 4. Other errors exit 1.
 var errUsage = errors.New("usage")
 
 // Run is darban-core users.
-func Run(args []string, stdout, stderr io.Writer) int {
-	err := run(args, stdout)
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	err := run(args, stdin, stdout)
 	switch {
 	case err == nil:
 		return 0
@@ -117,7 +128,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 func refusal(err error) bool {
 	for _, e := range []error{identity.ErrForbidden, identity.ErrNotFound, identity.ErrInvalid, identity.ErrNotBuilt,
-		identity.ErrUnknownVerb, identity.ErrProgramRefused, identity.ErrProgramNotAllowed, ErrInUse, ErrNoStore, ErrNotServable, ErrEnded,
+		identity.ErrConflict, identity.ErrUnknownVerb, identity.ErrProgramRefused, identity.ErrProgramNotAllowed, ErrInUse, ErrNoStore, ErrNotServable, ErrEnded,
 		ErrUserLimit, ErrReferenceUsed, ErrUnread} {
 		if errors.Is(err, e) {
 			return true
@@ -142,8 +153,8 @@ var commands = map[string][2][]string{
 	"assign":         {{"id"}, {"program"}},
 	"rename":         {{"id", "name"}, nil},
 	"set-volume":     {{"id", "bytes"}, nil},
-	"set-duration":   {{"id", "days"}, nil},
-	"set-start":      {{"id", "start"}, nil},
+	"set-duration":   {{"id", "days"}, {"caller", "if-version"}},
+	"set-start":      {{"id", "start"}, {"caller", "if-version"}},
 	"set-reset":      {{"id", "reset"}, nil},
 	"profile-name":   {{"id"}, {"name", "caller"}},
 	"profile-add":    {{"id", "profile", "ledger"}, {"name", "caller"}},
@@ -154,6 +165,7 @@ var commands = map[string][2][]string{
 	"suspend":        {{"id"}, nil},
 	"resume":         {{"id"}, nil},
 	"denied":         {nil, nil},
+	"connected":      {{"uptime"}, nil},
 	"plan-list":      {nil, nil},
 	"plan-get":       {{"plan"}, nil},
 	"plan-create":    {{"name", "kind"}, {"bytes", "days", "reset", "start", "profiles"}},
@@ -163,9 +175,9 @@ var commands = map[string][2][]string{
 
 var optionNames = []string{"dir", "identity", "backup", "pki", "ledger", "server-serial", "search", "status", "page", "per-page",
 	"shares", "id", "name", "plan", "profile", "bytes", "days", "start", "reset", "kind", "profiles",
-	"profile-name", "caller", "certs", "names", "program", "reference", "digest"}
+	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime"}
 
-func run(args []string, stdout io.Writer) error {
+func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errUsage
 	}
@@ -214,6 +226,13 @@ func run(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
+	if given["if-version"] {
+		version, err := strconv.ParseUint(o("if-version"), 10, 64)
+		if err != nil || version == 0 {
+			return errUsage
+		}
+		store = store.At(version)
+	}
 	w := records.NewWriter(stdout)
 	changedUser := func(u UserView, err error) error {
 		if err == nil {
@@ -224,6 +243,16 @@ func run(args []string, stdout io.Writer) error {
 	belongs := func(u UserView) {
 		if u.Program != "" {
 			w.Write("program", u.ID, u.Program)
+		}
+	}
+	// The state of the user's days, for a person to read.
+	days := func(u UserView) {
+		if state := store.TimeState(u); state != "" {
+			ends := "-"
+			if u.Ends > 0 {
+				ends = strconv.FormatInt(u.Ends, 10)
+			}
+			w.Write("time", u.ID, state, ends)
 		}
 	}
 	var err error
@@ -272,6 +301,7 @@ func run(args []string, stdout io.Writer) error {
 		for _, u := range page.Users {
 			w.Write("user", u.ID, u.Status, strconv.Itoa(len(u.Profiles)), u.Name)
 			belongs(u)
+			days(u)
 		}
 		w.Write("page", strconv.Itoa(page.Page), strconv.Itoa(page.Pages), strconv.Itoa(page.Total))
 		for _, id := range page.Damaged {
@@ -295,6 +325,7 @@ func run(args []string, stdout io.Writer) error {
 		w.Write("user", u.ID, u.Status, dash(u.Plan), strconv.FormatUint(u.Volume, 10), u.Reset,
 			strconv.Itoa(u.Duration), u.Start, strconv.FormatInt(u.Started, 10), strconv.FormatUint(u.Version, 10), u.Name)
 		belongs(u)
+		days(u)
 		for _, p := range u.Profiles {
 			w.Write("profile", p.ID, p.Status, dash(p.CAID()), p.Name)
 		}
@@ -414,7 +445,7 @@ func run(args []string, stdout io.Writer) error {
 		if days, err = number(o("days")); err != nil {
 			return err
 		}
-		err = changedUser(store.SetDuration(root, o("id"), days))
+		err = changedUser(store.SetDuration(by, o("id"), days))
 	case "set-start":
 		start, at := o("start"), int64(0)
 		if start != StartFirst && start != StartCreated {
@@ -423,7 +454,7 @@ func run(args []string, stdout io.Writer) error {
 			}
 			start = StartAt
 		}
-		err = changedUser(store.SetStart(root, o("id"), start, at))
+		err = changedUser(store.SetStart(by, o("id"), start, at))
 	case "set-reset":
 		err = changedUser(store.SetReset(root, o("id"), o("reset")))
 	case "assign":
@@ -454,21 +485,51 @@ func run(args []string, stdout io.Writer) error {
 		if u, err = store.Servable(o("profile")); err != nil {
 			return err
 		}
-		if u != nil && u.Duration > 0 && u.Started > 0 {
-			w.Write("until", strconv.FormatInt(u.Started+int64(u.Duration)*86400, 10))
+		if u != nil && u.Ends() > 0 {
+			w.Write("until", strconv.FormatInt(u.Ends(), 10))
 		}
 	case "suspend":
 		err = changedUser(store.Suspend(root, o("id")))
 	case "resume":
 		err = changedUser(store.Resume(root, o("id")))
 	case "denied":
-		var denied []string
-		if denied, err = store.Denied(); err != nil {
+		var l Limits
+		if l, err = store.Limits(); err != nil {
 			return err
 		}
-		for _, cn := range denied {
+		for _, cn := range l.Denied {
 			w.Write("denied", cn)
 		}
+		for _, u := range l.Over {
+			w.Write("ended", u.ID, strconv.FormatInt(u.Ends, 10))
+			for _, cn := range u.Profiles {
+				w.Write("over", cn, u.ID)
+			}
+		}
+		for _, cn := range l.Waiting {
+			w.Write("waiting", cn)
+		}
+		if l.Limited > 0 {
+			w.Write("limited", strconv.Itoa(l.Limited))
+		}
+	case "connected":
+		up, convErr := strconv.ParseInt(o("uptime"), 10, 64)
+		if convErr != nil || up < 0 {
+			return errUsage
+		}
+		seen, readErr := readSeen(stdin)
+		if readErr != nil {
+			return readErr
+		}
+		started, recordErr := store.Connected(up, seen)
+		for _, u := range started {
+			w.Write("started", u.ID, strconv.FormatInt(u.At, 10))
+		}
+		// What was recorded is said also when another user could not be.
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		return recordErr
 	case "plan-list":
 		var plans []Plan
 		if plans, err = store.Plans(root); err != nil {
@@ -505,6 +566,41 @@ func run(args []string, stdout io.Writer) error {
 		return err
 	}
 	return w.Flush()
+}
+
+// maxSeen is the most bytes of connections one call reads: far more than the queue of the events holds.
+const maxSeen = 1 << 20
+
+// readSeen reads the lines of connected, strictly.
+func readSeen(r io.Reader) ([]Seen, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxSeen+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSeen {
+		return nil, errors.New("too many connections at once")
+	}
+	var out []Seen
+	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, " ")
+		if !ledger.ValidID(f[0]) || len(f) != 1 && len(f) != 3 {
+			return nil, fmt.Errorf("%w: not a connection", identity.ErrInvalid)
+		}
+		c := Seen{Profile: f[0]}
+		if len(f) == 3 {
+			var upErr, atErr error
+			c.Up, upErr = strconv.ParseInt(f[1], 10, 64)
+			c.At, atErr = strconv.ParseInt(f[2], 10, 64)
+			if upErr != nil || atErr != nil || c.Up < 0 || c.At < 0 {
+				return nil, fmt.Errorf("%w: not the time of a connection", identity.ErrInvalid)
+			}
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // newProfile is the profile of a certificate the engine has issued already: the CA comes from the client's record,

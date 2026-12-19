@@ -278,7 +278,7 @@ try rm -rf -- "$PKI"
 # server.conf, which named it, is gone, and OpenVPN with it.
 try rm -f -- "$EVENT_SCRIPT" /usr/local/libexec/darban-backup-send
 try rm -rf -- "$LEDGER_DIR"
-try rm -rf -- "$USERS_DIR" "$USERS_DIR.lock"
+try rm -rf -- "$USERS_DIR" "$USERS_DIR.lock" "${USERS_DIR%/*}/users-ended"
 rmdir -- "${LEDGER_DIR%/*}" 2>/dev/null || true
 
 if (( ${#FAILED[@]} > 0 )); then

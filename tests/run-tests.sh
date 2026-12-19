@@ -8342,6 +8342,184 @@ test_suspend_and_resume_a_user() {
     mgr sweep >/dev/null 2>&1
     [[ $(stat -c %Y "$denied") == "$(date -d 2001-01-01 +%s)" ]]; rc_is 'and does not write the same list again' 0 "$?"
 }
+time_here() {
+    # time_here <user's name> <option of darban user create>...: a server with connection events on, and a user whose ID is in
+    # user and whose first profile is in id. started_of and time_of read the user; user_back puts the start that many days back.
+    template_server
+    events_here
+    mgr user create "$@" >/dev/null
+    id=$(cn_of "$1")
+    user=$(user_id "$1")
+}
+started_of() { users_of get --id "$user" | awk -F '\t' '$1 == "user" {print $9}'; }
+time_of() { users_of get --id "$user" | awk -F '\t' '$1 == "time" {print $3}'; }
+user_back() { users_of set-start --id "$user" --start "$(( $(date -u +%s) - $1 * 86400 ))" >/dev/null; }
+connects() { event connect "$1" >/dev/null && echo yes || echo no; }
+sessions_open() {
+    # sessions_open <profile>...: the management interface says these are connected, and confirms the end of any session.
+    local name
+    { printf 'TITLE\tOpenVPN\n'
+      for name in "$@"; do printf 'CLIENT_LIST\t%s\t198.51.100.7:1\t10.8.0.2\t\t1\t1\tnow\t%s\tUNDEF\t0\t0\tAES-256-GCM\n' "$name" "$(date -u +%s)"; done
+      printf "SUCCESS: common name '@asked@' found, 1 client(s) killed\nEND\n"; } > "$E/mgmt-reply"
+}
+test_the_first_connection_begins_the_days() {
+    # G21: the days of a user with the start "first" wait for the first accepted connection, which is recorded once: from
+    # its event, or by the five-minute check when no event came. Nobody else is written.
+    local out id user second began file free
+    time_here Kian --days 30
+    mgr profile add "$user" Tablet >/dev/null
+    second=$(users_of get --id "$user" | awk -F '\t' '$1 == "profile" && $5 == "Tablet" {print $2}')
+    file=$E/varlib/users/$user.json
+    rc_is 'a new user has no start' 0 "$(started_of)"
+    rc_is 'their days wait' waiting "$(time_of)"
+    has 'the menu says so' 'active, waits for the first connection' "$(menu '2\n\n0\n')"
+    event connect "$id"; event connect "$second"
+    mgr events >/dev/null
+    began=$(started_of)
+    (( began > $(date -u +%s) - 60 && began <= $(date -u +%s) )); rc_is 'the first connection begins the days' 0 "$?"
+    rc_is 'they run' running "$(time_of)"
+    has 'the menu says until when' "active, until $(date -u -d "@$(( began + 30 * 86400 ))" '+%Y-%m-%d %H:%M UTC')" "$(menu '2\n\n0\n')"
+    [[ $(grep -c "user's days began: $user" "$STUB_LOG") == 1 ]]; rc_is 'the audit log says it once' 0 "$?"
+    touch -d '2001-01-01' "$file"
+    event disconnect "$id"; event connect "$second"
+    mgr events >/dev/null
+    [[ $(stat -c %Y "$file") == "$(date -d 2001-01-01 +%s)" ]]; rc_is 'a second connection writes nothing' 0 "$?"
+
+    # No event: the check asks OpenVPN who is connected. No link and no file is on this server.
+    mgr user set-start "$user" first >/dev/null
+    rc_is 'a start at the next connection waits again' waiting "$(time_of)"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'the check records nobody who is not connected' waiting "$(time_of)"
+    mgmt_stub
+    sessions_open somebody "$second"
+    rm -f "$E"/clients/*.ovpn "$E"/links/* 2>/dev/null
+    mgr sweep >/dev/null 2>&1
+    rc_is 'the check records a client that is connected' running "$(time_of)"
+
+    # Without a duration nothing counts from a connection, so nothing is recorded; days given later wait for the next one.
+    mgr user create Free >/dev/null
+    free=$(user_id Free)
+    event connect "$(cn_of Free)"
+    mgr events >/dev/null
+    user=$free
+    rc_is 'a user with no duration has no start' 0 "$(started_of)"
+    out=$(mgr user set-days Free 30); rc_is 'days are given to them' 0 "$?"
+    has 'and the command says they wait' 'The days count from the next connection the server accepts' "$out"
+}
+test_a_user_whose_time_is_up_is_refused() {
+    # G21: at the end of the days the five-minute check refuses the user's profiles at connect, ends their open sessions, and
+    # revokes nothing; also on a server with no link and no file. It says it once in the audit log.
+    local out id user second key denied=$E/server/darban-denied
+    time_here Kian --days 30
+    mgr profile add "$user" Tablet >/dev/null
+    second=$(users_of get --id "$user" | awk -F '\t' '$1 == "profile" && $5 == "Tablet" {print $2}')
+    mgmt_stub
+    sessions_open "$id"
+    user_back 29
+    mgr sweep >/dev/null 2>&1
+    rc_is 'with a day left a profile connects' yes "$(connects "$id")"
+    if grep -q "session disconnected" "$STUB_LOG"; then result 0 'and no session is ended'; else result 1 'and no session is ended'; fi
+    key=$(plant_link "$second")
+    user_back 30
+    out=$(mgr status); has 'status names a user who is connected after the end' 'Connected although their time is up' "$out"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'at the end a profile is refused' no "$(connects "$id")"
+    rc_is 'and the other one' no "$(connects "$second")"
+    rc_is 'somebody else connects' yes "$(connects somebody)"
+    grep -q "session disconnected: $id" "$STUB_LOG"; rc_is 'the open session is ended' 0 "$?"
+    if grep -q "session disconnected: $second" "$STUB_LOG"; then result 0 'and only a session that is open'; else result 1 'and only a session that is open'; fi
+    ok_if 'their link is gone in the same check' test ! -e "$E/links/$key.meta"
+    rc_is 'nothing is revoked' V "$(state_row "$id")"
+    has 'the menu says it' 'active, time ended ' "$(menu '2\n\n0\n')"
+
+    # A quiet server: nobody is connected, no link and no file. The same list is not written, and nothing is said again.
+    sessions_open
+    rm -rf "$E/links" "$E"/clients/*.ovpn
+    touch -d '2001-01-01' "$denied" "$E/varlib/users-ended"
+    mgr sweep >/dev/null 2>&1
+    [[ $(stat -c %Y "$denied" "$E/varlib/users-ended" | sort -u) == "$(date -d 2001-01-01 +%s)" ]]; rc_is 'nothing is written when nothing changed' 0 "$?"
+    [[ $(grep -c "user's time ended: $user" "$STUB_LOG") == 1 ]]; rc_is 'the audit log says the end once' 0 "$?"
+    rm -f "$denied"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'a lost list is made again' no "$(connects "$id")"
+
+    # Suspended and ended are two things.
+    out=$(mgr user resume "$user"); has 'a resume says the time is up' 'The time of this user is up' "$out"
+    rc_is 'and does not let them in' no "$(connects "$id")"
+    mgr user suspend "$user" >/dev/null
+    mgr user add-days "$user" 30 >/dev/null
+    rc_is 'more days do not let a suspended user in' no "$(connects "$id")"
+    mgr user resume "$user" >/dev/null
+    rc_is 'with both, they connect' yes "$(connects "$id")"
+
+    # With the events off, the script refuses nobody: darban status says so, with the way to turn them on.
+    lacks 'with the events on, status has nothing to say' 'have a time limit' "$(mgr status)"
+    sed -i '/^client-connect /d; /^client-disconnect /d' "$SERVER_CONF"
+    has 'with the events off it does' '1 user(s) have a time limit, and OpenVPN does not refuse their connections after its end' "$(mgr status)"
+}
+test_a_change_of_the_days_acts_at_once() {
+    # G21: each way to change the days of a user decides at once who may connect. What is not done after the change is partial.
+    local out rc id user plan way
+    time_here Kian --days 30
+    mgmt_stub
+    sessions_open "$id"
+    plan=$(users_of plan-create --name Week --kind addon --bytes 0 --days 7 | awk -F '\t' 'NR == 1 {print $2}')
+    for way in "user add-days $user 5" "user set-days $user 60" "user set-days $user 0" "user set-start $user first" \
+        "user set-start $user $(date -u +%Y-%m-%d)" "batch add-days --days 5 $user" "user addon $user $plan"; do
+        users_of set-duration --id "$user" --days 30 >/dev/null
+        user_back 30
+        mgr sweep >/dev/null 2>&1
+        rc_is 'the time of the user is up' no "$(connects "$id")"
+        # shellcheck disable=SC2086 # the words of one command
+        out=$(mgr $way); rc_is "darban ${way%% "$user"*} succeeds" 0 "$?"
+        rc_is 'and the same profile connects at once' yes "$(connects "$id")"
+    done
+
+    users_of set-duration --id "$user" --days 60 >/dev/null; user_back 30
+    : > "$STUB_LOG"
+    out=$(mgr user set-days "$user" 20); rc_is 'fewer days that end now' 0 "$?"
+    has 'say it' 'The time of this user ended at' "$out"
+    rc_is 'and refuse the user at once' no "$(connects "$id")"
+    grep -q "session disconnected: $id" "$STUB_LOG"; rc_is 'and their session is ended' 0 "$?"
+    [[ $(grep -c "user's time ended: $user" "$STUB_LOG") == 1 ]]; rc_is 'the audit log says the end' 0 "$?"
+    out=$(cli_stdout user set-days "$user" 60 --json)
+    [[ $(json_at '[r["fields"]["what"] for r in d["records"]]' <<<"$out") == "['duration', 'ends']" ]]; rc_is 'the JSON has the days and when they end' 0 "$?"
+
+    # A step after the change that fails: the days are changed, and it is partial, not failed.
+    out=$(DARBAN_TEST_FAIL=denied_sync mgr user set-days "$user" 10); rc_is 'a list that was not written is partial, exit 3' 3 "$?"
+    has 'it says what does it now' 'the five-minute check writes it' "$out"
+    has 'the days are changed' $'\tnever\t10\t' "$(users_of get --id "$user")"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'and the check finishes it' no "$(connects "$id")"
+    out=$(DARBAN_TEST_FAIL=denied_sync cli_stdout batch add-days "$user" --days 60 --json); rc_is 'so is a group' 3 "$?"
+    [[ $(json_at '[r["fields"]["status"] for r in d["records"] if r["kind"] == "item"]' <<<"$out") == "['partial']" ]]; rc_is 'with partial for the user' 0 "$?"
+    out=$(DARBAN_TEST_FAIL=denied_sync mgr user addon "$user" "$plan"); rc_is 'and an add-on' 3 "$?"
+    printf "TITLE\tOpenVPN\nEND\n" > "$E/mgmt-reply"
+    sed -i '/^management /d' "$SERVER_CONF"
+    out=$(cli_stdout user set-days "$user" 1 --json); rc=$?
+    rc_is 'a session that cannot be ended is said, and the change is done' 0 "$rc"
+    has 'as a suspension says it' '"kind":"open_session"' "$(tr -d ' \n' <<<"$out")"
+
+    # Refused, with nothing changed: a version that is not now, no days, no start.
+    out=$(cli_stdout user set-days "$user" 5 --if-version 1 --json); rc_is 'a version that is not now' 1 "$?"
+    [[ $(json_at 'd["reason"]' <<<"$out") == conflict ]]; rc_is 'is a conflict' 0 "$?"
+    out=$(mgr user set-days "$user" 36501); rc_is 'too many days' 2 "$?"
+    out=$(mgr user set-start "$user" 2027-02-31); rc_is 'a day that is not in the calendar' 2 "$?"
+    out=$(mgr user set-days "$user"); rc_is 'no number' 2 "$?"
+    has 'and the days are as they were' $'\tnever\t1\t' "$(users_of get --id "$user")"
+    out=$(mgr profile add "$user" Watch); rc_is 'a user whose time is up gets no new profile' 1 "$?"
+    has 'and it says why' "the user's time is up" "$out"
+
+    # The menu: menu 2, the user, 7.
+    out=$(menu '2\nKian\n1\n7\n+90\n1\n\n\n0\n')
+    has 'the menu offers it' 'Change the days' "$out"
+    has 'it adds days, and says when they end' 'The time of this user ends at' "$out"
+    rc_is 'and the user connects' yes "$(connects "$id")"
+    has 'f counts them anew' 'The days count from the next connection' "$(menu '2\nKian\n1\n7\nf\n1\n\n\n0\n')"
+    has 'another word changes nothing' 'is not a number of days' "$(menu '2\nKian\n1\n7\nmany\n1\n\n\n0\n')"
+    menu '2\nKian\n1\n7\n0\n1\n\n\n0\n' >/dev/null
+    has '0 is no limit' $'\tnever\t0\t' "$(users_of get --id "$user")"
+}
 test_group_actions_on_users() {
     # G10: darban batch suspend|resume|add-days|add-volume, 1 to 50 users by ID, once each, under one lock, with a result for
     # each user in the order asked. A user that fails does not stop the others; the exit status is 3 when any is not done.
@@ -8421,11 +8599,14 @@ test_group_actions_on_users() {
 test_a_restore_keeps_a_suspended_user_refused() {
     # G10: the list of the refused connections is not part of a backup, so a restore makes it from the users it puts back,
     # before OpenVPN starts.
-    local out fp user id
+    local out fp user id ended
     template_server
     events_here
     backup_key_set
     menu '1\nbob\n0\n' >/dev/null
+    mgr user create Late --days 5 >/dev/null
+    ended=$(cn_of Late)
+    users_of set-start --id "$(user_id Late)" --start "$(( $(date -u +%s) - 6 * 86400 ))" >/dev/null
     id=$(cn_of bob)
     user=$(user_id bob)
     mgr user suspend "$user" >/dev/null; rc_is 'a user is suspended' 0 "$?"
@@ -8436,6 +8617,7 @@ test_a_restore_keeps_a_suspended_user_refused() {
     out=$(printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'the restore succeeds' 0 "$?"
     grep -qx "$id" "$E/server/darban-denied"; rc_is 'the suspended user is refused after it' 0 "$?"
     rc_is 'at connect' 1 "$(event connect "$id" >/dev/null; echo $?)"
+    rc_is 'and so is one whose time is up' 1 "$(event connect "$ended" >/dev/null; echo $?)"
 }
 test_a_certificate_signed_whose_issue_failed_is_partial() {
     # G23: signing is not the last step of an issue. A certificate the CA signed whose issue then failed is partial,

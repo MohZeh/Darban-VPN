@@ -4,7 +4,7 @@
 # tmpfs of its own, and a root job, "darban events", reads it there.
 #
 # It never holds up a connection: no lock, no network, no waiting, and one program besides bash, the mv. It refuses
-# one thing, a connection of a profile whose user is suspended: the list of those profiles is a file root writes
+# one thing, a connection of a profile whose user is suspended or whose time is up: the list of those profiles is a file root writes
 # whole, and a file that is missing or not as expected refuses nothing. Everything else exits 0. Whatever it cannot
 # check or write is dropped: the queue missing or not mounted,
 # full, read-only, or a value from OpenVPN that does not look right. Installed as /usr/local/libexec/darban-ovpn-event,
