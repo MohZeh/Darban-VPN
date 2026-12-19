@@ -38,6 +38,44 @@ golang() {
     if grep -Eq '(\.go|^go\.mod|^\.github/workflows/ci\.yml)$' <<<"$changed"; then echo 'go=true'; else echo 'go=false'; fi
     if grep -Eq '^(go\.mod|\.github/workflows/ci\.yml)$' <<<"$changed"; then echo 'vuln=true'; else echo 'vuln=false'; fi
 }
+# mutation=true when the CRL code, its tests or the runner that plants faults in it (tests/mutation) changed. The Go
+# packages, the maintainer and the runner count as whole files. Of the three large Bash files, which most changes touch,
+# only the functions count that tests/mutation/bash.tsv names: the code under test and the tests that should catch a
+# fault. Anything uncertain counts as changed.
+functions_of() {
+    # functions_of <commit> <file> <names, with spaces between>: those functions as they are in that commit.
+    git show "$1:$2" 2>/dev/null | awk -v names="$3" '
+        BEGIN {n = split(names, list, " "); for (i = 1; i <= n; i++) want[list[i]] = 1}
+        !inside && match($0, /^[A-Za-z_][A-Za-z0-9_]*\(\) *\{/) {
+            name = $0; sub(/\(.*/, "", name)
+            if (name in want) print
+            if ($0 !~ /\} *$/) {inside = 1; keep = (name in want)}
+            next
+        }
+        inside && keep {print}
+        $0 == "}" {inside = 0}'
+}
+mutation() {
+    local from='' changed file names
+    local list=tests/mutation/bash.tsv
+    case ${EVENT:-} in
+        push) if [[ ${GITHUB_REF:-refs/heads/main} == refs/heads/* ]]; then from=${BEFORE:-}; fi ;;
+        pull_request) from=${BASE:-} ;;
+    esac
+    if [[ -z $from || $from =~ ^0+$ ]] || ! changed=$(git diff --name-only "$from" HEAD 2>/dev/null) || [[ -z $changed ]]; then echo true; return; fi
+    if grep -Eq '^(internal/(certcheck|caindex)/|bin/darban-crl-maintain$|tests/mutation/|scripts/ci-scope\.sh$|go\.mod$|\.github/workflows/ci\.yml$)' <<<"$changed"; then echo true; return; fi
+    for file in lib/common.sh lib/darban/pki.sh tests/run-tests.sh; do
+        grep -qxF -- "$file" <<<"$changed" || continue
+        if [[ $file == tests/run-tests.sh ]]; then
+            names=$(awk -F '\t' '!/^#/ && NF {n = split($5, t, " "); for (i = 1; i <= n; i++) print t[i]}' "$list" 2>/dev/null | sort -u | tr '\n' ' ')
+        else
+            names=$(awk -F '\t' -v file="$file" '!/^#/ && $1 == file {print $2}' "$list" 2>/dev/null | sort -u | tr '\n' ' ')
+        fi
+        if [[ -z $names || -z $(functions_of HEAD "$file" "$names") || $(functions_of "$from" "$file" "$names") != "$(functions_of HEAD "$file" "$names")" ]]; then echo true; return; fi
+    done
+    echo false
+}
 printf 'code=%s
 ' "$(scope)"
 golang
+printf 'mutation=%s\n' "$(mutation)"

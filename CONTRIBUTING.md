@@ -30,6 +30,24 @@ Pass part of a test name to run a subset: `bash tests/run-tests.sh temporary_lin
 
 `tests/acceptance-ci.sh` **reconfigures the machine it runs on**. Use it only on a disposable Ubuntu 24.04 or 26.04 machine. After the install it runs two parts; `1` or `2` after `--i-know` runs only one, as CI does on two runners. `tests/release-smoke.sh` does the same with a published release, and `tests/vm-reboot.sh` runs inside a virtual machine and needs KVM. `tests/scale-ci.sh` also reconfigures its machine: after a real setup it fills the CA with fake clients and writes how long the everyday commands take to the CI summary. CI runs it weekly, and on a pull request with the label `scale`, from its next push. `tests/tunnels-ci.sh` connects about 50 real clients at once, each in its own network namespace, sends traffic through every tunnel, and writes the connection times, the loss and the server's CPU and memory to the CI summary. It reconfigures its machine too. CI runs it weekly, on a tag, and by hand with `tunnels`, never on a pull request.
 
+## Mutation testing of the CRL code
+
+The CRL is what keeps a revoked client out, so its tests are tested too. `tests/mutation` plants one small fault at a time in that code, such as `>` made `>=` or a check left out, and runs the tests that should fail for it. The faults of the Go code are made from the code itself; those of the Bash code are the rows of `tests/mutation/bash.tsv`, one for each decision. Your files are not changed.
+
+CI runs it weekly, by hand with `mutation`, on a tag, and on a pull request that changes that code, its tests or the runner. Its summary counts the mutations, and those that were caught, allowed to survive, and surviving. On Linux, all of it takes a few minutes:
+
+```bash
+bash scripts/build-core.sh && go run ./tests/mutation
+```
+
+The run fails for a fault that survived: no test noticed it. Look at it in this order:
+
+1. Does it show a real fault in the code? Open an issue, and fix the code.
+2. Could anyone see the difference? For Bash, only the tests named in the row ran, not the whole suite: if another test already checks it, name that one. Otherwise write the test, beside the other tests of that function, and name it in the row.
+3. Only when nobody could see a difference, add it to `tests/mutation/allowed.tsv` with one line of reason. "Hard to test" is not a reason. The run fails for an entry without a reason, and for one whose mutation is caught or gone.
+
+When the text of a row in `bash.tsv` is no longer exactly once in its function, Lint fails. Look at the decision again and write the row for the code as it is now, with `go run ./tests/mutation -list` to check it. A run that "says nothing" means that the runner or a tool failed, not a test; it never counts as caught.
+
 ## Before opening a pull request
 
 - Add a test that fails without your change.
