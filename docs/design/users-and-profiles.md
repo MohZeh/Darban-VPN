@@ -109,6 +109,8 @@ profiles. `darban-core users connected` records that moment in `started`, under 
 - An event can be lost, and events can be off. So the five-minute check asks OpenVPN who is connected, when some user's days
   wait, and records the time of the check for a client that is. A connection that began and ended between two checks, with no
   event, begins nothing: the next one does.
+- Days set to wait while a device of the user is connected do not need a new connection: the same check finds the open one, and they
+  begin within five minutes.
 
 **The end.** The profiles of a user whose time is up join the list `darban-denied`, which the connection script reads already; it
 does not know the two reasons apart. The five-minute check (`sweep_limits`) writes the list, ends the open sessions of those

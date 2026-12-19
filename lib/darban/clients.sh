@@ -549,7 +549,7 @@ act_users_change() {
     # refused. ACT_NOT_FOUND: the user or the profile is not there any more; ACT_LIMIT, ACT_REFERENCE, ACT_UNAVAILABLE as
     # users_refusal_rc; ACT_INVALID: another refusal of the rules, as a name with a line break; 1: the store could not be
     # read or written. Days or bytes whose reference was used for them before are not added again, and the record gives the
-    # limit as it is.
+    # limit as it is. Sets CHANGED_VERSION to the version of the user after it.
     local out rc=0 verb=$1 user line what value profile='' given='' arg prev=''
     for arg in "$@"; do
         case ${prev:-} in --profile) profile=$arg ;; --days|--start) given=$arg ;; esac
@@ -560,7 +560,7 @@ act_users_change() {
     out=$(users_core "$@" 2>&1) || rc=$?
     if (( rc == 0 )); then
         # Records of what changed: user <ID> renamed, member <user> <profile> renamed|removed, limit <user> <what> <value>.
-        IFS=$'\t' read -r _ user _ <<<"${out%%$'\n'*}"
+        IFS=$'\t' read -r _ user CHANGED_VERSION _ <<<"${out%%$'\n'*}"
         case $verb in
             rename) record user "$user" renamed ;;
             profile-rename) record member "$user" "$profile" renamed ;;
@@ -582,11 +582,12 @@ act_users_change() {
 denied_sync() {
     # denied_sync: the profiles of the users who are suspended, or whose time is up, are the ones OpenVPN refuses at
     # connect: the list is written from the users, whole, so a connection is never judged by a half-written one. Sets
-    # LIMITS_NOW to what darban-core users denied says, "" when it cannot be read. 1: it could not be read or written, and
-    # the list stays as it was.
-    LIMITS_NOW=''
+    # LIMITS_NOW to what darban-core users denied says, and LIMITS_READ to 1; when it cannot be read they are "" and 0, which
+    # is not the same as nobody. 1: it could not be read or written, and the list stays as it was.
+    LIMITS_NOW='' LIMITS_READ=1
     if [[ ! -d $USERS_DIR ]]; then engine_deny_write; return; fi
-    LIMITS_NOW=$(users_core denied 2>/dev/null) || { LIMITS_NOW=''; return 1; }
+    # DARBAN_TEST_FAIL=limits_read makes the read fail once.
+    if darban_failpoint limits_read || ! LIMITS_NOW=$(users_core denied 2>/dev/null); then LIMITS_NOW='' LIMITS_READ=0; return 1; fi
     darban_failpoint denied_sync && return 1
     # shellcheck disable=SC2046 # a profile's ID has no space or glob character
     engine_deny_write $(sed -n 's/^denied\t//p' <<<"$LIMITS_NOW")
@@ -658,8 +659,10 @@ user_time_over() {
 users_ended_note() {
     # users_ended_note: one line in the audit log for each user of LIMITS_NOW whose time ended since the last look, and the
     # list of them in $USERS_ENDED, under the CA lock. The same end is never said twice; a later end, after more days, is
-    # another one. A list that cannot be written says nothing, and the next look tries again.
+    # another one. A list that cannot be written says nothing, and the next look tries again. Users who
+    # could not be read change nothing: their ends are not over.
     local now old='' line
+    if (( ! LIMITS_READ )); then return 0; fi
     now=$(sed -n 's/^ended\t//p' <<<"$LIMITS_NOW")
     if [[ -f $USERS_ENDED ]]; then old=$(cat -- "$USERS_ENDED" 2>/dev/null) || old=''; fi
     if [[ $now == "$old" ]]; then return 0; fi
@@ -732,12 +735,14 @@ act_user_days() {
     # or of when they start, and what it means for who may connect (users_limits_act), all under the CA lock. Records: limit
     # <user> duration|start|ends <value>, open_session <name>, partial <what> <id> <detail>. ACT_PARTIAL: the days
     # changed, and a step after it did not; any other status of act_users_change, or 1 without the lock: nothing changed.
-    local verb=$1 user=$2 rc=0
+    local verb=$1 user=$2 rc=0 before
     shift 2
     ca_lock || return 1
+    before=$(users_core get --id "$user" 2>/dev/null | awk -F '\t' '$1 == "user" {print $10}') || before=''
     act_users_change "$verb" --id "$user" "$@" || rc=$?
     if (( rc == 0 )); then
-        audit "days of user $user changed: $verb ${2:-}"
+        # Days whose reference was used for them before are not added again: the version is the same, and nothing changed.
+        if [[ $CHANGED_VERSION != "$before" ]]; then audit "days of user $user changed: $verb ${2:-}"; fi
         users_limits_act open_session "$user" || rc=$?
         user_time_say "$user"
     fi

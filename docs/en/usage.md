@@ -46,10 +46,10 @@ Type `c` in the list to see the certificates. The table shows who is valid, when
 For example, 30 days that begin when the person first connects:
 
 1. Open the user in `2` **Users and profiles**, and press `7` **Change the days**.
-2. Type `30`. For a user who had no time limit, the days wait for the next connection: the list then says `waits for the first connection`.
+2. Type `30`. For a user who had no time limit, the days wait for the next connection: the list then says `waits for the first connection`. For a user whose days count from when they were made, or from a date, they do not wait: they count from that time, so 30 days for an old user can be over at once. Press `f` then.
 3. At that connection the 30 days begin, and the list says until when, in UTC.
 
-In the same place, `+30` adds 30 days to what the user has, `0` is no time limit, and `f` counts the days anew from the next connection.
+In the same place, `+30` adds 30 days to what the user has, `0` is no time limit, and `f` counts the days anew from the next connection. If a device of the user is connected now, they begin with that connection, within five minutes.
 
 When the days end:
 

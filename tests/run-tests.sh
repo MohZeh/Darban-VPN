@@ -8442,6 +8442,12 @@ test_a_user_whose_time_is_up_is_refused() {
     rm -f "$denied"
     mgr sweep >/dev/null 2>&1
     rc_is 'a lost list is made again' no "$(connects "$id")"
+    # Users who could not be read are not "nobody": the end that was said is not forgotten, nor said again.
+    rm -f "$denied"
+    DARBAN_TEST_FAIL=limits_read mgr sweep >/dev/null 2>&1
+    has 'a failed read keeps the ends that were said' "$user" "$(cat "$E/varlib/users-ended")"
+    mgr sweep >/dev/null 2>&1
+    [[ $(grep -c "user's time ended: $user" "$STUB_LOG") == 1 ]]; rc_is 'and the next check does not say them again' 0 "$?"
 
     # Suspended and ended are two things.
     out=$(mgr user resume "$user"); has 'a resume says the time is up' 'The time of this user is up' "$out"
@@ -8709,6 +8715,7 @@ test_commands_without_the_menu() {
         out=$(mgr user add-days Lena 1 --reference r-1); rc_is 'days with a reference' 0 "$?"
         has 'are added once' 'duration is now 37' "$out"
     done
+    [[ $(grep -c "days of user $lena changed: add-days 1\$" "$STUB_LOG") == 2 ]]; rc_is 'and the audit log says a change only when there is one' 0 "$?"
     out=$(cli_stdout user add-days Lena 2 --reference r-1 --json); rc_is 'other days with it are refused' 1 "$?"
     [[ $(json_at 'd["reason"]' <<<"$out") == reference_used ]]; rc_is 'by a reason of its own' 0 "$?"
     out=$(mgr user create Refd --days 5 --reference r-2); rc_is 'a user is made with a reference' 0 "$?"

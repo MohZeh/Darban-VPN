@@ -40,13 +40,13 @@ func TestTheCommands(t *testing.T) {
 	}{
 		{[]string{"set-volume", "--id", user, "--bytes", "1073741824"}, "user\t" + user + "\t2\n"},
 		{[]string{"set-duration", "--id", user, "--days", "30"}, "user\t" + user + "\t3\n"},
-		{[]string{"set-start", "--id", user, "--start", "1700000000"}, "user\t" + user + "\t4\n"},
+		{[]string{"set-start", "--id", user, "--start", "1799000000"}, "user\t" + user + "\t4\n"},
 		{[]string{"set-reset", "--id", user, "--reset", "30d"}, "user\t" + user + "\t5\n"},
 		{[]string{"profile-rename", "--profile", id, "--name", "گوشی"}, "user\t" + user + "\t6\n"},
-		{[]string{"get", "--id", user}, "user\t" + user + "\tactive\t-\t1073741824\t30d\t30\tat\t1700000000\t6\tAli\n" +
-			"time\t" + user + "\tended\t1702592000\n" +
+		{[]string{"get", "--id", user}, "user\t" + user + "\tactive\t-\t1073741824\t30d\t30\tat\t1799000000\t6\tAli\n" +
+			"time\t" + user + "\trunning\t1801592000\n" +
 			"profile\t" + id + "\tactive\t" + caID + "\tگوشی\n"},
-		{[]string{"list", "--search", "ali", "--per-page", "10"}, "user\t" + user + "\tactive\t1\tAli\ntime\t" + user + "\tended\t1702592000\npage\t1\t1\t1\n"},
+		{[]string{"list", "--search", "ali", "--per-page", "10"}, "user\t" + user + "\tactive\t1\tAli\ntime\t" + user + "\trunning\t1801592000\npage\t1\t1\t1\n"},
 		// Asked before a certificate is issued: P1 is free again since the profile was renamed.
 		{[]string{"profile-name", "--id", user}, "name\tP1\n"},
 		{[]string{"profile-name", "--id", user, "--name", " Tablet "}, "name\tTablet\n"},
@@ -98,6 +98,13 @@ func TestTheCommands(t *testing.T) {
 		if rc, out, errText := call(f, c.args...); rc != c.rc || out != "" || !strings.Contains(errText, c.want) {
 			t.Errorf("%q: %d %q %q", c.args, rc, out, errText)
 		}
+	}
+	// No certificate is issued for a user whose time is up.
+	if rc, _, errText := call(f, "set-start", "--id", user, "--start", "1700000000"); rc != 0 {
+		t.Errorf("set-start: %d %q", rc, errText)
+	}
+	if rc, out, errText := call(f, "profile-name", "--id", user); rc != 4 || out != "" || !strings.Contains(errText, "REFUSED: user_expired") {
+		t.Errorf("a profile for a user whose time is up: %d %q %q", rc, out, errText)
 	}
 	if data, _ := os.ReadFile(filepath.Join(f.ledger, "dave")); string(data) != "first_seen=not a time\n" {
 		t.Errorf("a damaged record was written: %q", data)
