@@ -333,7 +333,8 @@ users_connected() {
 }
 events_worker_lock() {
     # events_worker_lock <seconds>: waits that long for another worker to finish, 0 for not at all; 1 if it did not.
-    exec 7>>"$EVENT_DIR/$EVENT_WORKER_LOCK" 2>/dev/null || return 1
+    # The braces end 2>/dev/null with this line: on exec itself it would silence every later message of the process.
+    { exec 7>>"$EVENT_DIR/$EVENT_WORKER_LOCK"; } 2>/dev/null || return 1
     if (( $1 > 0 )); then flock -w "$1" 7 2>/dev/null && return 0; else flock -n 7 2>/dev/null && return 0; fi
     exec 7>&-
     return 1
