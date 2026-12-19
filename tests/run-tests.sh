@@ -5730,6 +5730,39 @@ test_ci_scope_skips_only_documentation() {
     has 'the weekly run always runs the tests' 'code=true' "$(scope EVENT=schedule)"
     has 'a manual run always runs the tests' 'code=true' "$(scope EVENT=workflow_dispatch)"
 }
+test_ci_scope_runs_the_mutation_testing_for_the_crl_code_only() {
+    # #141: of the large Bash files only the functions count that the list of the mutations names.
+    local dir=$WORK/mutation-scope before
+    scope() { (cd "$dir" && env GITHUB_REF=refs/heads/main "$@" bash "$REPO/scripts/ci-scope.sh"); }
+    step() { git -C "$dir" add . && git -C "$dir" commit -qm "$1"; }
+    since() { before=$(git -C "$dir" rev-parse HEAD^); scope EVENT=pull_request BASE="$before"; }
+    mkdir -p "$dir/tests/mutation" "$dir/lib" "$dir/internal/certcheck" && git -C "$dir" init -q
+    git -C "$dir" config user.email t@example.com; git -C "$dir" config user.name t
+    printf '# a comment\nlib/common.sh\tcheck_crl\ta\tb\ttest_crl test_two\twhat\n' >"$dir/tests/mutation/bash.tsv"
+    printf 'other() {\n    one\n}\ncheck_crl() {\n    a\n}\n' >"$dir/lib/common.sh"
+    printf 'test_crl() { one; }\ntest_two() {\n    one\n}\ntest_three() {\n    one\n}\n' >"$dir/tests/run-tests.sh"
+    step base
+    printf 'x\n' >"$dir/lib/ui.sh"; step 'another file'
+    has 'another file does not need it' 'mutation=false' "$(since)"
+    sed -i '2s/one/two/' "$dir/lib/common.sh"; step 'another function'
+    has 'nor does another function of the same file' 'mutation=false' "$(since)"
+    sed -i '5s/a/c/' "$dir/lib/common.sh"; step 'the function'
+    has 'the code under test does' 'mutation=true' "$(since)"
+    sed -i '6s/one/two/' "$dir/tests/run-tests.sh"; step 'another test'
+    has 'another test does not' 'mutation=false' "$(since)"
+    sed -i '1s/one/two/' "$dir/tests/run-tests.sh"; step 'a test on one line'
+    has 'a test of it does' 'mutation=true' "$(since)"
+    sed -i '3s/one/two/' "$dir/tests/run-tests.sh"; step 'a test'
+    has 'so does its other test' 'mutation=true' "$(since)"
+    sed -i '/^check_crl/s/check/verify/' "$dir/lib/common.sh"; step 'renamed'
+    has 'a function that is not there any more does' 'mutation=true' "$(since)"
+    printf 'x\n' >"$dir/internal/certcheck/crl.go"; step 'Go'
+    has 'the Go code of it does' 'mutation=true' "$(since)"
+    printf '# more\n' >>"$dir/tests/mutation/bash.tsv"; step 'the runner'
+    has 'the runner does' 'mutation=true' "$(since)"
+    has 'the weekly run does' 'mutation=true' "$(scope EVENT=schedule)"
+    has 'nothing to compare does' 'mutation=true' "$(scope EVENT=push BEFORE=0000000000000000000000000000000000000000)"
+}
 
 test_ci_skips_only_what_its_pull_request_tested() {
     local dir=$WORK/tested origin=$WORK/tested-origin.git script=$REPO/scripts/ci-already-tested.sh base pr squash other

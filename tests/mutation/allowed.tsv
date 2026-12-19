@@ -1,0 +1,3 @@
+# The mutations that may survive, because nobody can see a difference. Never because a test is hard to write.
+# Tab-separated: file, function, the text as it is and as it is planted (as the summary shows them), and the reason, in
+# one line. An entry without a reason, or whose mutation is caught or no longer made, fails the run.

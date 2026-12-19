@@ -1,0 +1,90 @@
+# The faults planted in the Bash code of the CRL, one a row: one for each decision that keeps a revoked client out.
+# Tab-separated: file, function ("-" outside every function), the exact text, what replaces it, the tests of
+# tests/run-tests.sh that should catch it (tried in this order), and what is planted, in words.
+# A text that is not exactly once in its function fails the run, and Lint: the code changed, so look at the row again.
+
+# What OpenVPN reads: server.conf names the one CRL
+lib/common.sh	darban_crl_configured	$2!=target || 		test_create_and_revoke_baseline test_diagnostics_check_the_crl_as_openvpn_reads_it	a crl-verify of another file accepted
+lib/common.sh	darban_crl_configured	n==1 && !bad	n<=1 && !bad	test_create_and_revoke_baseline test_diagnostics_check_the_crl_as_openvpn_reads_it	a server.conf without crl-verify accepted
+lib/common.sh	darban_crl_configured	n==1 && !bad	n>=1 && !bad	test_create_and_revoke_baseline test_diagnostics_check_the_crl_as_openvpn_reads_it	two crl-verify lines accepted
+lib/common.sh	darban_crl_configured	(NF>2 && $3 !~ /^#/)	0	test_create_and_revoke_baseline test_diagnostics_check_the_crl_as_openvpn_reads_it	a crl-verify with another word after the file, such as dir, accepted
+
+# What a CRL says
+lib/common.sh	darban_crl_facts	 DCR_SERIALS=''		test_crl_check_names_each_problem test_index_rollback_cannot_unrevoke	the serials of the CRL read before are kept
+lib/common.sh	darban_crl_has_serial	$current == "$sought"	-n $current	test_failed_crl_after_revoke_can_be_finished test_create_and_revoke_baseline	any serial on the CRL counts as the one sought
+lib/common.sh	darban_crl_has_serial	== "$sought"	== "$sought"*	test_failed_crl_after_revoke_can_be_finished test_create_and_revoke_baseline	a serial that only begins like the one sought counts
+lib/common.sh	darban_crl_has_serial	done < <(darban_crl_serials "$file")	done < <(darban_crl_serials "$file"); return 0	test_failed_crl_after_revoke_can_be_finished test_create_and_revoke_baseline	a CRL without the serial counts as one that lists it
+lib/common.sh	darban_crl_signature_ok	 && [[ $DCR_SIGNATURE == ok ]]		test_crl_bad_signature_is_rejected test_garbage_published_crl_never_blocks_repair test_index_rollback_cannot_unrevoke	a CRL that another CA signed is taken as evidence
+
+# Which certificates may leave the CRL: only one that has expired
+lib/common.sh	darban_index_row_expired	epoch <= $2	epoch >= $2	test_index_rollback_cannot_unrevoke test_expired_revoked_entry_may_leave_the_crl	a certificate still valid counts as expired
+lib/common.sh	darban_index_row_expired	2>/dev/null) || return 1	2>/dev/null) || return 0	test_index_rollback_cannot_unrevoke test_expired_revoked_entry_may_leave_the_crl	an end date that cannot be read counts as expired
+lib/common.sh	darban_index_row_expired	[[ -v row_expiry[$1] ]] || return 1	[[ -v row_expiry[$1] ]] || return 0	test_index_rollback_cannot_unrevoke test_expired_revoked_entry_may_leave_the_crl	a certificate the CA database does not know counts as expired
+
+# What the CRL revokes and the CA database does not: asked before a client is revoked
+lib/common.sh	darban_crl_unknown_serials	[[ ${row_state[$norm]:-} == R ]]	[[ -n ${row_state[$norm]:-} ]]	test_index_rollback_cannot_unrevoke	a certificate the database calls valid is not reported
+lib/common.sh	darban_crl_unknown_serials	darban_index_row_expired "$norm" "$now" && continue	continue	test_index_rollback_cannot_unrevoke	nothing is reported
+lib/common.sh	darban_crl_unknown_serials	darban_index_load || return 1	darban_index_load || return 0	test_index_rollback_cannot_unrevoke test_index_missing_empty_or_malformed_is_rejected	a database that cannot be read counts as one that agrees
+lib/common.sh	darban_crl_unknown_serials	Could not read the serials of the CRL.'; return 1;	Could not read the serials of the CRL.'; return 0;	test_index_rollback_cannot_unrevoke test_garbage_published_crl_never_blocks_repair	a CRL that cannot be read counts as one that agrees
+
+# What the published CRL revokes and a new one no longer does
+lib/common.sh	darban_crl_dropped_serials	darban_crl_signature_ok "$DARBAN_CRL" || return 0	return 0	test_index_rollback_cannot_unrevoke	no serial is ever missed
+lib/common.sh	darban_crl_dropped_serials	current=$(darban_crl_serials "$DARBAN_CRL") || return 1	current=$(darban_crl_serials "$DARBAN_CRL") || return 0	test_index_rollback_cannot_unrevoke	a published CRL that cannot be read counts as empty
+lib/common.sh	darban_crl_dropped_serials	kept=$(darban_crl_serials "$new") || return 1	kept=$(darban_crl_serials "$new") || return 0	test_index_rollback_cannot_unrevoke	a new CRL that cannot be read drops nothing
+lib/common.sh	darban_crl_dropped_serials	darban_index_load || return 1	darban_index_load || return 0	test_index_rollback_cannot_unrevoke test_index_missing_empty_or_malformed_is_rejected	with a database that cannot be read, nothing is dropped
+lib/common.sh	darban_crl_dropped_serials	[[ -v included[$norm] ]] && continue	continue	test_index_rollback_cannot_unrevoke	no serial is ever missed, once the two are read
+lib/common.sh	darban_crl_dropped_serials	darban_index_row_expired "$norm" "$now" && continue	[[ -v row_expiry[$norm] ]] && continue	test_index_rollback_cannot_unrevoke	a certificate still valid may leave the CRL
+
+# Whether a CRL is good
+lib/common.sh	darban_verify_crl	compared with the CA database. Install the tool again."; return 1;	compared with the CA database. Install the tool again."; return 0;	test_crl_check_names_each_problem	without darban-core every CRL is good
+lib/common.sh	darban_verify_crl	 && [[ $DCR_SIGNATURE == ok ]]		test_crl_bad_signature_is_rejected test_crl_check_names_each_problem	a CRL with a bad signature is good
+lib/common.sh	darban_verify_crl	exp > now && 		test_crl_check_names_each_problem	an expired CRL is good
+lib/common.sh	darban_verify_crl	start <= now + 300 && 		test_crl_check_names_each_problem	a CRL not yet valid is good
+lib/common.sh	darban_verify_crl	 && start < exp		test_crl_check_names_each_problem	a CRL that ends before it begins is good
+lib/common.sh	darban_verify_crl	--server-serial "$server_serial" >/dev/null	--server-serial "$server_serial" >/dev/null || true	test_crl_check_names_each_problem test_index_missing_empty_or_malformed_is_rejected	a CRL that misses a revoked client is good
+
+# Putting a CRL in place
+lib/common.sh	darban_publish_crl	darban_verify_crl "$file" || return 1	:	test_index_rollback_cannot_unrevoke test_failed_crl_after_revoke_can_be_finished	a CRL is published unchecked
+lib/common.sh	darban_publish_crl	not publishing.'; return 1;	not publishing.';	test_index_rollback_cannot_unrevoke test_index_missing_empty_or_malformed_is_rejected	a comparison that failed counts as nothing dropped
+lib/common.sh	darban_publish_crl	DARBAN_ALLOW_CRL_SHRINK != 1	DARBAN_ALLOW_CRL_SHRINK == 1	test_index_rollback_cannot_unrevoke	a CRL that un-revokes a client is published without being asked for
+lib/common.sh	darban_publish_crl	! mv -f -- "$temp" "$DARBAN_CRL"; then	{ rm -f -- "$temp"; false; }; then	test_create_and_revoke_baseline test_failed_crl_after_revoke_can_be_finished	the new CRL is never put in place
+lib/common.sh	darban_publish_crl	! mv -f -- "$temp" "$DARBAN_CRL"; then	{ mv -f -- "$temp" "$DARBAN_CRL"; false; }; then	test_create_and_revoke_baseline test_failed_crl_after_revoke_can_be_finished	a rename that failed goes unnoticed
+lib/common.sh	darban_publish_crl	darban_verify_crl "$DARBAN_CRL" || {	true || {	test_create_and_revoke_baseline test_failed_crl_after_revoke_can_be_finished	the CRL put in place is not checked
+
+# The daily check and the renewal
+bin/darban-crl-maintain	-	darban_crl_configured || {	true || {	test_create_and_revoke_baseline test_index_rollback_cannot_unrevoke	it runs although OpenVPN reads another CRL
+bin/darban-crl-maintain	-	60*86400	6*86400	test_create_and_revoke_baseline test_index_rollback_cannot_unrevoke	a renewal is due 6 days before the end instead of 60
+bin/darban-crl-maintain	-	if darban_verify_crl "$DARBAN_CRL"; then	if darban_verify_crl "$DARBAN_CRL" || true; then	test_crl_bad_signature_is_rejected test_index_rollback_cannot_unrevoke test_timer_repair_leaves_a_visible_unfinished_revocation	a CRL that fails its check is called good
+bin/darban-crl-maintain	-	expiry=0	expiry=$((threshold + 1))	test_crl_bad_signature_is_rejected test_index_rollback_cannot_unrevoke test_timer_repair_leaves_a_visible_unfinished_revocation	a CRL that fails its check counts as one far from its end
+bin/darban-crl-maintain	-	(( expiry > now )) || exit 1	:	test_crl_bad_signature_is_rejected test_index_rollback_cannot_unrevoke	--check succeeds on a CRL that fails its check
+bin/darban-crl-maintain	-	if (( expiry <= threshold )); then	if (( expiry <= now )); then	test_create_and_revoke_baseline test_index_rollback_cannot_unrevoke	--check does not say that a renewal is due
+bin/darban-crl-maintain	-	$expiry -gt $threshold	$expiry -gt $now	test_timer_repair_leaves_a_visible_unfinished_revocation test_index_rollback_cannot_unrevoke	--auto renews only once the CRL has ended
+bin/darban-crl-maintain	-	$mode == --auto && 		test_index_rollback_cannot_unrevoke test_expired_revoked_entry_may_leave_the_crl	--renew does nothing while the CRL is healthy
+bin/darban-crl-maintain	-	Existing published CRL was not replaced.'; exit 1	Existing published CRL was not replaced.'; exit 0	test_failed_crl_after_revoke_can_be_finished test_timer_repair_leaves_a_visible_unfinished_revocation	a CRL that was not made is no failure
+bin/darban-crl-maintain	-	darban_verify_crl "$DARBAN_PKI/crl.pem" || {	true || {	test_index_rollback_cannot_unrevoke test_index_missing_empty_or_malformed_is_rejected	the CRL Easy-RSA made is not checked here
+bin/darban-crl-maintain	-	new_expiry > threshold	new_expiry > now	test_index_rollback_cannot_unrevoke test_expired_revoked_entry_may_leave_the_crl	a new CRL that ends within 60 days is published
+bin/darban-crl-maintain	-	darban_publish_crl "$DARBAN_PKI/crl.pem"	darban_publish_crl "$DARBAN_PKI/crl.pem" || true	test_index_rollback_cannot_unrevoke	a refused publication is reported as done
+
+# A new CRL for the manager
+lib/darban/pki.sh	generate_and_publish_crl	run_easyrsa gen-crl || {	run_easyrsa gen-crl || true || {	test_failed_crl_after_revoke_can_be_finished	a CRL that was not made is not noticed here
+lib/darban/pki.sh	generate_and_publish_crl	darban_verify_crl "$DARBAN_PKI/crl.pem" || {	true || {	test_failed_crl_after_revoke_can_be_finished test_index_rollback_cannot_unrevoke	the CRL Easy-RSA made is not checked here
+lib/darban/pki.sh	generate_and_publish_crl	[[ -n $must_list ]] && 	false && 	test_failed_crl_after_revoke_can_be_finished test_create_and_revoke_baseline	a CRL without the client just revoked is published
+lib/darban/pki.sh	generate_and_publish_crl	darban_publish_crl "$DARBAN_PKI/crl.pem" || {	darban_publish_crl "$DARBAN_PKI/crl.pem" || true || {	test_index_rollback_cannot_unrevoke	a refused publication is reported as done
+
+# Revoking a client
+lib/darban/pki.sh	revoke_and_publish	run_easyrsa revoke "$name" || {	run_easyrsa revoke "$name" || true || {	test_create_and_revoke_baseline test_failed_crl_after_revoke_can_be_finished	a revocation Easy-RSA refused is not noticed here
+lib/darban/pki.sh	revoke_and_publish	[[ $(index_state_of_serial "$client_serial") == R ]] || {	true || {	test_create_and_revoke_baseline test_failed_crl_after_revoke_can_be_finished	the CA database is not asked whether it is revoked
+lib/darban/pki.sh	revoke_and_publish	generate_and_publish_crl "$client_serial" || {	generate_and_publish_crl || {	test_create_and_revoke_baseline test_failed_crl_after_revoke_can_be_finished	the new CRL is not asked whether it lists the client
+lib/darban/pki.sh	revoke_and_publish	generate_and_publish_crl "$client_serial" || {	generate_and_publish_crl "$client_serial" || true || {	test_failed_crl_after_revoke_can_be_finished	a client OpenVPN still accepts is called revoked
+lib/darban/pki.sh	revoke_and_publish	return "$ACT_PARTIAL"	return 1	test_commands_without_the_menu	a client revoked in the CA only is called not revoked
+lib/darban/pki.sh	revoke_and_publish	return "$ACT_PARTIAL"	return 0	test_failed_crl_after_revoke_can_be_finished	a client revoked in the CA only is called blocked
+
+# The repair of an unfinished revocation
+lib/darban/pki.sh	act_repair_crl	darban_crl_configured || {	true || {	test_failed_crl_after_revoke_can_be_finished test_index_rollback_cannot_unrevoke	it repairs a CRL OpenVPN does not read
+lib/darban/pki.sh	act_repair_crl	pending=$(revocation_pending_names) || {	pending=$(revocation_pending_names) || true || {	test_index_missing_empty_or_malformed_is_rejected test_failed_crl_after_revoke_can_be_finished	a database that cannot be read counts as nothing pending
+lib/darban/pki.sh	act_repair_crl	if ! darban_verify_crl "$DARBAN_CRL"; then publish=1; fi	:	test_failed_crl_after_revoke_can_be_finished test_garbage_published_crl_never_blocks_repair test_crl_bad_signature_is_rejected	a CRL that fails its check is not repaired
+lib/darban/pki.sh	act_repair_crl	if [[ -n $pending ]]; then publish=1; fi	:	test_failed_crl_after_revoke_can_be_finished	a client the CRL does not list yet is no reason for a new one
+lib/darban/pki.sh	act_repair_crl	generate_and_publish_crl || rc=$?	generate_and_publish_crl || true	test_failed_crl_after_revoke_can_be_finished test_index_rollback_cannot_unrevoke	a repair that failed is called done
+lib/darban/pki.sh	act_repair_crl	(( ! publish )) && [[ -z $leftovers ]]	(( ! publish ))	test_timer_repair_leaves_a_visible_unfinished_revocation test_revocation_finishes_even_when_the_link_service_holds_the_links	links and files of a revoked client are left there
+lib/darban/pki.sh	act_repair_crl	finish_revoked_shares || cleanup=1	finish_revoked_shares || true	test_revocation_finishes_even_when_the_link_service_holds_the_links	a link that could not be deleted is not said
+lib/darban/pki.sh	act_repair_crl	record target "$name"	:	test_failed_crl_after_revoke_can_be_finished test_timer_repair_leaves_a_visible_unfinished_revocation	the open session of a revoked client is left without a word

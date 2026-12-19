@@ -24,6 +24,10 @@ on:
         description: Only the test with many real tunnels at once, for a commit whose pull request runs the other tests
         type: boolean
         default: false
+      mutation:
+        description: Only the mutation testing of the CRL code, for a commit whose pull request runs the other tests
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -47,11 +51,14 @@ jobs:
       pull-requests: read
     outputs:
       # The slow tests are skipped for documentation only, for a push to main whose exact files its pull request
-      # already tested green, for a manual run that asks for the reboot and arm64 tests or the scale measurements
-      # only. The unit tests run on a draft too.
-      code: ${{ (steps.tested.outputs.tested == 'true' || inputs.vm_only || inputs.scale || inputs.tunnels) && 'false' || steps.scope.outputs.code }}
+      # already tested green, for a manual run that asks for the reboot and arm64 tests, the scale measurements, the
+      # tunnels or the mutation testing only. The unit tests run on a draft too.
+      code: ${{ (steps.tested.outputs.tested == 'true' || inputs.vm_only || inputs.scale || inputs.tunnels || inputs.mutation) && 'false' || steps.scope.outputs.code }}
       # The slow jobs: the same, but never for a draft.
-      slow: ${{ (steps.tested.outputs.tested == 'true' || inputs.vm_only || inputs.scale || inputs.tunnels || github.event.pull_request.draft) && 'false' || steps.scope.outputs.code }}
+      slow: ${{ (steps.tested.outputs.tested == 'true' || inputs.vm_only || inputs.scale || inputs.tunnels || inputs.mutation || github.event.pull_request.draft) && 'false' || steps.scope.outputs.code }}
+      # The mutation testing: as the slow jobs, and only when the CRL code, its tests or the runner changed, or when a
+      # manual run asks for it.
+      mutation: ${{ inputs.mutation && 'true' || (steps.tested.outputs.tested == 'true' || inputs.vm_only || inputs.scale || inputs.tunnels || github.event.pull_request.draft) && 'false' || steps.scope.outputs.mutation }}
       tree: ${{ steps.source.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +81,9 @@ jobs:
       - name: Only the test with many tunnels
         if: inputs.tunnels && !inputs.vm_only && !inputs.scale
         run: echo 'This manual run asked for the test with many real tunnels only. The other tests are not run here on purpose; the pull request runs them.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Only the mutation testing
+        if: inputs.mutation && !inputs.vm_only && !inputs.scale && !inputs.tunnels
+        run: echo 'This manual run asked for the mutation testing only. The other tests are not run here on purpose; the pull request runs them.' >> "$GITHUB_STEP_SUMMARY"
       - name: Decide which tests this change needs
         id: scope
         env:
@@ -488,12 +498,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+  # Do the tests of the CRL code catch faults? tests/mutation plants one small fault at a time in the code that keeps a
+  # revoked client out, and a test must fail for each, or tests/mutation/allowed.tsv says why nobody could see it. It
+  # takes a few minutes, so it runs weekly, by hand with mutation, on a tag, and on a pull request that changes that
+  # code, its tests or the runner (scripts/ci-scope.sh); other pull requests do not wait for it.
+  mutation:
+    name: Mutation testing (CRL)
+    needs: lint
+    if: needs.lint.outputs.mutation == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain go.mod pins, for darban-core. No module cache: it has no dependency.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build darban-core
+        run: bash scripts/build-core.sh
+      - name: A test must fail for each planted fault
+        run: go run ./tests/mutation
+
   # A real virtual machine, so a real reboot. Not on every push: it takes several minutes.
   reboot:
     name: Reboot test (Ubuntu ${{ matrix.ubuntu }})
     needs: lint
-    # A manual run for the scale measurements or the tunnels only skips it.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.vm_only || (!inputs.scale && !inputs.tunnels))) || github.ref_type == 'tag'
+    # A manual run for the scale measurements, the tunnels or the mutation testing only skips it.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.vm_only || (!inputs.scale && !inputs.tunnels && !inputs.mutation))) || github.ref_type == 'tag'
     strategy:
       fail-fast: false
       matrix:
@@ -525,7 +559,7 @@ jobs:
   acceptance-arm:
     name: Acceptance (Ubuntu 24.04, arm64)
     needs: lint
-    if: ${{ !github.event.repository.private && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.vm_only || (!inputs.scale && !inputs.tunnels))) || github.ref_type == 'tag') }}
+    if: ${{ !github.event.repository.private && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.vm_only || (!inputs.scale && !inputs.tunnels && !inputs.mutation))) || github.ref_type == 'tag') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     steps:
@@ -546,15 +580,15 @@ jobs:
         run: sudo GO="$(command -v go)" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bash tests/acceptance-ci.sh --i-know
 
   # The one check a branch rule requires. Matrix job names cannot be required reliably when they are skipped.
-  # A manual run for the reboot and arm64 tests, or for the scale measurements, only gets another name: it skips
-  # the other tests on purpose, so it must never stand in for the CI result of the commit.
+  # A manual run for one part only, such as the reboot and arm64 tests, gets another name: it skips the
+  # other tests on purpose, so it must never stand in for the CI result of the commit.
   result:
     # A draft gets another name too, so the required "CI result" does not exist on it: it cannot merge, and a check
     # that is not red wakes nothing. The name comes from the event's own payload, so a re-run of an old draft run
     # stays a draft result, and a ready pull request, whose run starts at ready_for_review, always gets "CI result".
-    name: "${{ inputs.vm_only && 'VM qualification result' || inputs.scale && 'Scale measurement result' || inputs.tunnels && 'Tunnels result' || github.event.pull_request.draft && 'Draft result: Lint and unit tests' || 'CI result' }}"
+    name: "${{ inputs.vm_only && 'VM qualification result' || inputs.scale && 'Scale measurement result' || inputs.tunnels && 'Tunnels result' || inputs.mutation && 'Mutation testing result' || github.event.pull_request.draft && 'Draft result: Lint and unit tests' || 'CI result' }}"
     if: always()
-    needs: [lint, test, acceptance, short, restore, scale, tunnels, acceptance-arm, reboot]
+    needs: [lint, test, acceptance, short, restore, scale, tunnels, mutation, acceptance-arm, reboot]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -569,6 +603,8 @@ jobs:
           SCALE: ${{ needs.scale.result }}
           TUNNELS: ${{ needs.tunnels.result }}
           TUNNELS_ONLY: ${{ inputs.tunnels && 'true' || 'false' }}
+          MUTATION: ${{ needs.mutation.result }}
+          MUTATION_DUE: ${{ needs.lint.outputs.mutation }}
           ARM: ${{ needs.acceptance-arm.result }}
           REBOOT: ${{ needs.reboot.result }}
           VM_ONLY: ${{ inputs.vm_only && 'true' || 'false' }}
@@ -578,9 +614,11 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           TREE: ${{ needs.lint.outputs.tree }}
         run: |
-          echo "Lint: $LINT, Test: $TEST, Acceptance: $ACCEPTANCE, terminal, public address and rc.10: $SHORT, restore: $RESTORE, scale: $SCALE, tunnels: $TUNNELS, arm64: $ARM, reboot: $REBOOT, code changed: $CODE, reboot and arm64 only: $VM_ONLY, scale only: $SCALE_ONLY, tunnels only: $TUNNELS_ONLY"
+          echo "Lint: $LINT, Test: $TEST, Acceptance: $ACCEPTANCE, terminal, public address and rc.10: $SHORT, restore: $RESTORE, scale: $SCALE, tunnels: $TUNNELS, mutation testing: $MUTATION (due: $MUTATION_DUE), arm64: $ARM, reboot: $REBOOT, code changed: $CODE, reboot and arm64 only: $VM_ONLY, scale only: $SCALE_ONLY, tunnels only: $TUNNELS_ONLY"
           echo "Tree $TREE" >> "$GITHUB_STEP_SUMMARY"
           test "$LINT" = success
+          # The mutation testing runs when Lint said so, and only then: one that should have run and did not is no pass.
+          if [ "$MUTATION_DUE" = true ]; then test "$MUTATION" = success; else test "$MUTATION" = skipped; fi
           # A draft is named "Draft result: Lint and unit tests", which no rule requires, so it can pass here: it is
           # never "CI result". It needs the unit tests green, or skipped when the change needs none.
           if [ "$DRAFT" = true ]; then
@@ -612,6 +650,7 @@ jobs:
           if [ "$EVENT" = schedule ] || [ "$REF_TYPE" = tag ]; then
             test "$SCALE" = success
             test "$TUNNELS" = success
+            test "$MUTATION" = success
             test "$ARM" = success
             test "$REBOOT" = success
           fi

@@ -26,6 +26,8 @@ python3 scripts/check-repo.py
 python3 scripts/check-modules.py
 # The check that no act_ function asks, caught at work on calls planted two deep.
 python3 scripts/check-modules.py --self-test
+# The lists of the mutation testing still match the code: each text to change is there exactly once. No test runs here.
+"${GO:-go}" run ./tests/mutation -list | tail -n 1
 # The suite's runner fails when its filter matches no test, so a mistyped name never passes with nothing run. This
 # ends before any test starts.
 if bash tests/run-tests.sh no_test_has_this_name >/dev/null 2>&1; then echo 'run-tests.sh passed a filter that matched no test' >&2; exit 1; fi
