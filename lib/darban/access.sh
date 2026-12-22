@@ -102,7 +102,7 @@ act_programs_access() {
                 return 1
             fi
             if ! darban_api_account_remove; then
-                record partial access "$(access_state)" 'the socket is closed, but the SSH account darban-api is still there, and its keys still sign in: run the same command again'
+                record partial access "$(access_state)" 'the socket is closed, so no program can connect, but the SSH account darban-api is still there, and its keys still sign in: run the same command again'
                 return "$ACT_PARTIAL"
             fi
             rm -f -- "$DARBAN_API_SOCKET" ;;
@@ -143,7 +143,7 @@ act_programs_access_show() {
     # act_programs_access_show: the access as it is now. Record: access <off|local|remote>. Changes nothing.
     record access "$(access_state)"
     if access_leftover; then
-        warn "The SSH account $DARBAN_API_NAME is still there, though the socket is closed: it lets nothing in. To remove it $S_ARROW sudo darban programs access off"
+        warn "The SSH account $DARBAN_API_NAME is still there, and its keys still sign in, but the socket is closed, so no program can connect. To remove it $S_ARROW sudo darban programs access off"
     fi
 }
 access_text() {
@@ -151,7 +151,7 @@ access_text() {
     case $1 in
         off) ok 'Access for programs is off: no program can connect. To open it: sudo darban programs access local, or remote.' ;;
         local) ok "Access for programs is local: a program on this server connects to $DARBAN_API_SOCKET, as an account in the group $DARBAN_API_NAME." ;;
-        remote) ok "Access for programs is remote: as local, and a program on another server connects over SSH as $DARBAN_API_NAME, with an SSH key given to it: darban-core programs ssh-add." ;;
+        remote) ok "Access for programs is remote: as local, and a program on another server connects over SSH as $DARBAN_API_NAME, with an SSH key given to it: sudo darban programs ssh-add." ;;
     esac
 }
 

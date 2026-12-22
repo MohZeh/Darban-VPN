@@ -1117,7 +1117,7 @@ use_existing_cert() {
     copy_cert_pair "$cert" "$key" "$host" "$3" || { fail "Could not take the certificate from $(safe_text "$cert"); the current one stays."; return 1; }
     # The journal holds no path of a key: Details in the menu shows it.
     if [[ $3 == own ]]; then audit "link certificate taken from the owner's own files"; else audit 'link certificate taken from another tool on this server'; fi
-    ok "Links use the trusted certificate from $(safe_text "$cert"). When it is renewed there, the next link takes the new one."
+    ok "Links use the trusted certificate from $(safe_text "$cert"). When it is renewed there, the next link takes the new one, and open links take it within five minutes."
 }
 refresh_link_pair() {
     # refresh_link_pair <host>: the links hold a copy, so a renewal where it came from is copied again: certbot's for

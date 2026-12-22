@@ -18,6 +18,7 @@ import (
 
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/programs"
+	"github.com/MohZeh/Darban-VPN/internal/settings"
 	"github.com/MohZeh/Darban-VPN/internal/strictjson"
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
@@ -393,6 +394,8 @@ func checkData(k kind, data []byte) error {
 		if !domainText.MatchString(text) {
 			return errors.New("it is not one address")
 		}
+	case kindEndpoints:
+		return settings.CheckEndpoints(text)
 	case kindRecord:
 		for i, line := range lines(text) {
 			if line != "" && !recordLine.MatchString(line) {

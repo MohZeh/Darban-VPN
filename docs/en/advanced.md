@@ -303,7 +303,7 @@ Only the CRL renews automatically. The menu warns 30 days before the CA or serve
 
 **Maintenance › Back up the CA now** makes an encrypted backup of the CA. With it, a lost server comes back with its CA, every client and its blocklist, and the profiles already on devices keep working.
 
-**What it holds:** the CA and its private key, the index of the CA, every client certificate and key, the CRL, the server certificate, key and `tls-crypt.key`, `server.conf`, the settings of this tool, when each client was last seen, the users with their limits and plans, the persons who manage the server, and the [programs](programs.md#backups) with a hash of each key. It never holds the profile files, the NAT file, the backup settings, the key of a program or any software.
+**What it holds:** the CA and its private key, the index of the CA, every client certificate and key, the CRL, the server certificate, key and `tls-crypt.key`, `server.conf`, the settings of this tool, the list of the server's endpoints when there is one, when each client was last seen, the users with their limits and plans, the persons who manage the server, and the [programs](programs.md#backups) with a hash of each key. It never holds the profile files, the NAT file, the backup settings, the key of a program or any software.
 
 **Encrypted for a key only you have.** The backup is encrypted with [age](https://age-encryption.org). On your own computer, make a key once:
 

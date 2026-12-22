@@ -79,7 +79,7 @@ again with it changes nothing and succeeds, and any other command with it is ref
 "programs access" says how programs may connect, or sets it: off, none can (the state after an install); local, a
 program on this server connects to the socket /run/darban/api.sock as an account in the group darban-api; remote, as local,
 and a program on another server connects over SSH as the account darban-api, with an SSH key given to it by root
-(darban-core programs ssh-add). Root's only: no request of the machine interface changes it.
+(darban programs ssh-add). Root's only: no request of the machine interface changes it.
 PROGRAM is a program's ID, or its name. "programs add" makes a program with safe defaults: a service, with the reach own
 (only the users it makes), the scopes read and manage, and no cap on its active users; --kind console makes a console,
 through which persons sign in. SCOPE is read, manage, settings, network or admin. Its key is printed once, and is kept

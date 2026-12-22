@@ -67,7 +67,8 @@ GEO_SOURCE=https://raw.githubusercontent.com/Chocolate4U/Iran-v2ray-rules/releas
 #   DARBAN_TEST_RESTORE_STOP=<rename>|after:<step>  the restore stops there, as a crash would
 #   DARBAN_TEST_RESTORE_WAIT=<step>             the restore waits there, holding what it holds, until the file
 #   DARBAN_TEST_RESTORE_WAIT_FILE=<file>          DARBAN_TEST_RESTORE_WAIT_FILE names is deleted
-#   DARBAN_TEST_FAIL=save_config|dns_redirect   that step fails once (saving the settings; the rules that send DNS here)
+#   DARBAN_TEST_FAIL=save_config|dns_redirect|dns_push   that step fails once (saving the settings; the rules that send
+#                                                 DNS here; server.conf with the DNS clients are told)
 #   DARBAN_TEST_COPY_FAIL=write                 writing the copy for the SSH user fails at its first KiB, as a full disk would
 #   DARBAN_TEST_HOME_COPY_HOOK=<command>        runs while that copy is made, to change its file under it
 #   DARBAN_TEST_ACME_SERVER=<url>               acme.sh asks this ACME server, such as Pebble in Acceptance, instead

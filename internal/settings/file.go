@@ -286,6 +286,38 @@ func Server(conf string) map[string]string {
 	return out
 }
 
+// MaxEndpoints is the most rows of the endpoint list (ENDPOINT_MAX).
+const MaxEndpoints = 16
+
+var endpointRow = regexp.MustCompile(`^[0-9]{1,3} (direct|relay) [A-Za-z0-9.-]{1,253} [0-9]{1,5} (udp|tcp)$`)
+
+// CheckEndpoints is whether text is an endpoint list the profiles can be made from, by the rules of endpoint_list: 1 to
+// 16 rows, each of the right form, with an address and a port that can be, and an order of its own.
+func CheckEndpoints(text string) error {
+	seen := map[int]bool{}
+	for i, line := range strings.Split(text, "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !endpointRow.MatchString(line) {
+			return fmt.Errorf("line %d is not an endpoint", i+1)
+		}
+		f := strings.Fields(line)
+		order, _ := strconv.Atoi(f[0])
+		if port, _ := strconv.Atoi(f[3]); port < 1 || port > 65535 || !Endpoint(f[2]) {
+			return fmt.Errorf("line %d has an address or a port that cannot be", i+1)
+		}
+		if seen[order] {
+			return fmt.Errorf("line %d has the order of another line", i+1)
+		}
+		seen[order] = true
+	}
+	if len(seen) == 0 || len(seen) > MaxEndpoints {
+		return fmt.Errorf("it has %d endpoints, not 1 to %d", len(seen), MaxEndpoints)
+	}
+	return nil
+}
+
 // Endpoints are the rows of the endpoint list of G4, "ORDER KIND ADDRESS PORT udp|tcp", as "ADDRESS PORT proto",
 // in their order; a row of another form is left out, as the profiles leave it out.
 func Endpoints(path string) ([]string, error) {
@@ -296,14 +328,13 @@ func Endpoints(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	rowRE := regexp.MustCompile(`^[0-9]{1,3} (direct|relay) [A-Za-z0-9.-]{1,253} [0-9]{1,5} (udp|tcp)$`)
 	type row struct {
 		order int
 		text  string
 	}
 	var rows []row
 	for _, line := range strings.Split(text, "\n") {
-		if !rowRE.MatchString(line) {
+		if !endpointRow.MatchString(line) {
 			continue
 		}
 		f := strings.Fields(line)

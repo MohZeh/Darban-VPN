@@ -123,6 +123,7 @@ dns_push_file() {
     # dns_push_file <addresses>: server.conf in CONF_TEMP, pushing those DNS servers instead of the ones it pushes.
     local item
     config_checked || { fail "$CONFIG_WHY. Nothing was changed."; return 1; }
+    if darban_failpoint dns_push; then fail 'server.conf could not be written.'; return 1; fi
     new_conf_file || return
     awk '!($1=="push" && $2=="\"dhcp-option" && $3=="DNS")' "$DARBAN_SERVER_CONF" >"$CONF_TEMP" || return 1
     for item in $1; do engine_push "dhcp-option DNS $item" >>"$CONF_TEMP" || return 1; done
@@ -299,8 +300,8 @@ act_dns_server_on() {
         return 1
     fi
     ufw_dns_open
-    dns_push_file "$gateway" || return 1
-    if ! conf_apply "DNS on this server, $gateway" "$CONF_TEMP"; then
+    if ! dns_push_file "$gateway" || ! conf_apply "DNS on this server, $gateway" "$CONF_TEMP"; then
+        DNS_SERVER=no
         rm -f -- "$UNBOUND_CONF"
         systemctl restart unbound.service >/dev/null 2>&1 || true
         return 1

@@ -72,6 +72,14 @@ sudo darban repair-crl
 
 If it refuses because of an old CA database, see [Restoring an old backup of the CA](advanced.md#restoring-an-old-backup-of-the-ca).
 
+## Diagnostics say the log of events cannot be read
+
+One line of the log is damaged, for example after the server lost power. New events are then not written, and a program that follows the connections does not get them. The VPN itself is not affected. This writes the log again with every event that can be read, and keeps the damaged file beside it:
+
+```bash
+sudo /usr/local/lib/darban/darban-core eventlog repair --dir /var/lib/darban/events
+```
+
 ## "Another operation is running"
 
 The daily blocklist check or another session holds the lock. Try again in a minute.

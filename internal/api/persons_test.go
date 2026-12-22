@@ -114,6 +114,11 @@ func TestTheVerbsOfPersons(t *testing.T) {
 	if !next.Disabled {
 		t.Errorf("persons.disable: %+v", next)
 	}
+	refused(t, "persons.enable without the password again", f.as(f.owner, "persons.enable", ref(reza.ID, 0, "")), "reauth_required")
+	shaped(t, "persons.enable", f.again(f.owner, "persons.enable", "", ref(reza.ID, next.Version, "")), &next)
+	if next.Disabled || !next.HasPassword || next.Version != old+3 {
+		t.Errorf("persons.enable: %+v", next)
+	}
 
 	refused(t, "the owner's own role", f.as(f.owner, "persons.set_role", ref(f.owner.id, 0, `,"role":"viewer"`)), "own_role")
 	refused(t, "disabling the last owner", f.as(f.owner, "persons.disable", ref(f.owner.id, 0, "")), "last_owner")
@@ -124,7 +129,7 @@ func TestTheVerbsOfPersons(t *testing.T) {
 	if gone.ID != reza.ID {
 		t.Errorf("persons.remove: %+v", gone)
 	}
-	for verb, rest := range map[string]string{"persons.get": "", "persons.disable": "", "persons.remove": "", "persons.set_role": `,"role":"viewer"`} {
+	for verb, rest := range map[string]string{"persons.get": "", "persons.disable": "", "persons.enable": "", "persons.remove": "", "persons.set_role": `,"role":"viewer"`} {
 		notFound(t, verb+" of a person who is gone", f.again(f.owner, verb, "", ref(reza.ID, 0, rest)))
 	}
 }

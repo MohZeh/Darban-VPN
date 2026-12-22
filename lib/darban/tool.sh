@@ -569,6 +569,7 @@ remove_everything() {
     fi
     bullet 'packages are removed only if the setup added them and nothing else needs them'
     say
+    info 'This tool does not restore the file in /root: it is only for you to look things up in. To bring this same server back later, leave this screen and use Back up the CA now first.'
     # Option 1 is the safe default, so anything but an explicit "No backup" keeps one.
     if confirm_choice 'Keep a backup of the CA, configuration, users and profiles first?' 'Yes, keep a backup in /root' 'No backup' danger; then
         info 'No backup will be made.'

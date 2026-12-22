@@ -130,22 +130,23 @@ const name = `[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}`
 type kind int
 
 const (
-	kindManifest kind = iota
-	kindCert          // PEM certificates, each one parsed
-	kindKey           // PEM private keys
-	kindRequest       // PEM certificate requests
-	kindCRL           // text; restore.sh says when it cannot be read and makes a new one
-	kindIndex         // the CA database of OpenSSL: tab-separated rows
-	kindAttr          // index.txt.attr: "key = value" lines
-	kindSerial        // one hexadecimal number
-	kindText          // server.conf and the tls-crypt key: text, read later by their own parsers
-	kindSettings      // /etc/darban/config: KEY=value lines, never sourced
-	kindDomain        // /etc/darban/domain: the server's address
-	kindRecord        // a record of when a client was seen: key=value lines
-	kindIdentity      // the identity directory: JSON, read as internal/identity reads it
-	kindPrograms      // the programs: JSON, read as internal/programs reads it
-	kindUser          // a user and their profiles: JSON, read as internal/users reads it
-	kindPlans         // the plans: JSON, read as internal/users reads them
+	kindManifest  kind = iota
+	kindCert           // PEM certificates, each one parsed
+	kindKey            // PEM private keys
+	kindRequest        // PEM certificate requests
+	kindCRL            // text; restore.sh says when it cannot be read and makes a new one
+	kindIndex          // the CA database of OpenSSL: tab-separated rows
+	kindAttr           // index.txt.attr: "key = value" lines
+	kindSerial         // one hexadecimal number
+	kindText           // server.conf and the tls-crypt key: text, read later by their own parsers
+	kindSettings       // /etc/darban/config: KEY=value lines, never sourced
+	kindDomain         // /etc/darban/domain: the server's address
+	kindEndpoints      // /etc/darban/endpoints: where profiles point, read as internal/settings reads it
+	kindRecord         // a record of when a client was seen: key=value lines
+	kindIdentity       // the identity directory: JSON, read as internal/identity reads it
+	kindPrograms       // the programs: JSON, read as internal/programs reads it
+	kindUser           // a user and their profiles: JSON, read as internal/users reads it
+	kindPlans          // the plans: JSON, read as internal/users reads them
 )
 
 type entry struct {
@@ -178,6 +179,7 @@ var closed = func() []entry {
 		{`server/server\.conf`, kindText},
 		{`darban/config`, kindSettings},
 		{`darban/domain`, kindDomain},
+		{`darban/endpoints`, kindEndpoints},
 		{`darban/identity`, kindIdentity},
 		{`darban/programs`, kindPrograms},
 		{`clients/` + name, kindRecord},

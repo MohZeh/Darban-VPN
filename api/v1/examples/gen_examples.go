@@ -239,6 +239,7 @@ var examples = map[string]ex{
 	"persons.set_role": {v1.PersonsSetRoleParams{PersonRef: v1.PersonRef{Person: personID, IfVersion: 3}, Role: v1.RoleViewer},
 		func() v1.Person { p := person; p.Role, p.Version = v1.RoleViewer, 4; return p }()},
 	"persons.disable": {v1.PersonRef{Person: personID}, func() v1.Person { p := person; p.Disabled, p.Version = true, 4; return p }()},
+	"persons.enable":  {v1.PersonRef{Person: personID}, func() v1.Person { p := person; p.Version = 5; return p }()},
 	"persons.remove":  {v1.PersonRef{Person: personID}, v1.Removed{ID: personID}},
 	"persons.add_owner": {v1.PersonsAddOwnerParams{Name: "Owner", SetupCode: true},
 		v1.PersonAdded{Person: v1.Person{ID: ownerID, Name: "Owner", Role: v1.RoleOwner, Origin: serverID, Version: 1, Created: now},
@@ -345,7 +346,7 @@ var (
 	rootOnly  = map[string]bool{"persons.add_owner": true, "persons.reset_password": true, "persons.reset_2fa": true}
 	// recheck are identity.NeedsRecheck's verbs; a test of api/v1 holds the examples to it.
 	recheck = map[string]bool{"account.password": true, "account.totp_enroll": true, "account.totp_disable": true,
-		"persons.add": true, "persons.remove": true, "backup.set_key": true, "programs.add": true, "programs.set_access": true,
+		"persons.add": true, "persons.enable": true, "persons.remove": true, "backup.set_key": true, "programs.add": true, "programs.set_access": true,
 		"programs.new_key": true, "programs.remove": true}
 )
 

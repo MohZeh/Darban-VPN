@@ -152,6 +152,69 @@ func (l *Log) read(name string) ([]v1.Event, error) {
 	return out, scanner.Err()
 }
 
+// Check reads the whole log, as Since does, and changes nothing. Its error names the file and the line that is damaged.
+func (l *Log) Check() error {
+	for _, name := range []string{Old, File} {
+		if _, err := l.read(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Repaired is what Repair did with one file.
+type Repaired struct {
+	Aside         string // where the damaged file is kept, as it was
+	Kept, Dropped int    // the events kept, and the lines that are no events
+}
+
+// Repair writes each damaged file of the log again with the lines of it that are events, so the numbers go on after the
+// newest of them. The damaged file is kept beside it, under a name of its own: nothing is deleted. A file that is not
+// damaged is not touched.
+func (l *Log) Repair() ([]Repaired, error) {
+	unlock, err := lock(l.path(File) + ".lock")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	now := time.Now()
+	if l.Now != nil {
+		now = l.Now()
+	}
+	var out []Repaired
+	for _, name := range []string{Old, File} {
+		if _, err := l.read(name); err == nil {
+			continue
+		}
+		data, err := os.ReadFile(l.path(name))
+		if err != nil {
+			return out, err
+		}
+		done := Repaired{Aside: fmt.Sprintf("%s.damaged-%d", l.path(name), now.Unix())}
+		var good []byte
+		for _, line := range bytes.Split(data, []byte{'\n'}) {
+			var e v1.Event
+			switch {
+			case len(line) == 0:
+			case strictjson.Decode(line, &e) != nil:
+				done.Dropped++
+			default:
+				done.Kept++
+				good = append(append(good, line...), '\n')
+			}
+		}
+		// A second name first, so the damaged file is never without one.
+		if err := os.Link(l.path(name), done.Aside); err != nil {
+			return out, err
+		}
+		if err := ledger.Write(l.path(name), good); err != nil {
+			return out, err
+		}
+		out = append(out, done)
+	}
+	return out, nil
+}
+
 // The size of a page of Since.
 const (
 	DefaultLimit = 100

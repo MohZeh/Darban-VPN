@@ -356,6 +356,7 @@ act_health() {
     group 'Connection events'
     events_health
     ledger_health
+    eventlog_health
     limits_health
 
     group 'Backup of the CA'

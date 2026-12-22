@@ -244,6 +244,29 @@ func TestChangesOfAPersonEndTheirSessions(t *testing.T) {
 	}
 }
 
+// persons.enable brings no old session back, also when the end of sessions failed at the disable; the person signs in again
+// with the password they had.
+func TestEnablingAPersonBringsNoSessionBack(t *testing.T) {
+	f := newFixture(t)
+	owner := f.owner(t)
+	cur, err := f.Recheck(Recheck{Use: use(owner, Local, home), Password: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := f.person(t, owner, identity.Operator)
+	kept := *f.Identity
+	kept.Sessions = nil
+	if _, err := kept.Disable(cur.Request, g.Person); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Identity.Enable(cur.Request, g.Person); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Session(use(g, Local, home)); !errors.Is(err, ErrSession) {
+		t.Errorf("a session from before goes on: %v", err)
+	}
+}
+
 // B4-02: a sign-in whose password was checked before a reset never holds a session after it, whichever step of the
 // reset comes between the check and the session.
 func TestSignInRacesAReset(t *testing.T) {

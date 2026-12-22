@@ -389,3 +389,6 @@ the contract only grows (README.md).
   - `Health` has `engines`, each with whether it runs, where it had `openvpn`; `networks`, the free addresses of each, where it had
     `free_addresses`; `sessions`, null when it is not known; `link_service` as `idle`, `running`, `failing` or `unknown`, where it was true or
     false, since the service runs only while a link is open; and `problems` as objects, `code` and `level`, where they were strings.
+- A new verb, `persons.enable`: an owner lets a disabled person act again, with the role, the password and the
+  second factor they had. It takes and gives what `persons.disable` does, needs `recheck`, and brings no old session back.
+  Enabling a person who is not disabled changes nothing and is `ok`. This is an addition.

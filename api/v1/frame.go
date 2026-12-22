@@ -30,8 +30,8 @@ type Request struct {
 	// Session is a console's, never a service's: the core session token of the person signed in, and where they came from.
 	Session *Session `json:"session,omitempty"`
 	// Recheck is the password again, with the current code when the person's TOTP is on, for the verbs that need it
-	// (account.password, account.totp_enroll, account.totp_disable, persons.add, persons.remove, backup.set_key,
-	// programs.add, programs.set_access, programs.new_key, programs.remove).
+	// (account.password, account.totp_enroll, account.totp_disable, persons.add, persons.enable, persons.remove,
+	// backup.set_key, programs.add, programs.set_access, programs.new_key, programs.remove).
 	Recheck *Recheck `json:"recheck,omitempty"`
 	// Params are the verb's own, an object of the type Lookup(Verb).Params gives; {} for a verb without any.
 	Params json.RawMessage `json:"params"`

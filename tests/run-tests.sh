@@ -2000,6 +2000,8 @@ test_remove_everything_backup_choice() {
     out=$(printf '2\n1\nremove-everything\n' | bash "$E/manager.sh" remove-all 2>&1); rc=$?
     rc_is 'removal without a backup finishes' 0 "$rc"
     has 'option 2 skips the backup' 'No backup will be made' "$out"
+    has 'it says the tool does not restore that file' 'does not restore the file in /root' "$out"
+    has 'and what brings this server back' 'use Back up the CA now first' "$out"
     ok_if 'no backup file exists' test -z "$(ls "$E/backups")"
 }
 
@@ -2564,6 +2566,13 @@ test_dns_change_is_taken_back_when_a_step_fails() {
     local out conf=$E/unbound/darban.conf nat=$E/cfg/nat.nft
     built_server
     unbound_here
+    # server.conf with the DNS clients are told cannot be written: Unbound does not stay on alone.
+    cp "$SERVER_CONF" "$E/server.before"
+    out=$(DARBAN_TEST_FAIL=dns_push menu '7\n8\n1\n2\n0\n0\n0\n')
+    has 'a server.conf that is not written is said' 'server.conf could not be written' "$out"
+    ok_if "Unbound's file is gone again" test ! -e "$conf"
+    cmp -s "$SERVER_CONF" "$E/server.before"; rc_is 'clients are told what they were' 0 "$?"
+    if grep -q '^DNS_SERVER=yes$' "$E/cfg/config"; then result 0 'and the setting stays off'; else result 1 'and the setting stays off'; fi
     menu '7
 8
 1
@@ -4737,6 +4746,7 @@ case "$*" in
     'list table ip darban') exit 0 ;;
     'list chain ip darban forward') cat "$E/live-forward" 2>/dev/null ;;
     'list set ip darban blocked') cat "$E/live-set" 2>/dev/null ;;
+    'get element ip darban blocked '*) set -- $*; grep -qF -- " ${7}" "$E/live-set" ;;
     *) exit 0 ;;
 esac
 STUB
@@ -4750,6 +4760,11 @@ STUB
     printf 'table ip darban {\n\tset blocked {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\telements = { 1.2.3.4,\n\t\t\t     9.9.9.0/24 }\n\t}\n}\n' > "$E/live-set"
     out=$(mgr status)
     has 'the rules and the list are seen' 'Blocked destinations are refused: 2 ranges (2 addresses of your own)' "$out"
+    # B4-13: as many ranges, but not those of the file.
+    sed -i 's/9\.9\.9\.0/8.8.8.0/' "$E/live-set"
+    out=$(mgr status)
+    has 'a live list that is another one is named' 'the loaded list is not the one of this server' "$out"
+    lacks 'and is not called right' 'Blocked destinations are refused' "$out"
     printf 'table ip darban {\n\tset blocked {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t}\n}\n' > "$E/live-set"
     has 'an empty live list is named' 'the loaded list is empty' "$(mgr status)"
     : > "$E/live-forward"
@@ -5590,6 +5605,47 @@ test_link_uses_a_certificate_already_on_the_server() {
     out=$(menu "7\n5\n3\n2\n$E/other/cert.pem\n\n0\n0\n")
     has 'the key next to it is suggested and used' 'Links use the trusted certificate from' "$out"
     cmp -s "$E/cfg/link-cert.pem" "$E/other/cert.pem"; rc_is 'the chosen file is used' 0 "$?"
+    stop_links_stub
+}
+
+test_a_renewal_elsewhere_reaches_an_open_link() {
+    # A certificate taken from another tool is renewed there without a word to this one. The five-minute
+    # check gives it to the open links, and never one that is half written.
+    local out old new from=$E/panel-cert/vpn.example.com
+    start_links_stub
+    echo vpn.example.com > "$E/cfg/domain"
+    make_test_ca vpn.example.com "$from" fullchain.pem privkey.pem
+    menu '5\nalice\n1\n1\n1\n0\n' >/dev/null
+    sleep 0.5
+    old=$(file_fp)
+    [[ -n $old && $(served_fp) == "$old" ]]; rc_is 'an open link serves the copy' 0 "$?"
+    make_test_ca vpn.example.com "$from" fullchain.pem privkey.pem 40
+    mgr sweep >/dev/null
+    new=$(file_fp)
+    [[ $new != "$old" ]] && cmp -s "$E/cfg/link-cert.pem" "$from/fullchain.pem"; rc_is 'the check copies the renewed one' 0 "$?"
+    [[ $(served_fp) == "$new" ]]; rc_is 'and the open link serves it' 0 "$?"
+    # Seen half way: the certificate without its key, then a file cut short.
+    make_test_ca vpn.example.com "$E/half" fullchain.pem privkey.pem 50
+    cp "$E/half/fullchain.pem" "$from/fullchain.pem"
+    out=$(mgr sweep)
+    [[ $(file_fp) == "$new" && $(served_fp) == "$new" ]] && pair_matches; rc_is 'one without its new key is not taken' 0 "$?"
+    lacks 'and nothing is said of it every five minutes' 'certificate' "$out"
+    cp "$E/half/privkey.pem" "$from/privkey.pem"
+    head -c 200 "$E/half/fullchain.pem" > "$from/fullchain.pem"
+    mgr sweep >/dev/null
+    [[ $(file_fp) == "$new" ]] && pair_matches; rc_is 'nor one that cannot be read' 0 "$?"
+    # A change of settings that waits is not disturbed.
+    cp "$E/half/fullchain.pem" "$from/fullchain.pem"
+    mkdir -p "$E/varlib/settings/pending"
+    mgr sweep >/dev/null
+    [[ $(file_fp) == "$new" ]]; rc_is 'nor any while a change waits' 0 "$?"
+    rm -rf "$E/varlib/settings/pending"
+    # Without an open link nothing is copied: the next link takes it.
+    menu '6\n1\n2\n0\n' >/dev/null
+    new=$(file_fp)
+    make_test_ca vpn.example.com "$from" fullchain.pem privkey.pem 45
+    mgr sweep >/dev/null
+    [[ $(file_fp) == "$new" ]]; rc_is 'with no link open the check leaves it' 0 "$?"
     stop_links_stub
 }
 
@@ -8490,6 +8546,15 @@ test_suspend_and_resume_a_user() {
     [[ $(json_at 'd["status"]' <<<"$out") == ok ]]; rc_is 'the same command again finishes it, and says ok' 0 "$?"
     rc_is 'and the profile is refused' 1 "$(event connect "$id" >/dev/null; echo $?)"
     out=$(mgr user suspend ffffffffffffffffffffffffffffffff); rc_is 'a user that is not there is refused' 1 "$?"
+    # With the connection events off nobody is refused: it says so, with the command Diagnostics give.
+    cp "$SERVER_CONF" "$E/conf.events"
+    sed -i '/^client-connect /d; /^client-disconnect /d' "$SERVER_CONF"
+    for rc in "user suspend $user" "batch suspend $user"; do
+        # shellcheck disable=SC2086 # the words of one command
+        out=$(cli_stdout $rc --json); rc_is "darban ${rc%% "$user"*} with the events off is partial" 3 "$?"
+        has 'and gives the command that turns them on' 'get.sh | bash -s -- --version v' "$out"
+    done
+    cp "$E/conf.events" "$SERVER_CONF"
 
     # A suspended user gets no new profile: neither by profile add, nor by an add-on that gives one. The add-on is refused
     # with its reason, no certificate is issued, and its volume and days are not put on the user.
@@ -9426,6 +9491,48 @@ test_persons_from_ssh_and_in_the_backup() {
     has 'and says so' 'cannot be read, so nothing was changed' "$out"
     out=$(printf 'Neda\nviolet staple 4 river\nviolet staple 4 river\n' | bash "$E/manager.sh" persons add-owner 2>&1); rc_is 'and every other' 1 "$?"
     [[ $(cat "$E/varlib/identity.json") == '{' ]]; rc_is 'it is left as it was' 0 "$?"
+}
+
+test_endpoints_in_the_backup_and_sessions_that_do_not_end() {
+    # The list of the server's endpoints is in the backup; a restore puts it back, and its rollback the one it replaced.
+    # Sessions that cannot be ended are said, and do not leave the rollback half done (B5-09).
+    local out fp list=$E/cfg/endpoints
+    template_server
+    backup_key_set
+    printf 'Sara\n' | bash "$E/manager.sh" persons add-owner --setup-code >/dev/null 2>&1
+    printf '1 direct vpn.example.com 1194 udp\n2 relay relay.example.net 8443 tcp\n' > "$list"
+    cp "$list" "$E/list.backup"
+    menu '1\nbob\n0\n' >/dev/null
+    (cd "$E" && opened_backup "$E/backup.tar")
+    printf '1 direct now.example.com 1194 udp\n' > "$list"
+    cp "$list" "$E/list.now"
+    fp=$(ca_fp)
+    mkdir -p "$E/varlib/sessions.json/held"
+    out=$(printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'a restore that cannot end the sessions fails' 1 "$?"
+    has 'is undone' 'The restore was undone' "$out"
+    has 'and says the sessions are left' 'The sessions of the managers could not be ended' "$out"
+    ok_if 'no journal is left' test ! -e "$E/varlib/restore.journal"
+    cmp -s "$list" "$E/list.now"; rc_is 'the endpoints are as they were' 0 "$?"
+    rm -rf "$E/varlib/sessions.json"
+    out=$(printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'the restore succeeds' 0 "$?"
+    cmp -s "$list" "$E/list.backup"; rc_is 'the endpoints of the backup are back' 0 "$?"
+    ok_if 'and those it replaced are kept' test -s "$(find "$E/pki-backups" -path '*pre-restore-*/darban/endpoints' | head -n1)"
+}
+
+test_diagnostics_name_a_damaged_log_of_events() {
+    # A damaged line stops every new event without a word. Diagnostics say so and change nothing; the repair keeps the file.
+    local log=$E/varlib/events/events.jsonl core=$E/lib/darban-core
+    "$core" eventlog append --dir "$E/varlib/events" --kind connected --profile alice
+    lacks 'a good log is not named' 'The log of events' "$(mgr status)"
+    printf 'half a line\n' >> "$log"
+    cp "$log" "$E/log.before"
+    has 'a damaged one is, with the way to repair it' "eventlog repair --dir $E/varlib/events" "$(mgr status)"
+    cmp -s "$log" "$E/log.before"; rc_is 'and it is left as it was' 0 "$?"
+    "$core" eventlog repair --dir "$E/varlib/events" >/dev/null; rc_is 'the repair succeeds' 0 "$?"
+    cmp -s "$(find "$E/varlib/events" -name 'events.jsonl.damaged-*')" "$E/log.before"; rc_is 'the damaged file is kept' 0 "$?"
+    "$core" eventlog append --dir "$E/varlib/events" --kind disconnected --profile alice; rc_is 'events are written again' 0 "$?"
+    [[ $(wc -l < "$log") == 2 ]]; rc_is 'after the one that could be read' 0 "$?"
+    lacks 'and Diagnostics are quiet' 'The log of events' "$(mgr status)"
 }
 
 test_backups_are_pruned_by_sequence_when_the_clock_goes_back() {
@@ -13820,6 +13927,7 @@ test_programs_access_opens_and_closes() {
         | "$core" programs ssh-add --identity "$E/varlib/identity.json" --keys "$keys" --id "$id" >/dev/null
     rc_is 'a key is given to a program' 0 "$?"
     out=$(mgr programs access remote); rc_is 'remote' 0 "$?"
+    has 'it names the command that gives a key' 'sudo darban programs ssh-add' "$out"
     [[ $(access_json) == remote ]]; rc_is 'remote, read from the system' 0 "$?"
     ok_if 'the account is there' grep -q "^darban-api:x:991:990:Darban machine interface:$E/api-home:/bin/sh\$" "$E/passwd"
     grep -q "usermod -p \* -- darban-api" "$STUB_LOG"; rc_is 'its password opens nothing, and is not "locked"' 0 "$?"
@@ -13881,6 +13989,9 @@ test_programs_access_undoes_a_step_that_fails() {
     out=$(FAKE_USERDEL_FAILS=1 access_doc off); rc_is 'an account that cannot be removed' 3 "$?"
     [[ $(json_at 'd["status"] + " " + d["records"][0]["fields"]["what"]' <<<"$out") == 'partial access' ]]; rc_is 'is partial, and says which' 0 "$?"
     has 'that the keys still sign in' 'its keys still sign in' "$out"
+    has 'and that no program can connect' 'no program can connect' "$out"
+    out=$(mgr programs access)
+    has 'looking says the same' 'its keys still sign in, but the socket is closed, so no program can connect' "$out"
     out=$(mgr programs access off); rc_is 'the same command again finishes it' 0 "$?"
     ok_if 'the account is gone' test ! -s "$E/passwd"
 }

@@ -22,6 +22,9 @@ const DataFormat = 6
 // change, and a build of format 6 from before the member refuses a backup that holds it as a whole, by the name of the
 // member, which is in no closed list of it, and by the version in its manifest, an unknown key: it neither takes it
 // wrongly nor loses it silently. A backup of that member's builds without programs is read by those builds as before.
+//
+// The endpoints (/etc/darban/endpoints) are the member darban/endpoints since v1.1, by the same reasoning: a file of the
+// settings, not of a store, that only a server with such a list has. An older version refuses the whole backup of one.
 var formats = map[int]map[string]int{
 	2: {"identity": 1, "users": 1},
 	3: {"identity": 1, "users": 1, "credit": 1},
