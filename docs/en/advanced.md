@@ -396,18 +396,32 @@ What the restore replaced is kept, readable only by root and **not encrypted**, 
 
 ### The copy Remove everything offers
 
-The backup that **Remove everything** offers is a `.tar.gz` file in `/root`, readable only by root. It holds the CA private key and is **not encrypted**. Move it off the server, and keep it encrypted. **Remove everything** keeps the encrypted backups in `/var/backups/darban-pki`.
+The backup that **Remove everything** offers is a `.tar.gz` file in `/root`, readable only by root. It holds the CA with its private key, the OpenVPN server files, the profiles, the settings, and the data of the tool in `/var/lib/darban`: the users and their limits, the names of the clients, the managers and the programs. It is **not encrypted**. Move it off the server, and keep it encrypted. When it cannot be made completely, nothing is removed.
+
+**It is a copy to look things up in, not one the tool restores.** `sudo darban restore` takes only the backups of [**Back up the CA now**](#backup). To be able to bring this server back, make one of those first and keep it, with its key, off the server. To take a file out of the `.tar.gz`, open it in a folder of its own, which changes nothing else on the server:
+
+```bash
+sudo mkdir -m 700 /root/old-server
+```
+
+```bash
+sudo tar -xzf /root/darban-backup-<time>.tar.gz -C /root/old-server
+```
+
+**Remove everything** keeps the encrypted backups in `/var/backups/darban-pki`. It deletes the `pre-restore-*` folders there, since what a restore replaced is not encrypted.
 
 ## What removal does
 
 | Option | Removes | Keeps |
 |---|---|---|
-| **Setup › Uninstall this tool only** | The tool, its timers, open links, the units and queue of connection events, and this tool's hook in certbot's renewal file | OpenVPN, PKI, CRL, `server.conf`, profiles, settings, the link certificate from Let's Encrypt, which certbot goes on renewing, and the event script with its lines in `server.conf`, so OpenVPN needs no restart |
-| **Setup › Remove everything** | The tool, OpenVPN, CA, profiles, NAT, connection events and the record of when clients were seen, the repository, the packages and the certbot the setup added | The link certificate it got from Let's Encrypt, unless you choose to delete it, so a new install here uses it without a new request; the Virtual HWE kernel unless you choose otherwise, the optional backup, and what was there before: other files in the profile folder, `ufw` rules, and repository files, which are put back |
+| **Setup › Uninstall this tool only** | The tool, its timers, open links, the units and queue of connection events, this tool's hook in certbot's renewal file, and the temporary folders of a restore, unless one is unfinished | OpenVPN, PKI, CRL, `server.conf`, profiles, settings, the users, managers and programs in `/var/lib/darban`, the backups, the link certificate from Let's Encrypt, which certbot goes on renewing, and the event script with its lines in `server.conf`, so OpenVPN needs no restart |
+| **Setup › Remove everything** | The tool, OpenVPN, CA, profiles, NAT, connection events, all of `/var/lib/darban` (the users, managers, programs and the record of when clients were seen), the copies of profiles this tool made in the home of an SSH user, the `pre-restore-*` folders, the repository, the packages and the certbot the setup added | The link certificate it got from Let's Encrypt, unless you choose to delete it, so a new install here uses it without a new request; the Virtual HWE kernel unless you choose otherwise, the encrypted backups, the optional backup, a copy of a profile that was changed after this tool made it, and what was there before: other files in the profile folder, `ufw` rules, and repository files, which are put back |
+
+**After Uninstall, do not delete `/etc/darban` while the VPN is in use.** It holds the NAT rules, and without them clients have no internet after the next restart of the server. `/var/lib/darban` holds the users, the managers and the programs, which a new install finds again. The last message of the uninstall names what else stays and holds a private key: the profiles, a `pre-restore-*` folder, and copies in the home of an SSH user. Nothing deletes those by itself any more. Where the tool installed acme.sh, its timer goes on renewing the certificate, and the message says how to stop it.
 
 **After Uninstall, nothing renews the CRL.** Renew it yourself before it expires, or OpenVPN may refuse clients. Blocked destinations stay blocked, since they are part of NAT, but their lists are no longer updated.
 
-**After Remove everything, every `.ovpn` file stops working,** even if you install OpenVPN again. Only restoring the backup brings the old CA, and with it the old profiles, back. Copies on devices are not deleted; they just cannot connect. A backup is offered first and is the default. This option works only on a server the setup created. Packages are removed only if the setup added them and nothing else needs them. The running kernel is never removed. Closing ports in your provider's firewall is up to you.
+**After Remove everything, every `.ovpn` file stops working,** even if you install OpenVPN again. Only restoring an encrypted backup made with **Back up the CA now** brings the old CA, and with it the old profiles, back. Copies on devices are not deleted; they just cannot connect. A backup is offered first and is the default. This option works only on a server the setup created. While a restore is unfinished it refuses, and says how to finish it. Packages are removed only if the setup added them and nothing else needs them. The running kernel is never removed. Closing ports in your provider's firewall is up to you.
 
 If a setup stopped half way, undo it with:
 

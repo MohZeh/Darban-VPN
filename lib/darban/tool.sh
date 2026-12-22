@@ -563,10 +563,14 @@ remove_everything() {
     bullet 'all VPN users are disconnected now'
     bullet 'every .ovpn file stops working for good, even if OpenVPN is installed again later'
     bullet 'a session reaching this server through this VPN ends too; use direct SSH'
+    bullet 'the users and their limits, the managers, and the programs with their keys are deleted'
+    if compgen -G "$PKI_BACKUP_DIR/pre-restore-*" >/dev/null; then
+        bullet "the copy of the CA that a restore replaced, which is not encrypted, is deleted from $PKI_BACKUP_DIR; the encrypted backups there stay"
+    fi
     bullet 'packages are removed only if the setup added them and nothing else needs them'
     say
     # Option 1 is the safe default, so anything but an explicit "No backup" keeps one.
-    if confirm_choice 'Keep a backup of the CA, configuration and profiles first?' 'Yes, keep a backup in /root' 'No backup' danger; then
+    if confirm_choice 'Keep a backup of the CA, configuration, users and profiles first?' 'Yes, keep a backup in /root' 'No backup' danger; then
         info 'No backup will be made.'
     else
         options+=(--backup)

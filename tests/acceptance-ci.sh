@@ -2250,6 +2250,8 @@ if grep -q '^renew_hook' "$LE_CONF"; then echo "FAIL: this tool's hook stayed in
 cmp -s "$OTHER_CONF" "$LOG/other-site.before"
 grep 'certbot still renews it' "$LOG/uninstall.log" >/dev/null
 grep 'sudo certbot delete --cert-name darban-ovpn-links' "$LOG/uninstall.log" >/dev/null
+grep 'Do not delete it while the VPN is in use' "$LOG/uninstall.log" >/dev/null
+[[ -s /etc/darban/nat.nft && -d /var/lib/darban/users ]]
 # Q2 and T20: the units and the queue of connection events go; the script and its lines stay, with no restart.
 [[ ! -e /etc/systemd/system/darban-events.path && ! -e /etc/systemd/system/darban-sweep.timer && ! -e /etc/systemd/system/darban-expire.service ]]
 if systemctl is-active --quiet darban-expire.timer; then echo 'FAIL: the timer for kept files is still set after an uninstall.'; exit 1; fi
@@ -2316,6 +2318,7 @@ echo 'PASS: the tool can be removed and installed again without touching the VPN
 # Full removal: keep a backup, keep the links' Let's Encrypt certificate, keep any kernel the setup added, then confirm.
 kernel_answer=''
 if [[ $(bash /usr/local/lib/darban/remove-server.sh --kernel-status) == removable ]]; then kernel_answer='1\n'; fi
+removed_id=$(cn_of accept1)
 printf "1\\n1\\n${kernel_answer}remove-everything\\n" | darban remove-all | tee "$LOG/remove-all.log"
 grep "Kept the Let's Encrypt certificate darban-ovpn-links" "$LOG/remove-all.log" >/dev/null
 [[ -s $LE_LIVE/fullchain.pem ]]
@@ -2334,7 +2337,13 @@ if dpkg-query -W -f='${Status}' openvpn 2>/dev/null | grep 'install ok installed
 if nft list table ip darban >/dev/null 2>&1; then echo 'FAIL: the NAT table is still loaded.'; exit 1; fi
 if (( USE_UFW )) && ufw status | grep '1194\|tun0' >/dev/null; then echo 'FAIL: the ufw rules are still there.'; exit 1; fi
 if (( USE_UFW )); then ufw status | grep '^18999/udp' >/dev/null || { echo "FAIL: the owner's ufw rule was removed."; exit 1; }; ufw delete allow 18999/udp >/dev/null; echo "PASS: the owner's ufw rule survived the removal."; fi
-ls /root/darban-backup-*.tar.gz
+# Of the data of the tool, only the record of the certificates issued stays, with the certificate that was kept.
+if [[ -e /var/lib/darban && $(ls -A /var/lib/darban) != link-certificates.log ]]; then echo 'FAIL: the removal left data of the tool:'; ls -lA /var/lib/darban; exit 1; fi
+backup=$(ls -t /root/darban-backup-*.tar.gz | head -n 1)
+tar -tzPf "$backup" >"$LOG/removal-backup.txt"
+grep '^/var/lib/darban/users/.' "$LOG/removal-backup.txt" >/dev/null || { echo 'FAIL: the backup in /root holds no users.'; exit 1; }
+tar -xzPOf "$backup" "/var/lib/darban/clients/$removed_id" | grep accept1 >/dev/null || { echo 'FAIL: the backup in /root does not hold the names of the clients.'; exit 1; }
+echo 'PASS: the backup of the removal holds the users and the names of the clients.'
 echo 'PASS: full removal left nothing behind except the backup and the kernel.'
 
 # ---------- T2 (#117): the setup with --proto tcp and --proto both, and what its removal takes ----------
@@ -2424,7 +2433,7 @@ for t2_proto in tcp both; do
     if (( ${#PYTHON_AWAY[@]} )); then without_python; python_back; hash -r; fi
     bash /usr/local/lib/darban/remove-server.sh --yes 2>&1 | tee "$LOG/t2-$t2_proto-remove.log"
     if systemctl is-active --quiet "$UNIT"; then echo "FAIL: OpenVPN still runs after the removal of the $t2_proto setup."; exit 1; fi
-    if [[ -e /etc/openvpn/server/server.conf || -e /etc/darban ]]; then echo "FAIL: the $t2_proto setup left its files."; exit 1; fi
+    if [[ -e /etc/openvpn/server/server.conf || -e /etc/darban || -e /var/lib/darban ]]; then echo "FAIL: the $t2_proto setup left its files."; exit 1; fi
     if (( USE_UFW )); then
         if ufw status | grep '^4443/tcp' >/dev/null; then echo "FAIL: the TCP ufw rule of the $t2_proto setup is still there."; exit 1; fi
         ufw status | grep '^18998/tcp' >/dev/null || { echo "FAIL: the owner's TCP ufw rule was removed."; exit 1; }

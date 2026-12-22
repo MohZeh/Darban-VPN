@@ -126,7 +126,7 @@ The exit status is `1` when a check found a problem, and `0` otherwise, so scrip
 Open **9 Setup**:
 
 - `5` **Uninstall this tool only:** OpenVPN keeps running.
-- `6` **Remove everything:** the tool, OpenVPN, and every client. Every profile stops working, unless you restore the backup.
+- `6` **Remove everything:** the tool, OpenVPN, and every client. Every profile stops working, unless you later restore an encrypted backup made with **Back up the CA now**.
 
 See [what each one removes](advanced.md#what-removal-does).
 

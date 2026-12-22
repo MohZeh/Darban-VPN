@@ -1131,6 +1131,7 @@ test_uninstall_removes_only_the_tool() {
     : > "$units/openvpn-server@.service"
     sed -e "s#^LIB=.*#LIB=$lib#" -e "s#^SBIN=.*#SBIN=$sbin#" -e "s#^UNITS=.*#UNITS=$units#" \
         -e 's/^\[\[ \$EUID == 0 \]\] .*/:/' "$REPO/setup/uninstall.sh" > "$E/lib/uninstall.sh"
+    uninstall_state_paths
     before=$(cat "$PKI/index.txt" "$CRL" "$SERVER_CONF" | sha256sum)
 
     out=$(bash "$E/lib/uninstall.sh" 2>&1 </dev/null); rc=$?
@@ -1732,6 +1733,12 @@ test_server_setup_keeps_an_existing_setup_safe() {
     grep -q 'install openvpn easy-rsa nftables$' "$STUB_LOG"; rc_is 'the kernel is not installed again' 0 "$?"
 }
 
+uninstall_state_paths() {
+    # What uninstall.sh keeps or cleans outside the tool itself, in this fake server.
+    sed -i -e "s#^PENDING_CHANGE=.*#PENDING_CHANGE=$E/varlib/settings/pending#" -e "s#^STATE_DIR=.*#STATE_DIR=$E/varlib#" \
+        -e "s#^PKI_BACKUPS=.*#PKI_BACKUPS=$E/pki-backups#" -e "s#^OUT_DIR=.*#OUT_DIR=$E/clients#" \
+        -e "s#^ACME_HOME=.*#ACME_HOME=$E/acme-home#" -e "s#^RESTORE_UPLOADS=.*#RESTORE_UPLOADS=$E/run/darban-restore#" "$E/lib/uninstall.sh"
+}
 install_removal_scripts() {
     # The scripts as install.sh places them, with every path pointing into this fake server.
     local root=$SETUP_ROOT
@@ -1745,12 +1752,14 @@ install_removal_scripts() {
         -e "s#^BACKUP_DIR=.*#BACKUP_DIR=$E/backups#" -e "s#^TOOL_BACKUPS=.*#TOOL_BACKUPS=$E/tool-backups#" \
         -e "s#^SETUP_LOG=.*#SETUP_LOG=$E/setup.log#" -e "s#^LOCK_FILE=.*#LOCK_FILE=$E/run/lock#" \
         -e "s#^CERT_LOG=.*#CERT_LOG=$E/varlib/link-certificates.log#" -e "s#^EVENT_SCRIPT=.*#EVENT_SCRIPT=$E/libexec/darban-ovpn-event#" \
-        -e "s#^LEDGER_DIR=.*#LEDGER_DIR=$E/varlib/clients#" -e "s#^USERS_DIR=.*#USERS_DIR=$E/varlib/users#" \
+        -e "s#^STATE_DIR=.*#STATE_DIR=$E/varlib#" -e "s#^PKI_BACKUPS=.*#PKI_BACKUPS=$E/pki-backups#" \
+        -e "s#^RESTORE_UPLOADS=.*#RESTORE_UPLOADS=$E/run/darban-restore#" \
         "$REPO/setup/remove-server.sh" > "$E/lib/remove-server.sh"
     sed -e "s#^LIB=.*#LIB=$E/fake-lib#" -e "s#^SBIN=.*#SBIN=$E/fake-sbin#" -e "s#^UNITS=.*#UNITS=$E/fake-units#" \
         -e "s#^CONFIG_DIR=.*#CONFIG_DIR=$E/cfg#" -e "s#^LE_DIR=.*#LE_DIR=$E/le#" -e "s#^RENEW_HOOK=.*#RENEW_HOOK='$E/sbin/darban reload-links'#" \
         -e "s#^EVENT_SCRIPT=.*#EVENT_SCRIPT=$E/libexec/darban-ovpn-event#" \
         -e 's/^\[\[ \$EUID == 0 \]\] .*/:/' "$REPO/setup/uninstall.sh" > "$E/lib/uninstall.sh"
+    uninstall_state_paths
 }
 built_server() {
     prepare_blank_server
@@ -1786,7 +1795,7 @@ test_remove_everything_removes_only_what_setup_added() {
     ok_if 'a package that was already there stays (any order)' test -z "$(grep -E -- ' purge .*nftables' <<<"$log")"
     if grep -q 'autoremove$' <<<"$(grep -v -- ' -s ' <<<"$log")"; then result 0 'real autoremove is never run'; else result 1 'real autoremove is never run'; fi
     lacks 'the kernel stays unless asked' 'purge linux-' "$log"
-    for path in "$PKI" "$E/server" "$E/clients" "$E/cfg" "$SETUP_ROOT/sources/openvpn.list" "$SETUP_ROOT/keyrings/key.asc" "$SETUP_ROOT/sysctl/darban.conf" "$SETUP_ROOT/modules/darban.conf" "$SETUP_ROOT/units/nat.service" "$E/fake-sbin/darban" "$E/fake-units/darban-crl.timer" "$E/tool-backups" "$E/libexec/darban-ovpn-event" "$E/varlib/clients" "$E/fake-units/darban-events.path"; do
+    for path in "$PKI" "$E/server" "$E/clients" "$E/cfg" "$SETUP_ROOT/sources/openvpn.list" "$SETUP_ROOT/keyrings/key.asc" "$SETUP_ROOT/sysctl/darban.conf" "$SETUP_ROOT/modules/darban.conf" "$SETUP_ROOT/units/nat.service" "$E/fake-sbin/darban" "$E/fake-units/darban-crl.timer" "$E/tool-backups" "$E/libexec/darban-ovpn-event" "$E/varlib" "$E/fake-units/darban-events.path"; do
         ok_if "gone: ${path##*/}" test ! -e "$path"
     done
     ok_if 'unrelated files stay' test -s "$E/unrelated"
@@ -1798,6 +1807,136 @@ test_remove_everything_removes_only_what_setup_added() {
     listing=$(tar -tzPf "$backup")
     has 'the backup holds the CA key' 'pki/private/ca.key' "$listing"
     has 'the backup holds the profiles' "clients/$first_id.ovpn" "$listing"
+    has 'and the users' "$E/varlib/users/" "$listing"
+    has 'and the names of the clients' 'first' "$(tar -xzPOf "$backup" "$E/varlib/clients/$first_id")"
+}
+
+test_remove_everything_deletes_what_the_tool_kept() {
+    # A change of settings that waits, a restore or a drill that stopped, an opened backup, and what a restore replaced
+    # all go; the encrypted backups stay. What writes there is stopped first.
+    local out rc listing
+    built_server
+    mkdir -p "$E/varlib/.drill.abcdefgh" "$E/varlib/.restore-stage.abcdefgh" "$E/run/darban-restore" \
+        "$E/pki-backups/pre-restore-old/pki/private" "$E/pki-backups/.new.abcdefgh"
+    echo key | tee "$E/varlib/.drill.abcdefgh/ca.key" "$E/varlib/.restore-stage.abcdefgh/ca.key" "$E/run/darban-restore/up.tar" \
+        "$E/pki-backups/pre-restore-old/pki/private/ca.key" "$E/pki-backups/.new.abcdefgh/archive.tar" "$E/pki-backups/one.tar.age" >/dev/null
+    out=$(printf '1\n1\n1\n' | bash "$E/manager.sh" remove-all 2>&1)
+    has 'the screen says the users go' 'the users and their limits' "$out"
+    has 'and the copy of the CA that is not encrypted' 'the copy of the CA that a restore replaced' "$out"
+    ok_if 'No keeps it' test -s "$E/pki-backups/pre-restore-old/pki/private/ca.key"
+    mkdir -p "$E/varlib/settings/pending"; echo waits > "$E/varlib/settings/pending/plan"
+    : > "$STUB_LOG"
+    out=$(bash "$E/lib/remove-server.sh" --yes --backup 2>&1 </dev/null); rc=$?
+    rc_is 'the removal finishes' 0 "$rc"
+    ok_if 'nothing the tool kept is left' test ! -e "$E/varlib"
+    ok_if 'nor the opened backup' test ! -e "$E/run/darban-restore"
+    ok_if 'nor what the restore replaced, or a backup that stopped' test ! -e "$E/pki-backups/pre-restore-old" -a ! -e "$E/pki-backups/.new.abcdefgh"
+    ok_if 'the encrypted backup stays' test -s "$E/pki-backups/one.tar.age"
+    has 'it says the copy went' 'Deleted too: the copy of the CA that a restore had replaced' "$out"
+    has 'and that the encrypted ones stay' 'Kept: the encrypted backups of the CA' "$out"
+    for unit in 'darban-settings-rollback-\*.timer' darban-api.socket 'darban-job-\*.service' darban-sweep.timer darban-links.service; do
+        grep -q "^systemctl stop $unit" "$STUB_LOG"; rc_is "stopped: $unit" 0 "$?"
+    done
+    listing=$(tar -tzPf "$(ls "$E"/backups/darban-backup-*.tar.gz)")
+    has 'the backup holds the change that waits' 'settings/pending/plan' "$listing"
+    lacks 'and no folder of a drill' '.drill.' "$listing"
+    lacks 'or of a restore' '.restore-stage.' "$listing"
+}
+
+test_remove_everything_removes_nothing_without_its_backup() {
+    # The backup is tried again when a file changed while it was read. When it cannot be made, nothing is removed.
+    local out rc
+    built_server
+    cat > "$E/bin/tar" <<STUB
+#!/usr/bin/env bash
+if [[ " \$* " == *' -czPf '* ]]; then
+    echo try >> "$E/tar-tries"
+    if (( \$(wc -l < "$E/tar-tries") <= \${TAR_FAILS:-0} )); then exit 1; fi
+fi
+exec /usr/bin/tar "\$@"
+STUB
+    chmod +x "$E/bin/tar"
+    : > "$STUB_LOG"
+    out=$(TAR_FAILS=99 bash "$E/lib/remove-server.sh" --yes --backup 2>&1 </dev/null); rc=$?
+    rc_not0 'a backup that cannot be made stops the removal' "$rc"
+    has 'it says so' 'The backup failed, so nothing was removed' "$out"
+    ok_if 'the CA and the users stay' test -s "$PKI/ca.crt" -a -d "$E/varlib/users"
+    ok_if 'no part of a backup is left' test -z "$(ls "$E/backups")"
+    if grep -q 'systemctl stop\|purge' "$STUB_LOG"; then result 0 'and nothing was stopped'; else result 1 'and nothing was stopped'; fi
+    rm -f "$E/tar-tries"
+    TAR_FAILS=1 bash "$E/lib/remove-server.sh" --yes --backup >/dev/null 2>&1 </dev/null; rc_is 'one that works the second time is enough' 0 "$?"
+    ok_if 'the backup is there' test -n "$(ls "$E/backups")"
+    ok_if 'and the rest is gone' test ! -e "$E/varlib" -a ! -e "$PKI"
+}
+
+test_remove_everything_refuses_an_unfinished_restore() {
+    # Run by itself, the script does what the menu does. A link in the place of the data folder is not followed either.
+    local out rc
+    built_server
+    echo 'state=starting' > "$E/varlib/restore.journal"
+    out=$(bash "$E/lib/remove-server.sh" --yes --backup 2>&1 </dev/null); rc=$?
+    rc_not0 'it refuses' "$rc"
+    has 'and says how to finish the restore' 'sudo darban restore --resume' "$out"
+    ok_if 'nothing is removed' test -s "$PKI/ca.crt" -a -s "$E/varlib/restore.journal" -a -d "$E/varlib/users"
+    ok_if 'and no backup is made' test -z "$(ls "$E/backups")"
+    rm -f "$E/varlib/restore.journal"
+    mv "$E/varlib" "$E/elsewhere"; ln -s "$E/elsewhere" "$E/varlib"
+    out=$(bash "$E/lib/remove-server.sh" --yes 2>&1 </dev/null); rc=$?
+    rc_not0 'a link in place of the folder is refused' "$rc"
+    has 'it is named' "$E/varlib is a link" "$out"
+    ok_if 'and what is behind it stays' test -d "$E/elsewhere/users" -a -s "$PKI/ca.crt"
+}
+
+test_remove_everything_deletes_only_its_own_home_copies() {
+    # A copy in the home of an SSH user goes only while it is the file this tool made; a changed one and a link stay.
+    local out rc one two three
+    built_server
+    menu '1\nsecond\n0\n' >/dev/null
+    menu '1\nthird\n0\n' >/dev/null
+    two_homes
+    ssh_user ali
+    keep_file first >/dev/null; keep_file second >/dev/null; keep_file third >/dev/null
+    one=$E/home/ali/$(cn_of first).ovpn two=$E/home/ali/$(cn_of second).ovpn three=$E/home/ali/$(cn_of third).ovpn
+    ok_if 'ali has three copies' test -s "$one" -a -s "$two" -a -s "$three"
+    echo '# my note' >> "$two"
+    echo mine > "$E/mine"; rm -f "$three"; ln -s "$E/mine" "$three"
+    out=$(bash "$E/lib/remove-server.sh" --yes 2>&1 </dev/null); rc=$?
+    rc_is 'the removal finishes' 0 "$rc"
+    ok_if 'the copy this tool made goes' test ! -e "$one"
+    ok_if 'the changed one stays' test -s "$two"
+    ok_if 'and so does a link, with its file' test -L "$three" -a -s "$E/mine"
+    has 'the changed one is named' "$two" "$out"
+    lacks 'the deleted one is not' "$one" "$out"
+    ok_if 'the records are gone' test ! -e "$E/clients"
+}
+
+test_uninstall_says_what_stays_and_what_the_vpn_needs() {
+    # Removing only the tool keeps the data, and says which of it the VPN needs and which holds a key in the clear.
+    local out copy
+    built_server
+    two_homes
+    ssh_user ali
+    keep_file first >/dev/null
+    copy=$E/home/ali/$(cn_of first).ovpn
+    mkdir -p "$E/varlib/.drill.abcdefgh" "$E/varlib/.restore-stage.abcdefgh" "$E/run/darban-restore" "$E/pki-backups/pre-restore-old" "$E/acme-home"
+    : > "$E/run/darban-restore/up.tar"
+    echo 'state=starting' > "$E/varlib/restore.journal"
+    out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc_is 'uninstall succeeds' 0 "$?"
+    ok_if 'an unfinished restore keeps its folder' test -d "$E/varlib/.restore-stage.abcdefgh"
+    has 'and the text says how to finish it' 'A restore is unfinished' "$out"
+
+    install_removal_scripts
+    rm -f "$E/varlib/restore.journal"
+    out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc_is 'uninstall succeeds again' 0 "$?"
+    ok_if 'without one, the temporary folders go' test ! -e "$E/varlib/.restore-stage.abcdefgh" -a ! -e "$E/varlib/.drill.abcdefgh" -a ! -e "$E/run/darban-restore"
+    ok_if 'the users, the settings and the copies stay' test -d "$E/varlib/users" -a -s "$E/cfg/nat.nft" -a -s "$copy" -a -d "$E/pki-backups/pre-restore-old"
+    has 'the VPN needs its settings folder' 'Do not delete it while the VPN is in use' "$out"
+    has 'which is named' "$E/cfg   (the rules that give clients internet" "$out"
+    has 'the users are named' "$E/varlib   (the users and their limits" "$out"
+    has 'the CA that is not encrypted is named' "$E/pki-backups/pre-restore-old   (the CA a restore replaced, NOT encrypted" "$out"
+    has 'the copy in the home is named' "$copy   (a copy of a profile" "$out"
+    has 'and the timer of acme.sh' 'sudo systemctl disable --now darban-acme.timer' "$out"
+    lacks 'nothing is said of an unfinished restore' 'A restore is unfinished' "$out"
 }
 
 test_remove_everything_keeps_the_link_certificate() {
@@ -1817,6 +1956,7 @@ test_remove_everything_keeps_the_link_certificate() {
     has 'and how to delete it' 'To delete it: sudo rm -rf /etc/letsencrypt/live/darban-ovpn-links' "$out"
     if grep -q 'certbot delete' "$STUB_LOG"; then result 0 'certbot does not delete it'; else result 1 'certbot does not delete it'; fi
     ok_if 'the record of issues stays' test -s "$E/varlib/link-certificates.log"
+    [[ $(ls -A "$E/varlib") == link-certificates.log ]]; rc_is 'and nothing else of the tool' 0 "$?"
 }
 
 test_a_kept_certificate_survives_certbot_from_apt() {
@@ -7202,6 +7342,7 @@ test_going_back_and_uninstalling_take_the_user_of_the_link_service_away() {
     printf 'd %s 2750 nobody darban-link -\n' "$E/run/darban-port-share" > "$E/tmpfiles/darban-port-share.conf"
     sed -e "s#^LIB=.*#LIB=$lib#" -e "s#^SBIN=.*#SBIN=$sbin#" -e "s#^UNITS=.*#UNITS=$E/units#" \
         -e 's/^\[\[ \$EUID == 0 \]\] .*/:/' "$REPO/setup/uninstall.sh" > "$E/lib/uninstall.sh"
+    uninstall_state_paths
     out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc_is 'uninstall succeeds' 0 "$?"
     lacks 'and complains of nothing' 'could not be removed' "$out"
     ok_if 'no account and no mark is left' test -e "$E/no-link-user" -a ! -e "$E/link-group"
@@ -12921,6 +13062,7 @@ test_g16_the_tool_is_not_uninstalled_while_a_change_waits() {
     sed -e "s#^LIB=.*#LIB=$E/fake-lib#" -e "s#^SBIN=.*#SBIN=$E/fake-sbin#" -e "s#^UNITS=.*#UNITS=$E/fake-units#" \
         -e "s#^PENDING_CHANGE=.*#PENDING_CHANGE=$E/varlib/settings/pending#" \
         -e 's/^\[\[ \$EUID == 0 \]\] .*/:/' "$REPO/setup/uninstall.sh" > "$E/lib/uninstall.sh"
+    uninstall_state_paths
     id=$(g16_plan verb=4)
     mgr settings apply "$id" >/dev/null
     out=$(bash "$E/manager.sh" uninstall 2>&1 <<<'uninstall')
@@ -13542,6 +13684,7 @@ test_programs_access_goes_with_uninstall_and_an_older_version() {
     : > "$sbin/darban"
     sed -e "s#^LIB=.*#LIB=$lib#" -e "s#^SBIN=.*#SBIN=$sbin#" -e "s#^UNITS=.*#UNITS=$E/units#" \
         -e 's/^\[\[ \$EUID == 0 \]\] .*/:/' "$REPO/setup/uninstall.sh" > "$E/lib/uninstall.sh"
+    uninstall_state_paths
     out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc_is 'uninstall succeeds' 0 "$?"
     ok_if 'no account' test ! -s "$E/passwd"
     ok_if 'no group' test ! -s "$E/group"
