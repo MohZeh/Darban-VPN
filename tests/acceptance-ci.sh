@@ -2142,8 +2142,11 @@ not_tested() {
     echo "SKIPPED: $1"
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then echo "Not tested: $1" >>"$GITHUB_STEP_SUMMARY"; fi
 }
-# certbot from the snap, which the tool uses for an IP address, when this runner can install it.
-if timeout 300 snap install --classic certbot >"$LOG/snap.log" 2>&1; then
+# certbot from the snap, which the tool uses for an IP address, when this runner can install it. It fails nothing, and the
+# snap store can take the whole five minutes, so CI asks for it weekly only.
+if [[ ${SNAP_CERTBOT:-0} != 1 ]]; then
+    echo 'SKIPPED: the renewal by certbot from the snap, which runs weekly.'
+elif timeout 300 snap install --classic certbot >"$LOG/snap.log" 2>&1; then
     serial=$(openssl x509 -in "$LE_LIVE/cert.pem" -noout -serial)
     # The snap's certbot against the test ACME server is this runner's question, not the tool's: a limit, and a
     # failure is named instead of failing the run. The renewal by Ubuntu's certbot above is the check.

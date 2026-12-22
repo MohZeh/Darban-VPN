@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Decides what CI runs, for the job Scope of .github/workflows/ci.yml.
 # Prints code=true when a change needs the full tests, and code=false when it only touches documentation.
 # Anything uncertain counts as code: a skipped test must never hide a problem.
 #   EVENT=push BEFORE=<sha> bash scripts/ci-scope.sh
@@ -79,3 +80,23 @@ printf 'code=%s
 ' "$(scope)"
 golang
 printf 'mutation=%s\n' "$(mutation)"
+# tests=<JSON>: the parts of tests/run-tests.sh the workflow runs side by side, one runner for each. A pull request runs
+# the whole suite with the real Easy-RSA on both Ubuntu versions, and in one of the parts also the few tests that do
+# something else with the stand-in (stand_in_only). The whole suite with the stand-in runs weekly and on a tag.
+# scripts/check-test-parts.py checks these rows in Lint.
+tests() {
+    local rows='' ubuntu part only
+    add() { rows+="${rows:+,}{\"ubuntu\":\"$1\",\"suite\":\"$2\",\"part\":$3,\"parts\":$4,\"stand_in_only\":$5}"; }
+    for ubuntu in 24.04 26.04; do
+        for part in 1 2 3 4 5; do
+            only=false
+            if [[ $ubuntu == 24.04 && $part == 1 ]]; then only=true; fi
+            add "$ubuntu" 'real Easy-RSA' "$part" 5 "$only"
+        done
+    done
+    if [[ ${EVENT:-} == schedule || ${GITHUB_REF:-} == refs/tags/* ]]; then
+        for part in 1 2 3; do add 24.04 'stand-in Easy-RSA' "$part" 3 false; done
+    fi
+    printf '[%s]\n' "$rows"
+}
+printf 'tests=%s\n' "$(tests)"
