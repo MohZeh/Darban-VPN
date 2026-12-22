@@ -301,12 +301,6 @@ server_mode() {
         udp) printf 'udp\n' ;; tcp) printf 'tcp\n' ;; udp+tcp) printf 'both\n' ;; *) return 1 ;;
     esac
 }
-server_port() {
-    # For callers that know one port only: the UDP port, or the only one.
-    local out
-    out=$(server_listeners "${1:-}") || return 1
-    awk 'NR == 1 {print $2}' <<<"$out"
-}
 listeners_label() {
     # listeners_label [server.conf]: "UDP 1543", "TCP 443" or "UDP 1543 + TCP 443"; "?" when server.conf has no form
     # this tool knows.

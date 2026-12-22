@@ -155,7 +155,7 @@ events_blocker() {
 enable_events() {
     # darban enable-events, which install.sh runs once the script and the units are in place: the lines go into
     # server.conf with one restart, and the previous file comes back if OpenVPN does not. Only when every check
-    # passes; otherwise it says why and changes nothing, and links end when they expire, or when the link service
+    # passes; otherwise it says why and changes nothing, and links end when they expire, or when the five-minute check
     # sees the connection.
     local reason value rc=0
     local -a add=()

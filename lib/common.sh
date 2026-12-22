@@ -769,10 +769,6 @@ darban_server_serial() {
     darban_server_cert_facts || return 1
     printf '%s\n' "$DCF_SERIAL"
 }
-darban_cert_is_client_only() {
-    # False for unreadable certificates and for any certificate usable as a TLS server.
-    darban_cert_facts "$1" && [[ $DCF_SERVERAUTH == no ]]
-}
 darban_cert_key_state() {
     # darban_cert_key_state <certificate> <private key>: match, mismatch, or invalid, which is a key that needs a
     # password or that cannot be read. Fails when the certificate cannot be read. darban-core reads the keys of the
@@ -838,9 +834,6 @@ darban_crl_facts() {
 }
 darban_crl_expiry_epoch() {
     darban_crl_facts "$1" && [[ $DCR_NEXT =~ ^[0-9]+$ ]] && printf '%s\n' "$DCR_NEXT"
-}
-darban_crl_this_epoch() {
-    darban_crl_facts "$1" && printf '%s\n' "$DCR_LAST"
 }
 darban_index_expiry_epoch() {
     # OpenSSL CA index records use ASN.1 UTCTime or GeneralizedTime.

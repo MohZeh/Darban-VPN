@@ -4,8 +4,8 @@
 
 mgmt_core() {
     # mgmt_core <available|status|kill> [options]: darban-core mgmt on server.conf. The core speaks the protocol to the
-    # end of the reply under one deadline, and holds one lock under /run, so the menu, the five-minute check and the link service
-    # never use the interface at once. Its status: 0 done, 1 failed, 2 no usable interface (one local management line:
+    # end of the reply under one deadline, and holds one lock under /run, so the menu, the five-minute check and the machine
+    # interface never use the interface at once. Its status: 0 done, 1 failed, 2 no usable interface (one local management line:
     # a unix socket, or TCP on localhost), 3 kill: no such session, 4 busy.
     [[ -x $DARBAN_CORE ]] || return 1
     "$DARBAN_CORE" mgmt "$1" --conf "$DARBAN_SERVER_CONF" --timeout "$MGMT_TIMEOUT" "${@:2}"
