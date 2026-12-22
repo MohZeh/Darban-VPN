@@ -18,15 +18,22 @@ import (
 // its connection (F-M02); the body is never needed, so it is never read.
 
 const (
-	maxLine    = 65536
+	// The request line and every header together, their line ends included. Counted as it arrives, so nothing beyond it is
+	// kept. The memory limits of systemd/darban-links.service are worked out from it.
+	maxRequest = 16384
 	maxHeaders = 100
+	// A text of the request in an error page is cut after this many bytes.
+	maxQuoted = 200
 )
 
 type request struct {
 	method, target, version string
-	simple                  bool // HTTP/0.9: the answer is the body alone
-	headers                 map[string]string
+	simple                  bool              // HTTP/0.9: the answer is the body alone
+	headers                 map[string]string // only those of usedHeaders
 }
+
+// usedHeaders are the headers an answer depends on, in lower case. Every other one is read, counted and dropped.
+var usedHeaders = map[string]bool{"accept-language": true, "user-agent": true}
 
 // header is the first value given for a name, as Python's message.get gives it.
 func (r *request) header(name string) string { return r.headers[strings.ToLower(name)] }
@@ -60,14 +67,16 @@ var explanations = map[int]string{
 	505: "Cannot fulfill request.",
 }
 
-// readLine reads one line of at most maxLine bytes, with its end. tooLong is set for a longer one.
-func readLine(r *bufio.Reader) (line []byte, tooLong bool, err error) {
+// readLine reads one line, with its end, and takes its length from left, the bytes the request may still have. tooLong is
+// set for a line longer than that, of which nothing is returned.
+func readLine(r *bufio.Reader, left *int) (line []byte, tooLong bool, err error) {
 	for {
 		part, err := r.ReadSlice('\n')
-		line = append(line, part...)
-		if len(line) > maxLine {
-			return line, true, nil
+		if len(part) > *left {
+			return nil, true, nil
 		}
+		*left -= len(part)
+		line = append(line, part...)
 		if err == bufio.ErrBufferFull {
 			continue
 		}
@@ -76,7 +85,8 @@ func readLine(r *bufio.Reader) (line []byte, tooLong bool, err error) {
 }
 
 func readRequest(r *bufio.Reader) (*request, error) {
-	raw, tooLong, err := readLine(r)
+	left := maxRequest
+	raw, tooLong, err := readLine(r, &left)
 	if tooLong {
 		return nil, &statusError{414, "Request-URI Too Long"}
 	}
@@ -94,7 +104,7 @@ func readRequest(r *bufio.Reader) (*request, error) {
 		major, minor, ok := strings.Cut(strings.TrimPrefix(req.version, "HTTP/"), ".")
 		if !strings.HasPrefix(req.version, "HTTP/") || !ok || !isDigits(major) || !isDigits(minor) ||
 			len(major) > 10 || len(minor) > 10 {
-			return nil, &statusError{400, fmt.Sprintf("Bad request version (%q)", req.version)}
+			return nil, &statusError{400, fmt.Sprintf("Bad request version (%s)", quoted(req.version))}
 		}
 		if n, _ := strconv.Atoi(major); n >= 2 {
 			return nil, &statusError{505, fmt.Sprintf("Invalid HTTP version (%s)", strings.TrimPrefix(req.version, "HTTP/"))}
@@ -102,7 +112,7 @@ func readRequest(r *bufio.Reader) (*request, error) {
 	case 2:
 		req.simple = true
 		if words[0] != "GET" {
-			return nil, &statusError{400, fmt.Sprintf("Bad HTTP/0.9 request type (%q)", words[0])}
+			return nil, &statusError{400, fmt.Sprintf("Bad HTTP/0.9 request type (%s)", quoted(words[0]))}
 		}
 	default:
 		return nil, &statusError{400, "Bad request syntax"}
@@ -113,25 +123,26 @@ func readRequest(r *bufio.Reader) (*request, error) {
 		req.target = "/" + strings.TrimLeft(req.target, "/")
 	}
 	for count := 0; ; count++ {
-		line, tooLong, err := readLine(r)
+		line, tooLong, err := readLine(r, &left)
 		if tooLong {
-			return nil, &statusError{431, "Line too long"}
+			return nil, &statusError{431, "Request Header Fields Too Large"}
 		}
 		// The deadline, or a connection that failed, ends a request that is not whole: it gets no answer.
 		if err != nil && err != io.EOF {
 			return nil, errNoRequest
 		}
-		text := strings.TrimRight(string(line), "\r\n")
-		if text == "" {
+		line = bytes.TrimRight(line, "\r\n")
+		if len(line) == 0 {
 			break
 		}
 		if count >= maxHeaders {
 			return nil, &statusError{431, "Too many headers"}
 		}
-		if name, value, ok := strings.Cut(text, ":"); ok && name != "" && name[0] != ' ' && name[0] != '\t' {
-			key := strings.ToLower(name)
-			if _, seen := req.headers[key]; !seen {
-				req.headers[key] = strings.Trim(value, " \t")
+		if name, value, ok := bytes.Cut(line, []byte(":")); ok {
+			if key := strings.ToLower(string(name)); usedHeaders[key] {
+				if _, seen := req.headers[key]; !seen {
+					req.headers[key] = string(bytes.Trim(value, " \t"))
+				}
 			}
 		}
 		if err == io.EOF {
@@ -139,6 +150,14 @@ func readRequest(r *bufio.Reader) (*request, error) {
 		}
 	}
 	return req, nil
+}
+
+// quoted is a text of the request, in quotes, for an error page.
+func quoted(s string) string {
+	if len(s) > maxQuoted {
+		s = strings.ToValidUTF8(s[:maxQuoted], "") + "..."
+	}
+	return strconv.Quote(s)
 }
 
 const dateFormat = "Mon, 02 Jan 2006 15:04:05 GMT"

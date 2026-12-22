@@ -18,6 +18,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -598,7 +599,7 @@ func TestRequestReading(t *testing.T) {
 		{"GET\r\n\r\n", 400},
 		{"\r\n", -1},
 		{"", -1},
-		{"GET /" + strings.Repeat("a", maxLine) + " HTTP/1.0\r\n\r\n", 414},
+		{"GET /" + strings.Repeat("a", maxRequest) + " HTTP/1.0\r\n\r\n", 414},
 		{"GET / HTTP/1.0\r\n" + strings.Repeat("X-A: b\r\n", maxHeaders+1) + "\r\n", 431},
 	} {
 		req, err := readRequest(newReader(c.raw))
@@ -618,6 +619,166 @@ func TestRequestReading(t *testing.T) {
 	req, _ := readRequest(newReader("GET //l/x HTTP/1.0\r\naccept-language: fa\r\nAccept-Language: en\r\n\r\n"))
 	if req.target != "/l/x" || req.header("Accept-Language") != "fa" {
 		t.Errorf("got %q and %q", req.target, req.header("Accept-Language"))
+	}
+}
+
+// sized is a request of exactly size bytes: head, then a header that fills it, then the empty line.
+func sized(head string, size int) string {
+	const name, end = "X-Fill: ", "\r\n\r\n"
+	return head + name + strings.Repeat("a", size-len(head)-len(name)-len(end)) + end
+}
+
+func TestRequestSize(t *testing.T) {
+	const line = "GET /l/x HTTP/1.1\r\n"
+	small := line + strings.Repeat("X-A: "+strings.Repeat("b", 183)+"\r\n", 80) // 80 headers of 190 bytes
+	bare := "GET /" + strings.Repeat("a", maxRequest-len("GET / HTTP/1.0\r\n\r\n")) + " HTTP/1.0\r\n\r\n"
+	browser := line + "Host: vpn.example.com:9347\r\nCookie: " + strings.Repeat("c", 8000) +
+		"\r\nUser-Agent: Mozilla/5.0 (Linux; Android 16)\r\nAccept-Language: fa\r\n\r\n"
+	for _, c := range []struct {
+		what, raw string
+		code      int
+	}{
+		{"one long header, at the limit", sized(line, maxRequest), 0},
+		{"one long header, a byte over it", sized(line, maxRequest+1), 431},
+		{"many small headers, at the limit", sized(small, maxRequest), 0},
+		{"many small headers, a byte over it", sized(small, maxRequest+1), 431},
+		{"a long request line, at the limit", bare, 0},
+		{"a long request line, a byte over it", strings.Replace(bare, "/", "/a", 1), 431},
+		{"a request line that never ends", strings.Repeat("a", maxRequest+1), 414},
+		{"a header that never ends", line + "X-A: " + strings.Repeat("a", maxRequest), 431},
+		{"a browser with large cookies", browser, 0},
+	} {
+		req, err := readRequest(newReader(c.raw))
+		code := 0
+		if se, ok := err.(*statusError); ok {
+			code = se.code
+		} else if err != nil {
+			code = -1
+		}
+		if code != c.code {
+			t.Errorf("%s: %d (%v), not %d", c.what, code, err, c.code)
+			continue
+		}
+		if req == nil {
+			continue
+		}
+		for name := range req.headers {
+			if !usedHeaders[name] {
+				t.Errorf("%s: the header %s was kept", c.what, name)
+			}
+		}
+	}
+	req, err := readRequest(newReader(browser))
+	if err != nil || req.header("Accept-Language") != "fa" || device(req.header("User-Agent")) != "android" {
+		t.Errorf("the headers of a browser: %+v, %v", req, err)
+	}
+
+	// The limit counts across reads: what is over it is never asked for whole.
+	endless := &countingReader{}
+	if _, err := readRequest(bufio.NewReader(endless)); err == nil || endless.read > maxRequest+8192 {
+		t.Errorf("an endless request: %v after %d bytes", err, endless.read)
+	}
+	// An error page repeats only the start of what it was sent, and a short text as it was.
+	page := errorResponse(nil, &statusError{501, "Unsupported method (" + quoted(strings.Repeat("\u0080", maxRequest)) + ")"})
+	if len(page) > 4096 {
+		t.Errorf("an error page of %d bytes", len(page))
+	}
+	if got := quoted("HEAD"); got != `"HEAD"` {
+		t.Errorf("a short text: %s", got)
+	}
+}
+
+// countingReader gives bytes without an end, and counts them.
+type countingReader struct{ read int }
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'a'
+	}
+	r.read += len(p)
+	return len(p), nil
+}
+
+// A client that sent too much gets the answer that says so, whole.
+func TestATooLargeRequestIsAnswered(t *testing.T) {
+	s := startService(t, nil)
+	token := addLink(t, s.opts.dir, "alice", "")
+	fill := "X-Fill: " + strings.Repeat("a", 15000)
+	if code, _ := get(t, "127.0.0.1", s.addr, "/l/"+token, fill); code != 200 {
+		t.Errorf("under the limit: %d", code)
+	}
+	if code, body := get(t, "127.0.0.1", s.addr, "/l/"+token, fill, fill); code != 431 || !strings.HasSuffix(body, "</html>\n") {
+		t.Errorf("headers over it: %d %q", code, body)
+	}
+	if code, _ := get(t, "127.0.0.1", s.addr, "/"+strings.Repeat("a", 2*maxRequest)); code != 414 {
+		t.Errorf("a request line over it: %d", code)
+	}
+}
+
+// As many connections as the service takes, each with a request near the limit that is not whole yet. The heap of the
+// clients, in this process too, is counted with it.
+func TestMemoryOfManyRequests(t *testing.T) {
+	const most = 96 << 20
+	s := startService(t, nil)
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := heap()
+	head := "GET /l/x HTTP/1.1\r\nAccept-Language: " + strings.Repeat("a", 7000) + "\r\nUser-Agent: " + strings.Repeat("b", 9000)
+	conns := make([]*tls.Conn, maxOpen)
+	errs := make(chan error, maxOpen)
+	for i := range conns {
+		conns[i] = clientTLS(dialFrom(t, fmt.Sprintf("127.0.1.%d", 1+i/perAddress), s.addr))
+		defer conns[i].Close()
+		go func(conn *tls.Conn) {
+			conn.SetDeadline(time.Now().Add(8 * time.Second))
+			_, err := conn.Write([]byte(head))
+			errs <- err
+		}(conns[i])
+	}
+	for range conns {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	s.mu.Lock()
+	open := s.open
+	s.mu.Unlock()
+	if open != maxOpen {
+		t.Fatalf("%d connections are open, not %d", open, maxOpen)
+	}
+	used := int64(heap()) - int64(before)
+	t.Logf("%d requests of %d bytes: %d KiB of heap", maxOpen, len(head), used>>10)
+	if used > most {
+		t.Errorf("%d requests take %d bytes, more than %d", maxOpen, used, most)
+	}
+	runtime.KeepAlive(conns)
+}
+
+// PQC-02: a client that offers the hybrid key exchange gets it, and one that does not still connects.
+func TestKeyExchange(t *testing.T) {
+	s := startService(t, nil)
+	for _, c := range []struct {
+		what   string
+		curves []tls.CurveID
+		want   tls.CurveID
+	}{
+		{"a client as it comes", nil, tls.X25519MLKEM768},
+		{"a client without the hybrid", []tls.CurveID{tls.X25519}, tls.X25519},
+	} {
+		conn := tls.Client(dialFrom(t, "127.0.0.1", s.addr),
+			&tls.Config{InsecureSkipVerify: true, ServerName: "127.0.0.1", CurvePreferences: c.curves})
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if err := conn.Handshake(); err != nil {
+			t.Errorf("%s: %v", c.what, err)
+		} else if got := conn.ConnectionState().CurveID; got != c.want {
+			t.Errorf("%s: %v, not %v", c.what, got, c.want)
+		}
+		conn.Close()
 	}
 }
 

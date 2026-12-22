@@ -19,6 +19,12 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=no
 UMask=0007
 TasksMax=64
+# Memory for the most the service accepts, with room to spare: a unit that is killed ends every open link. At most 256
+# connections are open. Each needs up to 200 KiB while its TLS handshake is read (64 KiB, in buffers that grow), and less
+# after it, for a request of at most 16 KiB and for the answer, a page or a profile: 50 MiB. Go collects its garbage to stay
+# near GOMEMLIMIT, about twice that. Socket buffers (32 MiB) and the rest of the unit (16 MiB) come on top: 144 MiB.
+Environment=GOMEMLIMIT=96MiB
+MemoryMax=192M
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true

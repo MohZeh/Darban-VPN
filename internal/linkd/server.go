@@ -27,6 +27,9 @@ const (
 	maxOpen = 256
 	// The time to write an answer, once the request is read.
 	writeTimeout = 30 * time.Second
+	// What is still read, and dropped, of a request that was refused for its size, and for how long.
+	lingerBytes = 65536
+	lingerTime  = time.Second
 	// How long port-share's file is looked for, at most: 25 tries, 20 ms apart.
 	sharedTries = 25
 	sharedPause = 20 * time.Millisecond
@@ -290,6 +293,17 @@ func (s *server) handle(raw net.Conn, address string) {
 	}
 	conn.SetDeadline(time.Now().Add(writeTimeout))
 	conn.Write(answer)
+	if se != nil && (se.code == 414 || se.code == 431) {
+		linger(conn)
+	}
+}
+
+// linger ends the answer to a request that was not read whole, and drops a little more of it: a connection closed with
+// data still unread is reset, and the client might lose the answer.
+func linger(conn *tls.Conn) {
+	conn.CloseWrite()
+	conn.SetReadDeadline(time.Now().Add(lingerTime))
+	io.CopyN(io.Discard, conn, lingerBytes)
 }
 
 func (s *server) send(req *request, code int, body []byte, contentType string, extra ...header) []byte {
@@ -316,7 +330,7 @@ func (s *server) answer(req *request, address string) []byte {
 	case "POST":
 		return gone()
 	default:
-		return errorResponse(req, &statusError{501, fmt.Sprintf("Unsupported method (%q)", req.method)})
+		return errorResponse(req, &statusError{501, fmt.Sprintf("Unsupported method (%s)", quoted(req.method))})
 	}
 	match := pathRE.FindStringSubmatch(req.target)
 	if match == nil || !tokenRE.MatchString(match[1]) {

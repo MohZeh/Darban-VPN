@@ -400,6 +400,8 @@ CORE_ALLOWED = [
     ('bin/darban', re.compile('^  backup-send  '), {'telegram'}, 'the help of that command'),
     ('internal/linkd/page.go', EVERY_LINE, {'agent'}, 'the User-Agent of a browser'),
     ('internal/linkd/server.go', re.compile('User-Agent'), {'agent'}, 'the User-Agent of a browser'),
+    ('internal/linkd/http.go', re.compile('user-agent'), {'agent'}, 'the User-Agent of a browser'),
+    ('internal/linkd/linkd_test.go', re.compile('User-Agent'), {'agent'}, 'the User-Agent of a browser'),
     ('internal/backup/formats.go', re.compile(r'^\t3: \{'), {'credit'}, 'data format 3, as it was'),
     ('internal/backup/backup_test.go', re.compile('"a store no more"'), {'credit'}, 'a test that format 3 is refused'),
     ('internal/backup/format3_test.go', EVERY_LINE, {'agents', 'credit'}, 'a test that format 3 is refused'),
