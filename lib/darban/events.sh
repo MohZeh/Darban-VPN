@@ -244,10 +244,11 @@ eventlog_add() {
     "$DARBAN_CORE" eventlog append --dir "$EVENTLOG_DIR" --kind "$1" ${2:+--profile "$2"} --users "$USERS_DIR" ${3:+--detail "$3"} >/dev/null 2>&1 || true
 }
 events_lock() {
-    # The CA lock, as every writer of the client records and the links takes it first. Never held while waiting
+    # events_lock [<seconds>]: the CA lock, without a word when it is not given within that time, 30 seconds by default; 0
+    # does not wait. Every writer of the client records and the links takes it first. Never held while waiting
     # for anything else, so the menu waits for it a few seconds at most.
     if (( CA_LOCKED )); then return 0; fi
-    darban_lock 30 2>/dev/null || return 1
+    darban_lock "${1:-30}" 2>/dev/null || return 1
     CA_LOCKED=1
 }
 events_apply_claimed() {
@@ -504,7 +505,7 @@ sweep_users() {
     if [[ -z $SERVER_SERIAL ]]; then SERVER_SERIAL=$(darban_server_serial 2>/dev/null) || SERVER_SERIAL=''; fi
     seen=$(users_ca_seen) || return 0
     [[ $seen == changed ]] || return 0
-    events_lock || return 0
+    events_lock 0 || return 0
     # Asked again under the lock: a restore may have begun since.
     if [[ ! -e $DARBAN_RESTORE_JOURNAL ]]; then users_migrate || true; fi
     ca_unlock

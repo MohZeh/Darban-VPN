@@ -138,11 +138,11 @@ if grep -qx "udp $want" <<<"$listening"; then echo "UNCONN 0 0 0.0.0.0:$want 0.0
 exit 0
 STUB
 # FLOCK_HOOK runs what another session would do while this one waits for the lock. FLOCK_FAIL names the exact
-# arguments of a lock that is never given, such as '-w 10 8' for the lock of the link files.
+# arguments of a lock that is never given, such as '-w 10 8' for the lock of the link files; several with | between them.
 cat > "$E/bin/flock" <<'STUB'
 #!/usr/bin/env bash
 echo "flock $*" >> "${STUB_LOG:-/dev/null}"
-if [[ -n ${FLOCK_FAIL:-} && "$*" == "$FLOCK_FAIL" ]]; then exit 1; fi
+if [[ -n ${FLOCK_FAIL:-} && "|$FLOCK_FAIL|" == *"|$*|"* ]]; then exit 1; fi
 if [[ -n ${FLOCK_HOOK:-} && $1 != -u ]]; then bash -c "$FLOCK_HOOK" >/dev/null 2>&1; fi
 exit 0
 STUB

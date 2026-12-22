@@ -539,9 +539,16 @@ users_ca_seen() {
 }
 users_follow_ca() {
     # users_follow_ca: users_migrate when the menu opens. While the CA's database is the one the users were last put right
-    # by, no user's file is read, so a big server opens its menu as fast as a small one.
+    # by, no user's file is read, so a big server opens its menu as fast as a small one. While something else holds the CA
+    # lock, the menu opens at once and the five-minute check does it. The store that is not ready yet is made now, however
+    # long the lock takes: the menu needs it.
+    local rc=0
+    users_ready || return 1
     if [[ $(users_ca_seen) == same ]]; then return 0; fi
-    users_migrate
+    events_lock 0 || return 0
+    users_migrate || rc=1
+    ca_unlock
+    return "$rc"
 }
 profile_ca_state() {
     # profile_ca_state <user> <profile>: what the CA says of an active profile of the user: active, revoked, foreign (its

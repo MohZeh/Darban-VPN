@@ -238,8 +238,9 @@ where they differ; `darban-core users migrate` acts on it, and `darban-core user
 - `ca.seen` in the store is the mark of the database the users were last put right by, a SHA-256. While it is the same, the
   menu and the five-minute check read no user's file, and the check takes no lock. The mark is written last, so a run that stopped half way is run again. It is in no backup, and
   counts for nothing while the index of the profiles is not there, as after a restore.
-- The five-minute check leaves it to the next one while something else holds the CA lock, and to the end of a restore while
-  one is unfinished.
+- The menu and the five-minute check do not wait for the CA lock: while something else holds it, the next check does it.
+  Only a store that is not there yet is waited for. While a restore is
+  unfinished, the check leaves it to the end of the restore.
 - Removing a profile the CA has revoked already only hides it.
 - A restore refuses a backup that does not know a revocation the CA in use has. It cannot know one when this server has another CA by then, or
   when neither its database nor its CRL can be read. The users kept here may know it all the same: that is the last row of the table.

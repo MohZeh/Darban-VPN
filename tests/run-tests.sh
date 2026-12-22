@@ -4452,6 +4452,8 @@ test_disconnect_advice_is_not_an_open_port() {
 
 test_lock_is_held_only_for_changes() {
     local out
+    # The first menu makes the users follow the CA, under the lock. While the CA stays as it is, a later one takes none.
+    menu '0\n' >/dev/null
     : > "$STUB_LOG"
     out=$(printf '4\nalice\n1\n\n0\n' | bash "$E/manager.sh" 2>&1)
     has 'the revoke was cancelled' 'Cancelled' "$out"
@@ -4468,8 +4470,11 @@ test_lock_is_held_only_for_changes() {
 
 test_changes_made_during_a_question_are_noticed() {
     local out
+    # The menu is opened once before each: the users then follow the CA, so the first lock is the one after the question.
+    menu '0\n' >/dev/null
     out=$(printf '4\nalice\nalice\n\n0\n' | FLOCK_HOOK='easyrsa revoke alice' bash "$E/manager.sh" 2>&1)
     has 'a client revoked meanwhile is not revoked again' 'changed while this question was open' "$out"
+    menu '0\n' >/dev/null
     out=$(printf '1\nbob\n\n0\n' | FLOCK_HOOK='easyrsa build-client-full bob nopass' bash "$E/manager.sh" 2>&1)
     has 'a name taken meanwhile is refused' 'created by another session' "$out"
 }
@@ -8854,6 +8859,21 @@ test_the_users_follow_the_ca() {
     has 'and records the revocation' '1 profile(s) are recorded as revoked now' "$out"
     has 'the profile is revoked in the users' $'profile\t'"$third"$'\trevoked' "$(users_of get --id "$user")"
     rc_is 'the first profile stays valid' V "$(state_row "$id")"
+}
+test_the_menu_does_not_wait_to_follow_the_ca() {
+    # While something else holds the CA lock, the menu opens at once and without a word; the five-minute check does the rest.
+    local out
+    template_server
+    mgr user create Kian >/dev/null
+    out=$(DARBAN_TEST_FAIL=users_create mgr user create Parto)
+    : > "$STUB_LOG"
+    out=$(FLOCK_FAIL='-n 9|-w 0 9' menu '0\n')
+    ok_if 'the lock was asked for' grep -qx 'flock -w 0 9' "$STUB_LOG"
+    lacks 'the menu does not wait for it' 'flock -w 15 9' "$(cat "$STUB_LOG")"
+    lacks 'it says nothing of it' 'Another Darban' "$out"
+    [[ -z $(user_id Parto) ]]; rc_is 'the users are as they were' 0 "$?"
+    mgr sweep >/dev/null 2>&1
+    [[ -n $(user_id Parto) ]]; rc_is 'the next check puts them right' 0 "$?"
 }
 test_the_five_minute_check_follows_the_ca() {
     # A server only programs manage never opens its menu: the five-minute check puts its users right. A second check writes
