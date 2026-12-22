@@ -90,7 +90,7 @@ users_limit_text() {
 }
 scr_user() {
     # scr_user <ID>: one user, its profiles, and what can be done with them.
-    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time=''
+    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time='' ca unlisted
     local -a profiles=() pnames=() pstates=()
     while :; do
         if ! data=$(users_core get --id "$user" 2>&1); then
@@ -110,6 +110,15 @@ scr_user() {
         while IFS=$'\t' read -r kind id state _ name; do
             if [[ $kind == profile ]]; then profiles+=("$id") pstates+=("$state") pnames+=("$name"); fi
         done <<<"$data"
+        # What the CA says of the active ones counts: one it has revoked, and one it does not have.
+        unlisted=0
+        ca=$(users_core ca-check --id "$user" --pki "$DARBAN_PKI" --server-serial "$SERVER_SERIAL" 2>/dev/null) || ca=''
+        for id in "${!profiles[@]}"; do
+            case $'\n'$ca$'\n' in
+                *$'\nrevoked\t'"${profiles[id]}"$'\t'*) pstates[id]=revoked ;;
+                *$'\nunlisted\t'"${profiles[id]}"$'\t'*) pstates[id]=unlisted unlisted=1 ;;
+            esac
+        done
         clear_screen
         section "User: $(safe_text "$uname")"
         kv State "$status${time:+, $time}"
@@ -123,6 +132,10 @@ scr_user() {
             for id in "${!profiles[@]}"; do
                 printf '  %s%3d%s  %-20s %-9s %s\n' "$C_KEY" $((id + 1)) "$C_RESET" "$(safe_text "${pnames[id]}")" "${pstates[id]}" "${profiles[id]}" || true
             done
+        fi
+        if (( unlisted )); then
+            say
+            info 'unlisted: the CA does not have this certificate, as after a restore of another CA. It stays here until you remove it (6).'
         fi
         say
         info 'Each profile is one device: a second device with the same profile disconnects the first.'
@@ -252,12 +265,19 @@ scr_profile_rename() {
 }
 scr_profile_remove() {
     # scr_profile_remove <user> <profile> <state>: an active profile is revoked first, as menu 4 does; then it is
-    # hidden from every list. Its record stays, so no other user ever takes its certificate.
+    # hidden from every list. Its record stays, so no other user ever takes its certificate. One the CA does not have is
+    # hidden, and refused at connect.
     local user=$1 profile=$2 state=$3
     if [[ $state == active ]]; then
         info 'Removing a profile revokes its certificate first, then hides it from the lists.'
         scr_revoke_client "$profile" || return
         if [[ $(client_index_status "$profile") == V ]]; then return 0; fi
+    elif [[ $state == unlisted ]]; then
+        info 'The CA does not have this certificate, so it cannot be revoked. Once the profile is removed, it cannot connect either.'
+        confirm_choice 'Remove this profile from the lists?' 'No, keep it listed' 'Remove it from the lists' caution || { cancelled; return 0; }
+        act_profile_unlisted_remove "$user" "$profile" || return
+        ok 'The profile is removed from the lists.'
+        return 0
     else
         confirm_choice 'Hide this revoked profile from the lists?' 'No, keep it listed' 'Remove it from the lists' caution || { cancelled; return 0; }
     fi

@@ -244,10 +244,11 @@ eventlog_add() {
     "$DARBAN_CORE" eventlog append --dir "$EVENTLOG_DIR" --kind "$1" ${2:+--profile "$2"} --users "$USERS_DIR" ${3:+--detail "$3"} >/dev/null 2>&1 || true
 }
 events_lock() {
-    # The CA lock, as every writer of the client records and the links takes it first. Never held while waiting
+    # events_lock [<seconds>]: the CA lock, without a word when it is not given within that time, 30 seconds by default; 0
+    # does not wait. Every writer of the client records and the links takes it first. Never held while waiting
     # for anything else, so the menu waits for it a few seconds at most.
     if (( CA_LOCKED )); then return 0; fi
-    darban_lock 30 2>/dev/null || return 1
+    darban_lock "${1:-30}" 2>/dev/null || return 1
     CA_LOCKED=1
 }
 events_apply_claimed() {
@@ -490,38 +491,55 @@ sweep_unservable() {
     done
 }
 limits_connected() {
-    # limits_connected <over|waiting> <what darban-core users denied said> <rows of engine_sessions>: the profiles of that
+    # limits_connected <denied|over|waiting> <what darban-core users denied said> <rows of engine_sessions>: the profiles of that
     # kind that are connected, one a line.
     awk -F '\t' -v k="$1" 'NR == FNR {if ($1 == k) want[$2] = 1; next} ($1 in want) && !said[$1]++ {print $1}' <(printf '%s\n' "$2") <(printf '%s\n' "$3")
+}
+sweep_users() {
+    # The users as the CA has them (users_migrate), so that a server only programs manage does not wait for its menu. One
+    # question without a lock while the CA is as it was. While something else holds the lock, or the CA cannot be read, the next
+    # check does it, without a word; while a restore is unfinished, its end does.
+    local seen
+    [[ -d $USERS_DIR && ! -e $DARBAN_RESTORE_JOURNAL ]] || return 0
+    # This command runs without the checks that read the serial (setup, lib/darban/config.sh).
+    if [[ -z $SERVER_SERIAL ]]; then SERVER_SERIAL=$(darban_server_serial 2>/dev/null) || SERVER_SERIAL=''; fi
+    seen=$(users_ca_seen) || return 0
+    [[ $seen == changed ]] || return 0
+    events_lock 0 || return 0
+    # Asked again under the lock: a restore may have begun since.
+    if [[ ! -e $DARBAN_RESTORE_JOURNAL ]]; then users_migrate || true; fi
+    ca_unlock
 }
 sweep_limits() {
     # The duration of the users (G21), also on a server with no link and no file: a user whose days wait for the first
     # connection and who is connected has it recorded now, when no event did it; a user whose time is up since the last
-    # check is refused from now on, and their open sessions end. The list of the connections OpenVPN refuses is made again
+    # check is refused from now on. The open session of every profile that must be refused ends, also that of a suspended user
+    # whose session could not be ended when they were suspended. The list of the connections OpenVPN refuses is made again
     # when it is not what the users say: a lost file never lets a suspended user in for long. One read of the
     # users and no lock when nothing is to be done. Fills rows and asked of sweep: OpenVPN is asked once, and only when a user
-    # waits or is over.
+    # waits or a profile is refused.
     local out name ended
     [[ -d $USERS_DIR ]] || return 0
-    out=$(users_core denied 2>/dev/null) || return 0
-    if [[ $'\n'$out == *$'\nwaiting\t'* || $'\n'$out == *$'\nover\t'* ]]; then sweep_ask; fi
+    out=$(users_denied 2>/dev/null) || return 0
+    if [[ $'\n'$out == *$'\nwaiting\t'* || $'\n'$out == *$'\ndenied\t'* ]]; then sweep_ask; fi
     if [[ -n $rows ]]; then
         name=$(limits_connected waiting "$out" "$rows") || name=''
         if [[ -n $name ]]; then users_connected "$name"; fi
-        name=$(limits_connected over "$out" "$rows") || name=''
+        name=$(limits_connected denied "$out" "$rows") || name=''
     fi
     ended=$(cat -- "$USERS_ENDED" 2>/dev/null) || ended=''
     # shellcheck disable=SC2046 # a profile's ID has no space or glob character
     if [[ -z ${name:-} && $(sed -n 's/^ended\t//p' <<<"$out") == "$ended" ]] && engine_deny_is $(sed -n 's/^denied\t//p' <<<"$out"); then return 0; fi
     events_lock || return 0
-    # Read again under the lock: the days may have changed since. The list goes first, so whoever is disconnected cannot
-    # come back.
+    # Read again under the lock: the days may have changed since, or a user may have been resumed, whose session then stays.
+    # The list goes first, so whoever is disconnected cannot come back. A session that cannot be ended is tried again at each
+    # check without a word: only one that ended is in the audit log.
     denied_sync || warn "The list of the connections OpenVPN refuses could not be written: $DARBAN_DENIED. The next check tries again."
     users_ended_note
     if [[ -n $rows ]]; then
         while IFS= read -r name; do
             if [[ -n $name ]]; then act_session_end "$name" >/dev/null 2>&1 || true; fi
-        done < <(limits_connected over "$LIMITS_NOW" "$rows")
+        done < <(limits_connected denied "$LIMITS_NOW" "$rows")
     fi
     ca_unlock
 }
@@ -552,6 +570,8 @@ sweep() {
         if systemctl start darban-events.path 2>/dev/null; then audit 'connection events: the queue watcher had failed, and was started again'; fi
     fi
     events_run
+    # First, so that the list of the refused connections is made from the users as the CA has them.
+    sweep_users
     sweep_limits
     if compgen -G "$OUT_DIR/*.ovpn" >/dev/null || compgen -G "$OUT_DIR/*.share" >/dev/null || compgen -G "$OUT_DIR/.homecopy.*" >/dev/null; then files=1; fi
     if [[ -d $LINK_DIR ]] || (( files )); then
@@ -578,11 +598,50 @@ sweep() {
     sweep_queue
 }
 events_turn_on() { printf '%s\n' "sudo bash -c 'curl -fsSL https://github.com/$DARBAN_REPO/releases/download/v$DARBAN_VERSION/get.sh | bash -s -- --version v$DARBAN_VERSION'"; }
+users_ca_health() {
+    # Where the users are not what the CA says: nothing is changed here.
+    local out kind id how name missing=0 revoked=0 foreign='' unsure=''
+    local -a valid=()
+    [[ -n $SERVER_SERIAL ]] || return 0
+    out=$(users_core ca-check --pki "$DARBAN_PKI" --server-serial "$SERVER_SERIAL" 2>/dev/null) || return 0
+    while IFS=$'\t' read -r kind id _ how; do
+        case $kind in
+            missing) missing=$((missing + 1)) ;;
+            revoked) revoked=$((revoked + 1)) ;;
+            valid) valid+=("$id") ;;
+            unlisted)
+                name=$(client_label "$id") || name=$id
+                if [[ $how == foreign ]]; then foreign+="$name"$'\n'; else unsure+="$name"$'\n'; fi ;;
+        esac
+    done <<<"$out"
+    if (( missing || revoked )); then
+        check warn "The users are behind the CA: $missing valid certificate(s) without a user, and $revoked revoked profile(s) still listed as active. To put it right $S_ARROW sudo darban repair-crl"
+    fi
+    if (( ${#valid[@]} )); then
+        check bad "${#valid[@]} profile(s) were revoked or removed here, but the CA has their certificates as valid, so they may connect: $(users_labels "${valid[@]}"). To revoke them again $S_ARROW menu 4, or sudo darban profile revoke ID --yes"
+    fi
+    if [[ -n $foreign ]]; then check warn "Profiles from another CA, which no longer connect: $(safe_text "$(printf '%s' "$foreign" | join_lines)"). To remove them from the lists $S_ARROW menu 2"; fi
+    if [[ -n $unsure ]]; then check warn "Profiles the CA does not have, which may still connect: $(safe_text "$(printf '%s' "$unsure" | join_lines)"). Removing one makes OpenVPN refuse it $S_ARROW menu 2"; fi
+}
 limits_health() {
-    # What stands in the way of the users' time limits; nothing when no user has one.
-    local out limited reason rows names name
+    # The users: a file that cannot be read, where they are not what the CA says, who is connected and should not be, and
+    # what stands in the way of their time limits; nothing of the last when no user has one.
+    local out limited reason rows='' names name id
     [[ -d $USERS_DIR ]] || return 0
-    out=$(users_core denied 2>/dev/null) || return 0
+    out=$(users_denied 2>/dev/null) || return 0
+    while IFS= read -r id; do
+        if [[ -n $id ]]; then check warn "The file of a user cannot be read: $USERS_DIR/$id.json. It is left as it was, and OpenVPN refuses what it refused of its profiles until then. The other users are not affected $S_ARROW put the file back from a backup"; fi
+    done < <(sed -n 's/^damaged\t//p' <<<"$out")
+    users_ca_health
+    if [[ $'\n'$out == *$'\ndenied\t'* ]] && engine_sessions_available; then rows=$(engine_sessions 2>/dev/null) || rows=''; fi
+    if [[ -n $rows ]]; then
+        # Those whose time is up have a line of their own below.
+        names=$(limits_connected denied "$(awk -F '\t' 'NR == FNR {if ($1 == "over") over[$2] = 1; next} $1 == "denied" && !($2 in over)' <(printf '%s\n' "$out") <(printf '%s\n' "$out"))" "$rows" \
+            | while IFS= read -r name; do client_label "$name"; done | join_lines) || names=''
+        if [[ -n $names ]]; then
+            check warn "Connected although their connection is refused: $(safe_text "$names"). The next five-minute check ends it; if it stays $S_ARROW sudo systemctl restart $DARBAN_UNIT"
+        fi
+    fi
     limited=$(sed -n 's/^limited\t//p' <<<"$out")
     [[ $limited =~ ^[0-9]+$ ]] || return 0
     if ! engine_deny_ready; then
@@ -594,7 +653,7 @@ limits_health() {
     fi
     if ! engine_sessions_available; then
         check warn "$limited user(s) have a time limit, and a connection that is open at its end lasts until OpenVPN restarts: ending one needs $(engine_sessions_need) $S_ARROW sudo systemctl restart $DARBAN_UNIT"
-    elif [[ $'\n'$out == *$'\nover\t'* ]] && rows=$(engine_sessions 2>/dev/null) && [[ -n $rows ]]; then
+    elif [[ $'\n'$out == *$'\nover\t'* && -n $rows ]]; then
         names=$(limits_connected over "$out" "$rows" | while IFS= read -r name; do client_label "$name"; done | join_lines) || names=''
         if [[ -n $names ]]; then
             check warn "Connected although their time is up: $(safe_text "$names"). The next five-minute check ends it; if it stays $S_ARROW sudo systemctl restart $DARBAN_UNIT"

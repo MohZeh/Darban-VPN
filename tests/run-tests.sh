@@ -4452,6 +4452,8 @@ test_disconnect_advice_is_not_an_open_port() {
 
 test_lock_is_held_only_for_changes() {
     local out
+    # The first menu makes the users follow the CA, under the lock. While the CA stays as it is, a later one takes none.
+    menu '0\n' >/dev/null
     : > "$STUB_LOG"
     out=$(printf '4\nalice\n1\n\n0\n' | bash "$E/manager.sh" 2>&1)
     has 'the revoke was cancelled' 'Cancelled' "$out"
@@ -4468,8 +4470,11 @@ test_lock_is_held_only_for_changes() {
 
 test_changes_made_during_a_question_are_noticed() {
     local out
+    # The menu is opened once before each: the users then follow the CA, so the first lock is the one after the question.
+    menu '0\n' >/dev/null
     out=$(printf '4\nalice\nalice\n\n0\n' | FLOCK_HOOK='easyrsa revoke alice' bash "$E/manager.sh" 2>&1)
     has 'a client revoked meanwhile is not revoked again' 'changed while this question was open' "$out"
+    menu '0\n' >/dev/null
     out=$(printf '1\nbob\n\n0\n' | FLOCK_HOOK='easyrsa build-client-full bob nopass' bash "$E/manager.sh" 2>&1)
     has 'a name taken meanwhile is refused' 'created by another session' "$out"
 }
@@ -8788,6 +8793,243 @@ test_a_restore_keeps_a_suspended_user_refused() {
     grep -qx "$id" "$E/server/darban-denied"; rc_is 'the suspended user is refused after it' 0 "$?"
     rc_is 'at connect' 1 "$(event connect "$id" >/dev/null; echo $?)"
     rc_is 'and so is one whose time is up' 1 "$(event connect "$ended" >/dev/null; echo $?)"
+}
+user_json() {
+    # user_json <user> <Python on u, the user, and p, its profiles by ID>: the user's file, changed by hand: what a write
+    # that failed, or another server, would have left.
+    python3 - "$E/varlib/users/$1.json" "$2" <<'PY'
+import json, sys
+path, change = sys.argv[1:3]
+u = json.load(open(path))
+p = {x['id']: x for x in u['profiles']}
+exec(change)
+json.dump(u, open(path, 'w'))
+PY
+}
+ca_forgets() {
+    # ca_forgets <name>: the CA's database without the certificate, as another CA's, or an older one's, would be.
+    grep -v "/CN=$1\$" "$PKI/index.txt" > "$E/index.new" && cat "$E/index.new" > "$PKI/index.txt"
+}
+test_the_users_follow_the_ca() {
+    # The CA is what counts. A valid certificate without a user gets one when the menu opens, and by the repair; a profile
+    # the CA has revoked is recorded as revoked, and removed without an error. A second time nothing is written.
+    local out rc id user second third
+    template_server
+    mgr user create Kian >/dev/null
+    user=$(user_id Kian)
+    id=$(cn_of Kian)
+    out=$(DARBAN_TEST_FAIL=users_create mgr user create Parto); rc_is 'a user that could not be made is partial' 3 "$?"
+    rc_is 'its certificate is valid' V "$(state_row "$(cn_of Parto)")"
+    [[ -z $(user_id Parto) ]]; rc_is 'and has no user' 0 "$?"
+    has 'Diagnostics say it' '1 valid certificate(s) without a user' "$(mgr status)"
+    menu '0\n' >/dev/null
+    [[ -n $(user_id Parto) ]]; rc_is 'the menu makes it a user when it opens' 0 "$?"
+    has 'the audit log says it' 'users follow the CA: 1 user(s) made' "$(cat "$STUB_LOG")"
+    lacks 'and Diagnostics have nothing to say' 'The users are behind the CA' "$(mgr status)"
+    ok_if 'the CA they follow is noted' test -s "$E/varlib/users/ca.seen"
+    find "$E/varlib/users" -type f -exec touch -d '2001-01-01' {} +
+    menu '0\n' >/dev/null
+    [[ $(find "$E/varlib/users" -type f -printf '%Ts\n' | sort -u) == "$(date -d 2001-01-01 +%s)" ]]; rc_is 'a second time writes nothing' 0 "$?"
+
+    # A profile that could not be added: the log says so, not that it was added.
+    : > "$STUB_LOG"
+    out=$(DARBAN_TEST_FAIL=profile_add mgr profile add Kian Tablet); rc_is 'a profile that could not be added is partial' 3 "$?"
+    has 'the audit log says it was not added' 'certificate issued, but not added to user' "$(cat "$STUB_LOG")"
+    lacks 'and never that it was' 'profile added:' "$(cat "$STUB_LOG")"
+    mgr profile add Kian Watch >/dev/null
+    has 'one that was added is said' 'profile added: Kian Watch' "$(cat "$STUB_LOG")"
+    out=$(mgr repair-crl); rc_is 'the repair succeeds' 0 "$?"
+    has 'and says what it did for the users' '1 certificate(s) had no user: each has one now.' "$out"
+    [[ -n $(user_id 'Kian Tablet') ]]; rc_is 'the certificate has a user of its own' 0 "$?"
+
+    # Revoked in the CA, and still active in the users: the write after the revocation failed.
+    second=$(cn_of 'Kian Watch')
+    mgr profile add Kian Laptop >/dev/null
+    third=$(cn_of 'Kian Laptop')
+    mgr profile revoke "$second" --yes >/dev/null
+    mgr profile revoke "$third" --yes >/dev/null
+    user_json "$user" "[(x.update(status='active'), x.pop('revoked')) for x in (p['$second'], p['$third'])]"
+    has 'such a profile is listed as active' $'profile\t'"$second"$'\tactive' "$(users_of get --id "$user")"
+    has 'Diagnostics say it' '2 revoked profile(s) still listed as active' "$(mgr status)"
+    has 'the menu shows what the CA says' 'revoked' "$(menu '2\nKian\n1\n1\n\n\n0\n' | grep "$second")"
+    out=$(mgr profile remove "$second" --yes); rc_is 'removing it succeeds' 0 "$?"
+    lacks 'and it is no longer listed' "$second" "$(users_of get --id "$user")"
+    user_json "$user" "p['$third'].update(status='active'); p['$third'].pop('revoked', None)"
+    out=$(mgr repair-crl); rc_is 'the repair succeeds again' 0 "$?"
+    has 'and records the revocation' '1 profile(s) are recorded as revoked now' "$out"
+    has 'the profile is revoked in the users' $'profile\t'"$third"$'\trevoked' "$(users_of get --id "$user")"
+    rc_is 'the first profile stays valid' V "$(state_row "$id")"
+}
+test_the_menu_does_not_wait_to_follow_the_ca() {
+    # While something else holds the CA lock, the menu opens at once and without a word; the five-minute check does the rest.
+    local out
+    template_server
+    mgr user create Kian >/dev/null
+    out=$(DARBAN_TEST_FAIL=users_create mgr user create Parto)
+    : > "$STUB_LOG"
+    out=$(FLOCK_FAIL='-n 9|-w 0 9' menu '0\n')
+    ok_if 'the lock was asked for' grep -qx 'flock -w 0 9' "$STUB_LOG"
+    lacks 'the menu does not wait for it' 'flock -w 15 9' "$(cat "$STUB_LOG")"
+    lacks 'it says nothing of it' 'Another Darban' "$out"
+    [[ -z $(user_id Parto) ]]; rc_is 'the users are as they were' 0 "$?"
+    mgr sweep >/dev/null 2>&1
+    [[ -n $(user_id Parto) ]]; rc_is 'the next check puts them right' 0 "$?"
+}
+test_the_five_minute_check_follows_the_ca() {
+    # A server only programs manage never opens its menu: the five-minute check puts its users right. A second check writes
+    # nothing, a record that cannot be read adds no line at each check, and an unfinished restore is left alone.
+    local out rc
+    template_server
+    mgr user create Kian >/dev/null
+    out=$(DARBAN_TEST_FAIL=users_create mgr user create Parto)
+    has 'it says when the user is made' 'the next five-minute check, or the menu when it opens, adds it' "$out"
+    : > "$E/varlib/restore.journal"
+    mgr sweep >/dev/null 2>&1
+    [[ -z $(user_id Parto) ]]; rc_is 'nothing is done while a restore is unfinished' 0 "$?"
+    rm -f "$E/varlib/restore.journal"
+    : > "$STUB_LOG"
+    mgr sweep >/dev/null 2>&1
+    [[ -n $(user_id Parto) ]]; rc_is 'the check makes the user' 0 "$?"
+    has 'the audit log says it' 'users follow the CA: 1 user(s) made' "$(cat "$STUB_LOG")"
+    find "$E/varlib/users" -type f -exec touch -d '2001-01-01' {} +
+    mgr sweep >/dev/null 2>&1
+    [[ $(find "$E/varlib/users" -type f -printf '%Ts\n' | sort -u) == "$(date -d 2001-01-01 +%s)" ]]; rc_is 'a second check writes nothing' 0 "$?"
+    out=$(DARBAN_TEST_FAIL=users_create mgr user create Mina)
+    printf 'first_seen=not a time\n' > "$E/varlib/clients/$(cn_of Mina)"
+    : > "$STUB_LOG"
+    mgr sweep >/dev/null 2>&1; mgr sweep >/dev/null 2>&1
+    lacks 'a damaged record adds no line' 'users follow the CA' "$(cat "$STUB_LOG")"
+}
+test_a_revoked_profile_the_ca_has_as_valid() {
+    # After a restore of a backup from before a revocation, the users say revoked and the CA says valid. Nothing is revoked by
+    # itself: Diagnostics and the restore name the profile and say how, and that way works.
+    local out fp id user
+    template_server
+    backup_key_set
+    mgr user create Kian >/dev/null
+    id=$(cn_of Kian); user=$(user_id Kian)
+    (cd "$E" && opened_backup "$E/backup.tar")
+    fp=$(ca_fp)
+    user_json "$user" "p['$id'].update(status='revoked', revoked=1)"
+    has 'Diagnostics name it' '1 profile(s) were revoked or removed here, but the CA has their certificates as valid, so they may connect: Kian' "$(mgr status)"
+    out=$(printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'the restore succeeds' 0 "$?"
+    has 'and names it too' 'so they may connect: Kian. Nothing was revoked now' "$out"
+    rc_is 'nothing is revoked by itself' V "$(state_row "$id")"
+    out=$(mgr profile revoke "$id" --yes); rc_is 'the command it gives revokes it' 0 "$?"
+    rc_is 'in the CA' R "$(state_row "$id")"
+    lacks 'and Diagnostics have nothing more to say' 'were revoked or removed here' "$(mgr status)"
+}
+test_a_profile_the_ca_does_not_have() {
+    # After a restore of another CA some profiles are of certificates this CA does not have. They stay listed, apart, until
+    # the owner removes them; one that may still connect is refused from then on.
+    local out id user second third denied=$E/server/darban-denied file
+    template_server
+    events_here
+    mgr user create Kian >/dev/null
+    user=$(user_id Kian)
+    id=$(cn_of Kian)
+    mgr profile add Kian Tablet >/dev/null; second=$(cn_of 'Kian Tablet')
+    mgr profile add Kian Watch >/dev/null; third=$(cn_of 'Kian Watch')
+    user_json "$user" "p['$third']['openvpn']['ca_id'] = 'f' * 64"
+    ca_forgets "$second"; ca_forgets "$third"
+    file=$E/varlib/users/$user.json
+    out=$(sha256sum <"$file")
+    menu '0\n' >/dev/null
+    [[ $(sha256sum <"$file") == "$out" ]]; rc_is 'nothing is removed by itself' 0 "$?"
+    out=$(mgr status)
+    has 'Diagnostics name the one of another CA' 'Profiles from another CA, which no longer connect: Kian Watch' "$out"
+    has 'and the one that may still connect' 'Profiles the CA does not have, which may still connect: Kian Tablet' "$out"
+    out=$(menu '2\nKian\n1\n1\n\n\n0\n')
+    has 'the menu shows them apart' 'unlisted' "$(grep "$second" <<<"$out")"
+    has 'and says what it means' 'the CA does not have this certificate' "$out"
+    has 'the repair counts them' '1 profile(s) of 1 user(s) are from another CA, and no longer connect' "$(mgr repair-crl)"
+
+    out=$(mgr profile remove "$third" --yes); rc_is 'the one of another CA is removed' 0 "$?"
+    lacks 'from the lists' "$third" "$(users_of get --id "$user")"
+    if grep -qx "$third" "$denied" 2>/dev/null; then result 0 'and needs no refusal'; else result 1 'and needs no refusal'; fi
+    cp "$SERVER_CONF" "$E/conf.events"
+    sed -i '/^client-connect /d; /^client-disconnect /d' "$SERVER_CONF"
+    out=$(mgr profile remove "$second" --yes); rc_is 'the other is not removed while nothing would refuse it' 1 "$?"
+    has 'and it says why' 'the connection events are off' "$out"
+    has 'it stays listed' "$second" "$(users_of get --id "$user")"
+    cat "$E/conf.events" > "$SERVER_CONF"
+    rc_is 'before it is removed it connects' yes "$(connects "$second")"
+    menu '2\nKian\n1\n6\nTablet\n2\n1\n\n\n0\n' >/dev/null
+    lacks 'the menu removes it' "$second" "$(users_of get --id "$user")"
+    rc_is 'and it is refused from then on' no "$(connects "$second")"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'also after the five-minute check' no "$(connects "$second")"
+    rc_is 'the first profile connects' yes "$(connects "$id")"
+}
+test_a_restore_says_which_profiles_are_of_another_ca() {
+    # A user this server has and the backup does not stays after a restore. The restore says how many of their profiles no
+    # longer connect, and puts the users right by the CA it brought.
+    local out fp user lost
+    template_server
+    events_here
+    backup_key_set
+    menu '1\nbob\n0\n' >/dev/null
+    mgr user create Kian >/dev/null
+    (cd "$E" && opened_backup "$E/backup.tar")
+    fp=$(ca_fp)
+    user=$(printf 'ab%.0s' {1..16})
+    lost=k3m9x2p7q4w8r5t6
+    cp "$E/varlib/users/$(user_id Kian).json" "$E/varlib/users/$user.json"
+    user_json "$user" "u['id'] = '$user'; u['name'] = 'Old'; u['profiles'][0]['id'] = '$lost'; u['profiles'][0]['openvpn']['ca_id'] = 'f' * 64"
+    rm -f "$E/varlib/users/profiles.index"
+    out=$(printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'the restore succeeds' 0 "$?"
+    has 'it says how many no longer connect' '1 profile(s) of 1 user(s) are from another CA, and no longer connect' "$out"
+    has 'the user is kept' "$lost" "$(users_of get --id "$user")"
+    ok_if 'the users are ready without the menu' test -s "$E/varlib/users/profiles.index" -a -s "$E/varlib/users/ca.seen"
+}
+test_a_damaged_user_stays_refused() {
+    # The file of one suspended user is damaged: who they are is not known, so what was refused stays refused, Diagnostics
+    # name the file, and the other users are not held up.
+    local bad good bad_id good_id denied=$E/server/darban-denied
+    template_server
+    events_here
+    mgr user create Bad >/dev/null; bad=$(user_id Bad); bad_id=$(cn_of Bad)
+    mgr user create Good >/dev/null; good=$(user_id Good); good_id=$(cn_of Good)
+    mgr user suspend "$bad" >/dev/null
+    mgr user suspend "$good" >/dev/null
+    printf '{' > "$E/varlib/users/$bad.json"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'the profile of the damaged file is still refused' no "$(connects "$bad_id")"
+    rc_is 'and so is the other' no "$(connects "$good_id")"
+    has 'Diagnostics name the file' "The file of a user cannot be read: $E/varlib/users/$bad.json" "$(mgr status)"
+    mgr user resume "$good" >/dev/null; rc_is 'the other user is resumed' 0 "$?"
+    rc_is 'and connects' yes "$(connects "$good_id")"
+    rc_is 'the first is still refused' no "$(connects "$bad_id")"
+    touch -d '2001-01-01' "$denied"
+    mgr sweep >/dev/null 2>&1
+    [[ $(stat -c %Y "$denied") == "$(date -d 2001-01-01 +%s)" ]]; rc_is 'the check does not write the same list again' 0 "$?"
+    [[ $(cat "$E/varlib/users/$bad.json") == '{' ]]; rc_is 'and the damaged file is left as it was' 0 "$?"
+}
+test_a_session_left_open_by_a_suspension_ends_later() {
+    # OpenVPN did not answer when the user was suspended: the five-minute check ends the session. It says so once, says
+    # nothing while it cannot, and leaves the session of a user who was resumed.
+    local out id user
+    time_here Kian
+    mgmt_stub
+    { printf 'TITLE\tOpenVPN\nCLIENT_LIST\t%s\t198.51.100.7:1\t10.8.0.2\t\t1\t1\tnow\t%s\tUNDEF\t0\t0\tAES-256-GCM\n' "$id" "$(date -u +%s)"
+      printf 'END\nERROR: not now\n'; } > "$E/mgmt-reply"
+    out=$(cli_stdout user suspend "$user" --json); rc_is 'the user is suspended' 0 "$?"
+    has 'and the session may still be open' '"kind":"open_session"' "$(tr -d ' \n' <<<"$out")"
+    mgr sweep >/dev/null 2>&1
+    mgr sweep >/dev/null 2>&1
+    if grep -q "session disconnected" "$STUB_LOG"; then result 0 'nothing is said of a session that did not end'; else result 1 'nothing is said of a session that did not end'; fi
+    sessions_open "$id" somebody
+    has 'Diagnostics name who is connected' 'Connected although their connection is refused: Kian' "$(mgr status)"
+    mgr sweep >/dev/null 2>&1
+    [[ $(grep -c "session disconnected: $id" "$STUB_LOG") == 1 ]]; rc_is 'the next check ends it, and says it once' 0 "$?"
+    if grep -q "session disconnected: somebody" "$STUB_LOG"; then result 0 'nobody else is disconnected'; else result 1 'nobody else is disconnected'; fi
+    sessions_open somebody
+    mgr sweep >/dev/null 2>&1
+    [[ $(grep -c "session disconnected" "$STUB_LOG") == 1 ]]; rc_is 'and says nothing more once it has ended' 0 "$?"
+    mgr user resume "$user" >/dev/null
+    sessions_open "$id"
+    mgr sweep >/dev/null 2>&1
+    [[ $(grep -c "session disconnected" "$STUB_LOG") == 1 ]]; rc_is 'a user who was resumed keeps the session' 0 "$?"
 }
 test_a_certificate_signed_whose_issue_failed_is_partial() {
     # G23: signing is not the last step of an issue. A certificate the CA signed whose issue then failed is partial,

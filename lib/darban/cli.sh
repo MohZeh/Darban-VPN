@@ -500,9 +500,20 @@ cli_do_profile_revoke() {
 cli_do_profile_remove() {
     # A profile that is active is revoked first, as menu 2 does; then it is hidden from every list. When the first is done
     # and the second is not, the result is partial, and the same command finishes it.
-    local rc=0
+    # One the CA has revoked already is only removed, and one the CA does not have cannot be revoked.
+    local rc=0 ca
     users_ready || true
     cli_find_profile "$CLI_REF" "$CLI_USER_REF" need || return
+    if [[ $CLI_PROFILE_STATE == active ]]; then
+        ca=$(profile_ca_state "$CLI_PROFILE_USER" "$CLI_PROFILE_ID") || ca=active
+        case $ca in
+            revoked) CLI_PROFILE_STATE=revoked ;;
+            foreign|unsure)
+                act_profile_unlisted_remove "$CLI_PROFILE_USER" "$CLI_PROFILE_ID" || return
+                ok 'The profile is removed from the lists.'
+                return 0 ;;
+        esac
+    fi
     if [[ $CLI_PROFILE_STATE == active ]]; then
         act_client_revoke "$CLI_PROFILE_ID" || return
     fi

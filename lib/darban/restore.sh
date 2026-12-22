@@ -228,8 +228,8 @@ restore_users_locked() { restore_locked "$USERS_DIR.lock" "$@"; }
 restore_user_file() { [[ $1 =~ ^([0-9a-f]{32}\.json|plans\.json)$ ]]; }
 restore_put_users() {
     # restore_put_users <the backup's users folder>: the users and the plans, as the records of the clients: one this
-    # server has stays, and one only the backup has comes back. Then the index of the profiles goes, so the menu makes
-    # it again from them, and makes the restored clients no user holds users (users_ready). Under the users' lock.
+    # server has stays, and one only the backup has comes back. Then the index of the profiles goes, so it is made again
+    # from them, and the users are made what the restored CA says (restore_users_follow). Under the users' lock.
     local file name added
     for file in "$1"/*; do
         [[ -f $file ]] || continue
@@ -328,7 +328,8 @@ restore_commit() {
     restore_users_locked restore_put_users "$stage/files/users" || return 1
     # The users of the backup who are suspended, or whose time is up by now, are refused from the first moment: the list is
     # made from the users now here, before OpenVPN starts.
-    denied_sync || { RESTORE_WHY='the list of the connections OpenVPN refuses could not be written'; return 1; }
+    # The list of the server folder this replaced says what was refused of a user whose file cannot be read.
+    denied_sync "$DARBAN_SERVER_DIR.pre-restore/darban-denied" || { RESTORE_WHY='the list of the connections OpenVPN refuses could not be written'; return 1; }
     # DNS on this server as it runs now is kept before it is built from the backup: a rollback puts it back, so
     # Unbound answers again on the gateway the old server.conf gives clients. Kept once; a resume finds it kept.
     if [[ -z $(journal_value saved_dns) ]]; then
@@ -442,12 +443,20 @@ restore_cleanup() {
     sync 2>/dev/null || true
     RESTORE_KEPT=$dest
 }
+restore_users_follow() {
+    # The users as the restored CA has them, once the restore is done, under the CA lock. Its server's certificate is another
+    # than the one read when this began.
+    USERS_FOLLOWED=''
+    SERVER_SERIAL=$(darban_server_serial 2>/dev/null) || SERVER_SERIAL=''
+    if ! users_migrate; then warn 'The users were not compared with the restored CA. The five-minute check does it; if sudo darban status names a file that cannot be read, repair that first.'; fi
+}
 restore_done_message() {
     # The end of a restore, the same from scr_restore_from and from resume.
     local until extras
     until=$(date -u -d "@$(( $(cat "$RESTORE_KEPT/.restored" 2>/dev/null || date -u +%s) + PRE_RESTORE_KEEP_DAYS * 86400 ))" +%Y-%m-%d 2>/dev/null) || until=''
     info "What this replaced is kept in $RESTORE_KEPT until ${until:-$PRE_RESTORE_KEEP_DAYS days from now}, then deleted."
     extras=$(restore_extras_present | head -n 20 | tr '\n' ' ') || extras=''
+    users_followed_say
     if [[ -n $extras ]]; then info "These records are in $LEDGER_DIR and not in the backup. They were left as they are: $(safe_text "$extras")"; fi
     if (( RESTORE_NAT_FAILED )); then
         urgent 'The NAT rules are not loaded, so clients may connect without reaching the internet. Run the installer again, or see: sudo darban status'
@@ -633,6 +642,7 @@ act_restore_resume() {
         return "$ACT_PARTIAL"
     fi
     critical_end
+    restore_users_follow
     ca_unlock
     ok 'The restore is finished.'
     restore_done_message || return "$ACT_PARTIAL"
@@ -1077,6 +1087,7 @@ act_restore_apply() {
         return "$ACT_PARTIAL"
     fi
     critical_end
+    restore_users_follow
     ca_unlock
     record restored "${created:-unknown}"
     ok "Restored the backup of ${created:-unknown time}. OpenVPN runs with the restored CA."

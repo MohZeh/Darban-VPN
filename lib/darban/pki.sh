@@ -84,8 +84,8 @@ revoke_and_publish() {
     }
     ok 'Marked revoked in the CA index.'
     audit "client revoked in the CA: $name (serial $client_serial)"
-    # Its profile stays listed, as revoked: before the CRL, whose backup then holds the user as the CA has it. A
-    # client no user holds yet becomes a user with a revoked profile (internal/users).
+    # Its profile stays listed, as revoked: before the CRL, whose backup then holds the user as the CA has it. When it
+    # cannot be written now, the five-minute check, the menu when it opens, and the repair below do it.
     { users_core profile-revoke --profile "$name" || users_migrate; } >/dev/null 2>&1 || true
     generate_and_publish_crl "$client_serial" || {
         urgent "$name is revoked in the CA, but OpenVPN can still accept it. Do NOT assume it is blocked."
@@ -114,9 +114,14 @@ scr_repair_crl() {
     fi
     if [[ $data == repair$'\t'crl* ]]; then ok 'The CRL is repaired.'; else ok 'The unfinished revocation is complete.'; fi
 }
+users_repair() {
+    # users_repair: the users as the CA has them, under the CA lock, and what changed. A store not made yet is the menu's.
+    [[ -d $USERS_DIR ]] || return 0
+    if users_migrate; then users_followed_say; else warn 'The users could not be compared with the CA: see sudo darban status. None of them was changed.'; fi
+}
 act_repair_crl() {
     # act_repair_crl: finishes whatever an interrupted revocation left: the index and published files show what is
-    # missing, so there is no separate state to get out of step with them. Records: repair none|crl|revocation,
+    # missing, so there is no separate state to get out of step with them. The users are made what the CA says too. Records: repair none|crl|revocation,
     # then target <name> for each revoked client whose session this did not end yet. ACT_PARTIAL: some links or
     # files could not be deleted; 1: nothing was repaired.
     local pending leftovers rows name publish=0 rc=0 cleanup=0
@@ -131,6 +136,7 @@ act_repair_crl() {
     if (( ! publish )) && [[ -z $leftovers ]]; then
         # A link record without its profile holds no secret; it goes without a word.
         finish_revoked_shares || true
+        users_repair
         record repair none
         ok 'The CRL is healthy and no revocation is unfinished. Nothing to repair.'
         return 0
@@ -148,6 +154,7 @@ act_repair_crl() {
     fi
     # By certificate, not by name: a link or file of a name issued again belongs to the new certificate and stays.
     finish_revoked_shares || cleanup=1
+    users_repair
     ca_unlock
     if (( publish )); then record repair crl; else record repair revocation; fi
     # A name with a valid certificate again is left alone: its session belongs to the new certificate.

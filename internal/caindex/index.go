@@ -52,6 +52,15 @@ func IndexPath(pki string) string { return pki + "/index.txt" }
 
 // Read reads and checks every record of pki/index.txt.
 func Read(pki string) (*Index, error) {
+	data, err := Load(pki)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(IndexPath(pki), data)
+}
+
+// Load is pki/index.txt as it is written, for a caller that also keeps what it read; Parse checks its records.
+func Load(pki string) ([]byte, error) {
 	path := IndexPath(pki)
 	file, err := os.Open(path)
 	if err != nil {
@@ -62,7 +71,7 @@ func Read(pki string) (*Index, error) {
 	if err != nil || len(data) > MaxIndexSize {
 		return nil, indexError("Could not read the CA database: %s", path)
 	}
-	return Parse(path, data)
+	return data, nil
 }
 
 // Parse checks the records of a database read from path. A record is malformed when it has fewer than six

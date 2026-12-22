@@ -241,6 +241,7 @@ CONFIG_UNCHECKED=0
 CONFIG_WHY=''
 # Normalized serial of the certificate OpenVPN serves; never listed, exported or revoked.
 SERVER_SERIAL=''
+USERS_FOLLOWED='' # what the last users_migrate said (lib/darban/clients.sh)
 # Action subshell exit codes besides 0 (done), 1 (refused/failed, reason printed) and 130 (Ctrl+C).
 RC_NO_PAUSE=10
 RC_QUIT=12

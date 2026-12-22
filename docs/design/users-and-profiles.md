@@ -80,12 +80,21 @@ links of their profiles at that moment; a resume brings no link back (B5-06).
 
 A new connection is refused by `bin/darban-ovpn-event`, which OpenVPN runs at each connection. It reads
 `darban-denied`, beside `server.conf`: a first line `# darban-denied 1`, then the active profiles of the users
-who are suspended or whose time is up, one for each line. Root writes the file whole, from the users (`darban-core users denied`): at a suspend and a
+who are suspended or whose time is up, one for each line, and the removed profiles the CA does not have ([below](#the-users-follow-the-ca)). Root writes the file whole, from the users (`darban-core users denied`): at a suspend and a
 resume, at a change of a user's days, in a restore before OpenVPN starts, and by the five-minute check,
 which makes a lost or stale file again and writes nothing when the list is the same. A suspended user gets no new profile (`profiles.add` and an add-on that gives profiles are refused, under the CA lock
 that a suspension takes too), so the list needs no write for one. A file that is missing or does not
 start with that line refuses nothing, so the script never holds up a connection for any other reason. It works only
 while the connection events are on in `server.conf`; a suspension on a server where they are off is `partial`.
+
+The open session of a suspended user ends at the suspension. When OpenVPN did not answer then, the five-minute check ends
+it: the check ends the session of every profile on the list, whatever the reason. It reads the users again under the CA lock
+first, so the session of a user who was resumed meanwhile stays. A session that cannot be ended is tried again at
+each check, and only one that ended is in the audit log.
+
+A user whose file cannot be read may be suspended, and nobody can tell which profiles are theirs. So while there is
+such a file, every name on the list that no user who can be read holds stays on it, and the rest of the list is
+written from the other users as always. `darban status` names the file. A list that cannot be read is then left as it is.
 
 ### The time of a user (G21)
 
@@ -114,8 +123,8 @@ profiles. `darban-core users connected` records that moment in `started`, under 
 
 **The end.** The profiles of a user whose time is up join the list `darban-denied`, which the connection script reads already; it
 does not know the two reasons apart. The five-minute check (`sweep_limits`) writes the list, ends the open sessions of those
-users, and then removes their links and kept files, as for a suspension. So access ends within five minutes after the time.
-The check reads the users once, without the CA lock; it asks OpenVPN only when a user waits or is over, and takes the lock and
+users, as of all on the list, and then removes their links and kept files, as for a suspension. So access ends within five minutes after the time.
+The check reads the users once, without the CA lock; it asks OpenVPN only when a user waits or a profile is refused, and takes the lock and
 writes only when something is to be done. Ending is not revoking: every certificate stays valid.
 
 A session is ended through the management interface. Where there is none, it lasts until OpenVPN restarts; where the connection
@@ -198,16 +207,48 @@ the certificates, as `darban list` does.
 
 The store is made once, by `darban-core users migrate`: every client of the CA that no user holds becomes a user with
 one profile, `P1`, named as the client was, with the CA its record names and no limits. Nothing changes for its
-certificate, its key, its file or its record. A client whose every certificate is revoked becomes a user with a
-revoked profile; the server's own certificate is never a user's.
+certificate, its key, its file or its record. In the run that makes the store, a client whose every certificate is revoked
+becomes a user with a revoked profile, so it stays listed; the server's own certificate is never a user's.
 
 - The first run writes every user in a folder beside the store, and renames it into place once all of it is written.
-- It is safe to run again: a client a user holds already is never adopted twice. A later run also marks revoked the
-  profiles whose certificates the CA has revoked since.
+- It is safe to run again: a client a user holds already is never adopted twice. A later run makes the users follow the CA
+  ([below](#the-users-follow-the-ca)).
 - A client whose record cannot be read is left as it is, and named; a run after its repair adopts it. A user's file
   or a CA database that cannot be read stops the run, and nothing is written.
-- The menu runs it when it opens and the index of the profiles is not there: before the store was ever made, and
-  after a restore. A client made in the menu becomes a user with one profile as soon as its certificate is issued.
+- A client made in the menu becomes a user with one profile as soon as its certificate is issued.
+
+## The users follow the CA
+
+A certificate is changed in the CA first and in the users after it, so a write that fails in between, or a restore, leaves
+the two apart. The CA is what counts, and it is only read. One function, `compare` (`internal/users/reconcile.go`), says
+where they differ; `darban-core users migrate` acts on it, and `darban-core users ca-check` only says it, for
+`darban status` and the user's screen.
+
+| The CA | The users | What is done |
+| --- | --- | --- |
+| a certificate that is valid now | no user holds it | a user is made, as in the migration |
+| the server's certificate, or one that is revoked or expired | no user holds it | nothing |
+| revoked | the profile is `active` | it is recorded as `revoked`, so it no longer counts for `max_users` |
+| not in the database | the profile is `active` | nothing by itself: it is named, and shown as `unlisted` |
+| a certificate that is valid now | the profile is `revoked` or `removed` | nothing by itself: it is named, with how to revoke it again |
+
+- It runs in the five-minute check, when the menu opens, in `darban repair-crl` (`crl.fix` of the interface), and at the end of a restore, which says
+  how many profiles no longer connect. It runs under the CA lock, and a second run changes nothing.
+- A database that cannot be read, is empty, or does not have the server's own certificate says nothing: no user changes.
+- `ca.seen` in the store is the mark of the database the users were last put right by, a SHA-256. While it is the same, the
+  menu and the five-minute check read no user's file, and the check takes no lock. The mark is written last, so a run that stopped half way is run again. It is in no backup, and
+  counts for nothing while the index of the profiles is not there, as after a restore.
+- The menu and the five-minute check do not wait for the CA lock: while something else holds it, the next check does it.
+  Only a store that is not there yet is waited for. While a restore is
+  unfinished, the check leaves it to the end of the restore.
+- Removing a profile the CA has revoked already only hides it.
+- A restore refuses a backup that does not know a revocation the CA in use has. It cannot know one when this server has another CA by then, or
+  when neither its database nor its CRL can be read. The users kept here may know it all the same: that is the last row of the table.
+- An `unlisted` profile cannot be revoked. When its record names another CA than this one, it cannot connect, and removing
+  it hides it. Otherwise it may be a certificate of this CA that the database lost, and in no CRL. Removing it then puts it on
+  `darban-denied` for as long as the CA does not have it as revoked, and it is not removed while the connection events are
+  off. While the database cannot be read, what the list refuses of the revoked and removed profiles stays.
+- An `unlisted` profile counts as an active one until it is removed.
 
 ## Backup
 
@@ -215,7 +256,7 @@ Each user's file and the plans are members of the backup's closed list, as `user
 the index is not, since the core makes it again. The manifest records the version in `stores.users`, and a check
 refuses an archive where the two do not agree, or whose users do not read. A restore treats them as the records of
 the clients: a user this server has stays, and one only the backup has comes back, under the store's lock; a
-rollback removes those it added. Then the index goes, so the menu makes it again, and makes the restored clients no
-user holds users.
+rollback removes those it added. Then the index goes, and at the end of the restore it is made again and the users are
+made to [follow the restored CA](#the-users-follow-the-ca).
 
 Removing the server removes the store with the CA.
