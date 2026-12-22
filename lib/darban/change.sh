@@ -30,8 +30,8 @@ files, given once in the menu) or self (self-signed); it takes no path, and noth
 what changes and is good for 10 minutes; apply puts it in place, and without confirm within 120 seconds the change is
 rolled back. certs says which of the four can be chosen now.
 set changes the settings that apply at once, with no plan: download_ssh_host, download_ssh_port, download_ssh_user,
-client_days (0 for the default), link_hours, update_check, countries, country_direct, blocked_addresses, dns_server,
-dns_upstream, dns_tls, dns_force, dns_dnssec, name_lists, names_block and names_allow. A list is its items separated
+client_days (0 for the default), link_hours, user_ending_days (1 to 30: from how many days before their end a user
+needs attention), update_check, countries, country_direct, blocked_addresses, dns_server, dns_upstream, dns_tls, dns_force, dns_dnssec, name_lists, names_block and names_allow. A list is its items separated
 by spaces; an empty one is none.
 Exit status: 0 done, 1 failed, 2 usage, 3 done in part: the record "partial" says what is left.
 EOF2
@@ -1229,6 +1229,13 @@ settings_set_client_days() {
 settings_set_link_hours() {
     if [[ $1 =~ ^[0-9]{1,2}$ && $((10#$1)) == "$(link_hours)" ]]; then settings_same link_hours "$(link_hours)"; return 0; fi
     act_set_link_hours "$1"
+}
+settings_set_user_ending_days() {
+    local value=${1:-3}
+    if [[ $value =~ ^[0-9]{1,2}$ && $((10#$value)) == "$(user_ending_days)" ]]; then
+        settings_same user_ending_days "$(user_ending_days)"; return 0
+    fi
+    act_set_user_ending_days "$value"
 }
 settings_set_update_check() {
     case $1 in yes|no) ;; *) warn 'update_check is yes or no.'; return "$ACT_INVALID" ;; esac

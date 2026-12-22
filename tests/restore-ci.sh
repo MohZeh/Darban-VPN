@@ -51,6 +51,8 @@ printf '4\nb1\nb1\n0\n' | darban >/dev/null
 # A TCP MSS set in Settings > Advanced goes into the backup with the tool's settings.
 printf '7\n6\n9\n1400\n0\n0\n0\n' | darban >/dev/null
 grep -qx 'TCP_MSS=1400' /etc/darban/config
+darban settings set user_ending_days=7 >/dev/null
+grep -qx 'USER_ENDING_DAYS=7' /etc/darban/config
 # T1 (#116): the server listens on UDP and TCP when the backup is made, so the restore on a new server below brings
 # both back. a1's profile, pointed at the TCP port, proves the TCP listener after it.
 printf '7\n2\n3\n4443\n2\n0\n0\n0\n' | darban >"$LOG/both.log" 2>&1
@@ -243,6 +245,7 @@ connect "$LOG/a1-tcp.ovpn" "$LOG/a1-tcp-after.log"; disconnect
 grep -q 'TCP connection established' "$LOG/a1-tcp-after.log"
 echo 'PASS: a backup of a server with UDP and TCP comes back with both, and a client connects over TCP.'
 grep -qx 'TCP_MSS=1400' /etc/darban/config
+grep -qx 'USER_ENDING_DAYS=7' /etc/darban/config
 [[ $(grep -c -F 'tcp option maxseg size > 1400 tcp option maxseg size set 1400' /etc/darban/nat.nft) == 4 ]]
 nft list chain ip darban forward | grep 'maxseg size set 1400' >/dev/null
 darban status >"$LOG/mss-status.log" 2>&1 || true

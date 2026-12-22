@@ -36,6 +36,8 @@ type Engine interface {
 	// End ends the connection id. One that is not there is ErrNoConn; ErrNoAnswer means it may have ended. Any other
 	// error means nothing was ended.
 	End(id string) error
+	// Nets are the VPN networks it gives its clients addresses from; none when it has none that can be counted.
+	Nets() ([]Net, error)
 }
 
 // ErrNoConn is a connection the engine does not have (now).

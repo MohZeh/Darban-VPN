@@ -51,11 +51,14 @@ crl_readable_by_openvpn() {
 }
 link_service_health() {
     # Only while a link is open does the service run; then its HTTPS answer is checked, not only its files.
+    # HEALTH_LINKS says the same in one word, for act_status_records.
     local port want
+    HEALTH_LINKS=idle
     if ! systemctl is-active --quiet darban-links.service 2>/dev/null; then
         check info 'No link is open, so the link service is not running'
         return 0
     fi
+    HEALTH_LINKS=failing
     port=$(awk -F= '$1 == "LINK_PORT" {print $2; exit}' "$LINK_ENV" 2>/dev/null)
     if ! cert_key_matches "$LINK_CERT" "$LINK_KEY"; then
         check bad "The link certificate and its key do not belong together, so a link may not open $S_ARROW Settings $S_CRUMB 5"
@@ -63,6 +66,7 @@ link_service_health() {
     fi
     want=$(cert_fingerprint "$LINK_CERT")
     if [[ -n $want && $(served_link_cert_fingerprint) == "$want" ]]; then
+        HEALTH_LINKS=running
         check ok "The link service answers over HTTPS${port:+ on TCP $port} with the link certificate"
     else
         check bad "The link service does not answer over HTTPS with the link certificate, so open links may not open $S_ARROW sudo systemctl restart darban-links.service"
@@ -233,6 +237,7 @@ act_health() {
     if [[ -n $version ]]; then check info "$version"; else check warn 'openvpn binary not found in PATH'; fi
     state=$(systemctl is-active "$DARBAN_UNIT" 2>/dev/null || true)
     enabled=$(systemctl is-enabled "$DARBAN_UNIT" 2>/dev/null || true)
+    if [[ $state == active ]]; then HEALTH_ENGINE=yes; else HEALTH_ENGINE=no; fi
     if [[ $state == active ]]; then check ok "Service active (start at boot: ${enabled:-unknown})"; else check bad "Service ${state:-unknown} ($DARBAN_UNIT)"; fi
     if listeners=$(server_listeners); then
         while read -r proto port; do
@@ -396,6 +401,8 @@ act_status_records() {
     # network <A.B.C.0/24> <clients connected now, or - when the server cannot say>. Its text goes nowhere. Returns what
     # act_health returns: 0 when no check is bad. No network record when server.conf names no single /24. While a restore is
     # unfinished: restore <its ID> <open|committed|undoing, restore_state> <when its backup was made, 0 when not known>.
+    # And what the checks found, for a program: engine <name> <yes|no, whether its service runs>, and links <idle|running|
+    # failing>, the link service.
     local rc=0 net rows count=- id
     act_health >/dev/null || rc=$?
     net=$(darban_conf_net 2>/dev/null) || net=''
@@ -405,6 +412,8 @@ act_status_records() {
         fi
         record network "$net/24" "$count"
     fi
+    record engine openvpn "$HEALTH_ENGINE"
+    record links "$HEALTH_LINKS"
     id=$(journal_value id) || id=''
     if [[ $id =~ ^[0-9A-Za-z]{1,40}$ ]]; then record restore "$id" "$(restore_state)" "$(restore_epoch "$(journal_value created)")"; fi
     return "$rc"

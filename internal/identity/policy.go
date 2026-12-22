@@ -312,6 +312,8 @@ var built = map[string]bool{
 	"programs.list": true, "programs.get": true, "programs.add": true, "programs.set_access": true,
 	"programs.new_key": true, "programs.disable": true, "programs.enable": true, "programs.remove": true,
 	"users.assign": true,
+	// G22: the overview.
+	"overview.addresses": true, "overview.attention": true, "overview.health": true,
 }
 
 var byName = func() map[string]*verb {

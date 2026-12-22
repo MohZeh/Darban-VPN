@@ -16,12 +16,28 @@
     "request_id": "r-overview.health",
     "status": "ok",
     "result": {
-      "state": "ok",
-      "openvpn": true,
-      "link_service": true,
+      "state": "warn",
+      "problems": [
+        {
+          "code": "certificates",
+          "level": "warn"
+        }
+      ],
+      "engines": [
+        {
+          "engine": "openvpn",
+          "running": true
+        }
+      ],
+      "networks": [
+        {
+          "engine": "openvpn",
+          "cidr": "10.8.0.0/24",
+          "free": 244
+        }
+      ],
       "sessions": 9,
-      "free_addresses": 231,
-      "problems": []
+      "link_service": "idle"
     }
   }
 }

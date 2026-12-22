@@ -135,7 +135,7 @@ func TestExpiring(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
-	records := "check\tOpenVPN\tok\tService active\ncheck\tCertificates\twarn\tServer certificate valid until soon\ncheck\tOpenVPN\tinfo\tDCO kernel module: not loaded\nnetwork\t10.8.0.0/24\t3\n"
+	records := "check\tOpenVPN\tok\tService active\ncheck\tCertificates\twarn\tServer certificate valid until soon\ncheck\tOpenVPN\tinfo\tDCO kernel module: not loaded\nnetwork\t10.8.0.0/24\t3\nengine\topenvpn\tyes\nlinks\tidle\n"
 	var out bytes.Buffer
 	if err := Status(strings.NewReader(records), &out, now); err != nil {
 		t.Fatal(err)
@@ -149,6 +149,9 @@ func TestStatus(t *testing.T) {
 	if doc.Version != 1 || doc.Kind != "status" || !doc.Ok || doc.Counts != (StatusCounts{Ok: 1, Warn: 1, Info: 1}) || len(doc.Checks) != 3 ||
 		doc.Network == nil || doc.Network.CIDR != "10.8.0.0/24" || doc.Network.PoolSize != 253 || *doc.Network.Connected != 3 || *doc.Network.Free != 250 {
 		t.Errorf("the document: %+v", doc)
+	}
+	if len(doc.Engines) != 1 || doc.Engines[0] != (Engine{Engine: "openvpn", Running: true}) || doc.LinkService != "idle" {
+		t.Errorf("the engines and the link service: %+v, %q", doc.Engines, doc.LinkService)
 	}
 	// A server that cannot say who is connected has no number of free addresses; a bad check is not ok.
 	out.Reset()
@@ -177,7 +180,8 @@ func TestStatus(t *testing.T) {
 	if !strings.Contains(out.String(), `"restore":{"id":"2026121608000012345","state":"open","created":1796000000}`) {
 		t.Errorf("an unfinished restore: %s", out.String())
 	}
-	for _, bad := range []string{"restore\tx\tstaged\t0\n", "restore\tx\topen\tnow\n", "restore\tx\topen\n", "check\tA\tfine\tx\n", "check\tA\tok\n", "volume\t1\n", "network\t10.8.0.0/24\tmany\n"} {
+	for _, bad := range []string{"restore\tx\tstaged\t0\n", "restore\tx\topen\tnow\n", "restore\tx\topen\n", "check\tA\tfine\tx\n", "check\tA\tok\n", "volume\t1\n", "network\t10.8.0.0/24\tmany\n",
+		"engine\topenvpn\tmaybe\n", "engine\topenvpn\n", "links\tgone\n"} {
 		out.Reset()
 		if err := Status(strings.NewReader(bad), &out, now); err == nil || out.Len() != 0 {
 			t.Errorf("%q: %v %q", bad, err, out.String())

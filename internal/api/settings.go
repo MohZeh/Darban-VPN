@@ -328,27 +328,36 @@ func settingsPending(s *Service, c *Call) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	records, err := h.ask("settings", "pending")
+	p, err := h.pending()
 	if err != nil {
 		return Outcome{}, err
 	}
-	out := v1.SettingsPending{}
+	return Outcome{Result: &v1.SettingsPending{Pending: p}}, nil
+}
+
+// pending is the change of settings that waits for its confirmation, from darban settings pending; nil when none does.
+func (h *Host) pending() (*v1.Pending, error) {
+	records, err := h.ask("settings", "pending")
+	if err != nil {
+		return nil, err
+	}
+	var out *v1.Pending
 	for _, r := range records {
 		if r.Kind != "waiting" {
 			continue
 		}
 		p := v1.Pending{Plan: field(r, "plan"), Changes: changes(records), LinksMove: field(r, "links_move") == "true"}
 		if p.Deadline, err = number(field(r, "deadline")); err != nil {
-			return Outcome{}, err
+			return nil, err
 		}
 		left, err := number(field(r, "left"))
 		if err != nil {
-			return Outcome{}, err
+			return nil, err
 		}
 		p.Left = int(left)
-		out.Pending = &p
+		out = &p
 	}
-	return Outcome{Result: &out}, nil
+	return out, nil
 }
 
 // dnsLists is the verb dns.lists: each name list, its size and its last refresh.

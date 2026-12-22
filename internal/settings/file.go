@@ -94,6 +94,18 @@ func readSmall(path string) (string, error) {
 	return string(data), nil
 }
 
+// UserEndingDays is from how many days before their end a user needs attention, by the settings cfg (Config): the default
+// when it is not set, or when cfg is nil because the file could not be read.
+func UserEndingDays(cfg map[string]string) int {
+	k, _ := Find("user_ending_days")
+	value := cfg[k.File]
+	if value == "" || k.Check(value) != nil {
+		value = k.Default
+	}
+	days, _ := strconv.Atoi(value)
+	return days
+}
+
 // Config is the settings file as load_config reads it: each key of the schema its value, a value the schema
 // refuses its default, the names from before other countries came read as the new ones. A file that is not there
 // gives every default.

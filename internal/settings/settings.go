@@ -178,6 +178,7 @@ var Keys = []*Key{
 	{Name: "download_ssh_user", File: "DOWNLOAD_SSH_USER", Kind: KindText, Pattern: `^[a-z_][a-z0-9_-]{0,31}$`, Default: "root", Group: v1.GroupAtOnce, Scope: ScopeNode},
 	{Name: "client_days", File: "CLIENT_CERT_DAYS", Kind: KindNumber, Min: 1, Max: 3650, Empty: true, Group: v1.GroupAtOnce, Scope: ScopeGlobal},
 	{Name: "link_hours", File: "LINK_HOURS", Kind: KindNumber, Min: 1, Max: 72, Empty: true, Default: "24", Group: v1.GroupAtOnce, Scope: ScopeGlobal},
+	{Name: "user_ending_days", File: "USER_ENDING_DAYS", Kind: KindNumber, Min: 1, Max: 30, Empty: true, Default: "3", Group: v1.GroupAtOnce, Scope: ScopeGlobal},
 	{Name: "link_port", File: "LINK_PORT", Kind: KindNumber, Min: 1, Max: 65535, Empty: true, Group: v1.GroupConfirm, Scope: ScopeNode},
 	// Where the certificate of the link page comes from. It never takes a path, so no person can make root open
 	// a file of their choice: "own" is the files the owner gave once in the menu, over SSH.

@@ -394,25 +394,9 @@ func issuedBy(c *x509.Certificate, caFile string, now int64, noCheckTime bool) b
 }
 
 func crl(w *records.Writer, o options) error {
-	data, err := readFile(o.file, maxCRL, nil)
+	list, err := readCRL(o.file)
 	if err != nil {
 		return err
-	}
-	var der []byte
-	rest := data
-	for der == nil {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			return fmt.Errorf("%s: it holds no CRL", o.file)
-		}
-		if block.Type == "X509 CRL" {
-			der = block.Bytes
-		}
-	}
-	list, err := parseCRL(der)
-	if err != nil {
-		return fmt.Errorf("%s: the CRL does not parse: %v", o.file, err)
 	}
 	next := "-"
 	if !list.next.IsZero() {

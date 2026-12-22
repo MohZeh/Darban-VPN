@@ -617,14 +617,18 @@ type UserUsage struct {
 	Days        []UsageDay `json:"days"`
 }
 
-// Address states of the VPN network's map.
+// The states of an address in overview.addresses. A state that a program does not know is of an address that is not free.
 const (
-	AddressFree      = "free"
-	AddressAssigned  = "assigned"
+	// AddressFree: no connection holds it now.
+	AddressFree = "free"
+	// AddressConnected: a connection holds it now.
 	AddressConnected = "connected"
+	// AddressServer: it is the server's own in this network.
+	AddressServer = "server"
 )
 
-// Address is one address of the VPN network.
+// Address is one address of a VPN network. User and Profile are those of the connection that holds it; User is left out
+// when no user holds the profile, or that user's file cannot be read.
 type Address struct {
 	Address string `json:"address"`
 	State   string `json:"state"`
@@ -632,45 +636,135 @@ type Address struct {
 	Profile string `json:"profile,omitempty"`
 }
 
-// Addresses is overview.addresses's result: the map of the VPN network, and how many are free.
-type Addresses struct {
+// NetworkAddresses is the map of one VPN network, of one engine. Size is how many addresses its clients can have, and Free
+// how many of those no connection holds. Addresses, in their order, are the server's own and those of the clients; an
+// address that a client can have and that is not in the list is free, so a network too large to list gives only the others.
+// When the engine cannot say who is connected, Free is null and Addresses is empty: nothing is known of any address then.
+type NetworkAddresses struct {
+	Engine    string    `json:"engine"`
 	CIDR      string    `json:"cidr"`
-	Free      int       `json:"free"`
+	Size      int       `json:"size"`
+	Free      *int      `json:"free"`
 	Addresses []Address `json:"addresses"`
 }
 
-// Attention kinds.
+// Addresses is overview.addresses's result: each VPN network. An engine without a network that can be counted, as OpenVPN
+// when server.conf names no single /24, has none here.
+type Addresses struct {
+	Networks []NetworkAddresses `json:"networks"`
+}
+
+// The kinds of an attention item, with what Object, Name and Time are. A program skips a kind it does not know.
 const (
-	AttentionUserExpiring    = "user_expiring"
-	AttentionUserVolume      = "user_volume"
+	// AttentionUserExpiring: an active user whose days end within the setting user_ending_days (1 to 30, 3 when not set), or
+	// have ended. The user's ID, their name, the end.
+	AttentionUserExpiring = "user_expiring"
+	// AttentionUserVolume: a user near their volume limit. Not given yet: it comes with the volume limit (G21).
+	AttentionUserVolume = "user_volume"
+	// AttentionSettingsPending: a change of settings waits for its confirmation. The plan's ID, no name, the deadline.
 	AttentionSettingsPending = "settings_pending"
-	AttentionCRLEnding       = "crl_ending"
-	AttentionCertEnding      = "certificate_ending"
-	AttentionJobFailed       = "job_failed"
-	AttentionListStale       = "list_stale"
-	AttentionFirstPassword   = "first_password"
+	// AttentionCRLEnding: the published CRL has less than 7 days left; after it every connection is refused. No object, no
+	// name, the end.
+	AttentionCRLEnding = "crl_ending"
+	// AttentionCertEnding: a certificate of the server is near its end. One of the Certificate values, no name, the end.
+	AttentionCertEnding = "certificate_ending"
+	// AttentionJobFailed: the last job of its kind that ended failed, was interrupted, or did only a part, and none
+	// succeeded after it. The job's ID, its kind, when it ended.
+	AttentionJobFailed = "job_failed"
+	// AttentionListStale: a list in use is not refreshed: one of names for more than 14 days, one of a country for more than
+	// 7. The ID of the list in dns.lists, or the two letters of the country; no name; the day of the last refresh, which is
+	// left out for a list that was never there.
+	AttentionListStale = "list_stale"
 )
 
-// AttentionItem is one entry of "needs attention": its kind, the object it is about, and when, in seconds since the
-// epoch (an end, a failure, a last refresh).
+// The certificates of AttentionCertEnding: the CA and the server's certificate, within 30 days, and the certificate of the
+// links, when a third of its life or less is left and it was not made on this server itself.
+const (
+	CertificateCA     = "ca"
+	CertificateServer = "server"
+	CertificateLinks  = "links"
+)
+
+// AttentionMax is the most items overview.attention gives.
+const AttentionMax = 100
+
+// AttentionItem is one entry of "needs attention": its kind, the object it is about and what a person calls it, and when,
+// in seconds since the epoch. Ended says that what Time is the end of has ended. It never holds a path, the address of a
+// client or a secret.
 type AttentionItem struct {
 	Kind   string `json:"kind"`
 	Object string `json:"object,omitempty"`
+	Name   string `json:"name,omitempty"`
 	Time   int64  `json:"time,omitempty"`
+	Ended  bool   `json:"ended,omitempty"`
 }
 
-// Attention is overview.attention's result.
+// Attention is overview.attention's result: the most urgent first, at most AttentionMax. More is how many are left out.
+// Unread are the kinds of which something could not be read, sorted: an item of such a kind may be missing.
 type Attention struct {
-	Items []AttentionItem `json:"items"`
+	Items  []AttentionItem `json:"items"`
+	More   int             `json:"more"`
+	Unread []string        `json:"unread"`
 }
 
-// Health is overview.health's result: the data for one sentence about the server. Problems are codes of the table,
-// or the groups of the checks that are bad.
+// The states of overview.health, those of its worst problem.
+const (
+	HealthOK   = "ok"
+	HealthWarn = "warn"
+	HealthBad  = "bad"
+)
+
+// The codes of a problem of overview.health: the part of the server whose checks are not good. The checks themselves are in
+// status. A program shows a code it does not know as another problem.
+const (
+	ProblemServer       = "server"       // the server is not set up as this tool needs it
+	ProblemEngine       = "engine"       // a VPN engine: its service, its ports, its keys
+	ProblemCertificates = "certificates" // the CA or the server's certificate
+	ProblemCRL          = "crl"          // the CRL, or a revocation that is not finished
+	ProblemNetwork      = "network"      // forwarding, NAT, the firewall, the blocked destinations, DNS
+	ProblemLinks        = "links"        // the link service
+	ProblemEvents       = "events"       // the connection events, and what they enforce
+	ProblemBackup       = "backup"       // the backup of the CA
+	ProblemPrograms     = "programs"     // the way in of programs
+	ProblemProfiles     = "profiles"     // the server's address, and the profiles kept on it
+	ProblemRestore      = "restore"      // a restore stopped half way
+	ProblemOther        = "other"
+)
+
+// HealthProblem is one part of the server that is not well: Level is the worst of its checks, warn or bad.
+type HealthProblem struct {
+	Code  string `json:"code"`
+	Level string `json:"level"`
+}
+
+// EngineHealth is one VPN engine of the server, and whether its service runs.
+type EngineHealth struct {
+	Engine  string `json:"engine"`
+	Running bool   `json:"running"`
+}
+
+// NetworkFree is how many addresses of one VPN network are free: null when the engine cannot say who is connected.
+type NetworkFree struct {
+	Engine string `json:"engine"`
+	CIDR   string `json:"cidr"`
+	Free   *int   `json:"free"`
+}
+
+// The states of the link service. It runs only while a link is open, so idle is no fault.
+const (
+	LinksIdle    = "idle"
+	LinksRunning = "running"
+	LinksFailing = "failing"
+	LinksUnknown = "unknown"
+)
+
+// Health is overview.health's result: the data for one sentence about the server, from the checks of status. Sessions is how
+// many clients are connected, null when an engine cannot say. Problems are the bad ones first.
 type Health struct {
-	State         string   `json:"state"`
-	OpenVPN       bool     `json:"openvpn"`
-	LinkService   bool     `json:"link_service"`
-	Sessions      int      `json:"sessions"`
-	FreeAddresses int      `json:"free_addresses"`
-	Problems      []string `json:"problems"`
+	State       string          `json:"state"`
+	Problems    []HealthProblem `json:"problems"`
+	Engines     []EngineHealth  `json:"engines"`
+	Networks    []NetworkFree   `json:"networks"`
+	Sessions    *int            `json:"sessions"`
+	LinkService string          `json:"link_service"`
 }

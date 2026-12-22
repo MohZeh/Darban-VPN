@@ -22,6 +22,16 @@ type StatusDoc struct {
 	Network *Network `json:"vpn_network"`
 	// Restore is a restore that stopped half way; null when there is none.
 	Restore *Restore `json:"restore"`
+	// Engines are the VPN engines of the server, and whether the service of each runs.
+	Engines []Engine `json:"engines"`
+	// LinkService is idle (no link is open, so it does not run), running, or failing.
+	LinkService string `json:"link_service"`
+}
+
+// Engine is one VPN engine.
+type Engine struct {
+	Engine  string `json:"engine"`
+	Running bool   `json:"running"`
 }
 
 // Restore is an unfinished restore: its ID; its state, open (it can be finished or undone), committed (only finished)
@@ -60,10 +70,12 @@ type Network struct {
 // PoolSize of a /24: 254 hosts, less the server's own address.
 const PoolSize = 253
 
-// Status reads the records of act_health ("check GROUP LEVEL TEXT", "network CIDR CONNECTED|-", and "restore ID STATE
-// CREATED" while one is unfinished) and writes the document. A record it does not know, or that does not fit, fails it, and nothing is written.
+// Status reads the records of act_health ("check GROUP LEVEL TEXT", "network CIDR CONNECTED|-", "engine NAME yes|no",
+// "links idle|running|failing", and "restore ID STATE CREATED" while one is unfinished) and writes the document. A record
+// it does not know, or that does not fit, fails it, and nothing is written.
 func Status(r io.Reader, w io.Writer, now int64) error {
-	doc := StatusDoc{Version: Version, Kind: "status", Generated: now, Checks: []StatusCheck{}}
+	doc := StatusDoc{Version: Version, Kind: "status", Generated: now, Checks: []StatusCheck{},
+		Engines: []Engine{}}
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
 	n := 0
@@ -106,6 +118,10 @@ func Status(r io.Reader, w io.Writer, now int64) error {
 				return fmt.Errorf("record %d: not an unfinished restore", n)
 			}
 			doc.Restore = &Restore{ID: f[1], State: f[2], Created: created}
+		case f[0] == "engine" && len(f) == 3 && f[1] != "" && (f[2] == "yes" || f[2] == "no"):
+			doc.Engines = append(doc.Engines, Engine{Engine: f[1], Running: f[2] == "yes"})
+		case f[0] == "links" && len(f) == 2 && (f[1] == "idle" || f[1] == "running" || f[1] == "failing"):
+			doc.LinkService = f[1]
 		default:
 			return fmt.Errorf("record %d: not a record of the status", n)
 		}
