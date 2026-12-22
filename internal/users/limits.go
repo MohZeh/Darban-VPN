@@ -3,9 +3,13 @@ package users
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 
+	"github.com/MohZeh/Darban-VPN/internal/caindex"
 	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/internal/ledger"
 )
 
 // The duration of a user, enforced (G21, docs/design/users-and-profiles.md): when it starts, when it ends, and who may
@@ -59,11 +63,48 @@ type Limits struct {
 	Waiting []string
 	// Limited is how many users have a duration.
 	Limited int
+	// Damaged are the users whose files cannot be read, by ID, sorted. What the list says of their profiles stays.
+	Damaged []string
+}
+
+// Refusals is what Limits looks at besides the users, to know whom OpenVPN refuses; either may be "".
+type Refusals struct {
+	// List is the file of the connections OpenVPN refuses now, darban-denied. A name of it that no user who can be read
+	// holds stays refused while a user's file cannot be read: it may be a profile of that user, and nobody can tell.
+	List string
+	// PKI is the CA's folder. A profile that was revoked or removed, and whose certificate the CA's database does not have, is
+	// in no CRL, so it is refused by the list, unless it is another CA's.
+	PKI string
+}
+
+// listFirst is the first line of darban-denied, as engine_deny_write (lib/darban/engine.sh) writes it.
+const listFirst = "# darban-denied 1"
+
+// names are the profiles r.List refuses now. One that is not there refuses none.
+func (r Refusals) names() ([]string, error) {
+	if r.List == "" {
+		return nil, nil
+	}
+	data, there, err := ledger.ReadFile(r.List, MaxIndex)
+	if err != nil || !there {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if lines[0] != listFirst {
+		return nil, nil // the script does not read such a list either
+	}
+	var out []string
+	for _, name := range lines[1:] {
+		if ledger.ValidID(name) {
+			out = append(out, name)
+		}
+	}
+	return out, nil
 }
 
 // Limits reads the users as they are, under the store's lock, and writes nothing; like Servable, it checks nothing of
-// who asks. A user whose file cannot be read is in none of it.
-func (s *Store) Limits() (Limits, error) {
+// who asks. A user whose file cannot be read is named in Damaged, and holds nobody else up.
+func (s *Store) Limits(r Refusals) (Limits, error) {
 	var out Limits
 	unlock, err := lock(s.lockPath())
 	if err != nil {
@@ -74,10 +115,16 @@ func (s *Store) Limits() (Limits, error) {
 	if err != nil || !made {
 		return out, err
 	}
-	all, _, err := s.all()
+	all, damaged, err := s.all()
 	if err != nil {
 		return out, err
 	}
+	out.Damaged = damaged
+	left, err := s.refusedStill(all, len(damaged) > 0, r)
+	if err != nil {
+		return out, err
+	}
+	out.Denied = left
 	now := s.now()
 	for _, u := range all {
 		if u.Duration > 0 {
@@ -105,14 +152,65 @@ func (s *Store) Limits() (Limits, error) {
 		}
 	}
 	sort.Strings(out.Denied)
+	out.Denied = slices.Compact(out.Denied)
 	sort.Strings(out.Waiting)
+	return out, nil
+}
+
+// refusedStill are the profiles refused for another reason than the state of a user who can be read (Refusals).
+func (s *Store) refusedStill(all []*User, damaged bool, r Refusals) ([]string, error) {
+	var out, ended []string
+	held := map[string]bool{}
+	caID := ""
+	if r.PKI != "" {
+		caID = caIDOf(r.PKI)
+	}
+	for _, u := range all {
+		for i := range u.Profiles {
+			p := &u.Profiles[i]
+			held[p.ID] = true
+			if p.Status != ProfileActive && r.PKI != "" && !p.foreign(caID) {
+				ended = append(ended, p.ID)
+			}
+		}
+	}
+	known := true
+	if len(ended) > 0 {
+		listed := map[string]bool{}
+		idx, err := caindex.Read(r.PKI)
+		// An empty database is one that was lost. Without it nobody can tell what the CRL refuses: what the list refuses now
+		// stays, and nothing is added.
+		known = err == nil && len(idx.Rows) > 0
+		if known {
+			for _, row := range idx.Rows {
+				listed[row.CN] = true
+			}
+			for _, cn := range ended {
+				if !listed[cn] {
+					out = append(out, cn)
+				}
+			}
+		}
+	}
+	if known && !damaged {
+		return out, nil
+	}
+	now, err := r.names()
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range now {
+		if damaged && !held[name] || !known && slices.Contains(ended, name) {
+			out = append(out, name)
+		}
+	}
 	return out, nil
 }
 
 // Denied lists the profiles that may not connect now, because their user is suspended or their time is up: the active
 // ones, sorted. The connection script reads them from a file that darban writes from this list.
 func (s *Store) Denied() ([]string, error) {
-	l, err := s.Limits()
+	l, err := s.Limits(Refusals{})
 	return l.Denied, err
 }
 

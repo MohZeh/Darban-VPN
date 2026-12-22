@@ -287,8 +287,9 @@ main() {
         restore) run_action scr_restore "${RESTORE_ARGS[@]}"; exit "$ACTION_RC" ;;
     esac
     if [[ -n $SERVER_PROBLEM ]]; then recovery_menu; fi
-    # The clients become users with one profile each, once, and again after a restore (internal/users).
-    users_ready || true
+    # The users follow the CA: each client becomes a user with one profile, once, and what changed in the CA since then is
+    # put right (internal/users).
+    users_follow_ca || true
     main_menu
 }
 main "$@"

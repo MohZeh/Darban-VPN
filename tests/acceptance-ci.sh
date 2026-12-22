@@ -898,6 +898,36 @@ if [[ $PART == 1 ]]; then
     disconnect
     echo 'PASS: users.suspend through the socket ends the real session and refuses the profile, and users.resume lets the same file in.'
 
+    # The management interface serves one program at a time. While another holds it, a suspension cannot end the session;
+    # the next five-minute check does.
+    connect "$LOG/api-suspend.ovpn" "$LOG/api-suspend-4.log" || { echo 'FAIL: the profile does not connect again.'; tail -n 30 "$LOG/api-suspend-4.log"; exit 1; }
+    s_socket=$(awk '$1 == "management" && $3 == "unix" {print $2}' "$CONF")
+    [[ -S $s_socket ]] || { echo "FAIL: no management socket: $s_socket"; exit 1; }
+    python3 -c 'import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(100); open(sys.argv[2], "w").close(); time.sleep(120)' "$s_socket" "$LOG/mgmt-held" &
+    s_holder=$!
+    for _ in $(seq 1 40); do [[ ! -e $LOG/mgmt-held ]] || break; sleep 0.25; done
+    [[ -e $LOG/mgmt-held ]] || { echo 'FAIL: the management socket could not be held.'; exit 1; }
+    out=$(darban user suspend "$s_user" --json) || { echo "FAIL: the suspension failed: $out"; exit 1; }
+    kill "$s_holder"; wait "$s_holder" 2>/dev/null || true
+    grep -q '"open_session"' <<<"$out" || { echo "FAIL: the suspension does not say that the session is open: $out"; exit 1; }
+    darban sweep
+    for _ in $(seq 1 10); do s_open || break; sleep 0.5; done
+    if s_open; then echo 'FAIL: the five-minute check leaves the session of a suspended user open.'; darban connected; exit 1; fi
+    disconnect
+    echo 'PASS: a session that a suspension could not end is ended by the next five-minute check.'
+
+    # A certificate whose user could not be made gets one when the menu opens.
+    rc=0
+    out=$(DARBAN_TEST_FAIL=users_create darban user create nouser --json) || rc=$?
+    [[ $rc == 3 ]] || { echo "FAIL: a user that was not made is not partial: $rc $out"; exit 1; }
+    s_users() { "$CORE" users list --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --search nouser | grep -c '^user' || true; }
+    [[ $(s_users) == 0 ]] || { echo 'FAIL: the user was made after all.'; exit 1; }
+    printf '0\n' | darban >/dev/null
+    [[ $(s_users) == 1 ]] || { echo 'FAIL: the menu did not make a user for a valid certificate.'; exit 1; }
+    darban profile revoke "$(cn_of nouser)" --yes >/dev/null
+    echo 'PASS: a valid certificate without a user gets one when the menu opens.'
+
     # TCP MSS is a setting of group 3 that restarts nothing: planned, applied, waiting, confirmed.
     s_mss() { grep -c -F "tcp option maxseg size > $1 tcp option maxseg size set $1" /etc/darban/nat.nft || true; }
     s_change() {

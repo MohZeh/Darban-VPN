@@ -107,7 +107,7 @@ With connection events, OpenVPN tells this tool when a client connects and when 
 - **The script.** OpenVPN runs `/usr/local/libexec/darban-ovpn-event` as `nobody` at each connection and at the end of each session. It writes one line into a queue, and never holds up a connection, even when the queue is missing or full. It refuses only the profiles of a user who is suspended or whose time is up.
 - **The lines.** The install adds three lines to `server.conf`: `script-security 2`, and `client-connect` and `client-disconnect` with that script. Adding them restarts OpenVPN once, and if OpenVPN does not come back, the previous file is restored.
 - **The queue.** `/run/darban-events` is a tmpfs of its own, of 2 MB, so a full queue never fills `/run`. Its path unit starts `darban events` as root, which checks each line and applies it. A malformed line is set aside in `bad/`, with its reason; one that cannot be applied now waits and is tried again, at the latest by the next five-minute check.
-- **The five-minute check.** `darban-sweep.timer` runs `darban sweep` a minute after boot and every five minutes: it applies what is left, ends expired links and files kept on the server, and ends the link or file of a client that is connected although no event said so. It also begins the days of a user who waits for the first connection and is connected, and refuses and disconnects a user whose time is up.
+- **The five-minute check.** `darban-sweep.timer` runs `darban sweep` a minute after boot and every five minutes: it applies what is left, ends expired links and files kept on the server, and ends the link or file of a client that is connected although no event said so. It also begins the days of a user who waits for the first connection and is connected, and refuses and disconnects a user whose time is up. It ends the open connection of a suspended user too, when that could not be done at the moment of the suspension.
 - **The timer for kept files.** `darban-expire.timer` runs the same check when the next file kept on the server is due, so a file goes at its time within a few seconds as a rule. The tool sets it again after each file it makes or deletes. It does not survive a reboot, and if it cannot be set the five-minute check deletes the file, at most five minutes late; **Diagnostics** then warn.
 - **Which share.** When a profile names its share, OpenVPN passes the name to the script, and a connection ends only that share; another copy of the same client leaves it. Profiles do not name it yet: whether every OpenVPN Connect imports such a profile is still being tested. `SHARE_ID_IN_PROFILE=yes` in `/etc/darban/config` turns it on, for that test only. The name can only narrow what a connection ends; it never lets anyone in.
 
@@ -283,6 +283,8 @@ If a certificate is revoked in the CA but the CRL is not published, **that clien
 
 The repair finds what is left by the certificate inside each file, not by the name: an open link, the profile kept on the server, and the copy made for the SSH user. Only those that hold a revoked certificate are deleted, so the links and files of a client created again with the same name stay. A link or file whose certificate cannot be identified, for example a damaged one or one from another CA, is not deleted. The diagnostics name it, a new client with that name cannot be created, and you can delete it yourself in **Links and files**.
 
+The same repair puts the list of users right: the CA is what counts. A valid certificate without a user gets one, and a profile the CA has revoked is recorded as revoked. The menu does this too when it opens. Neither ever changes the CA, and when the CA index or the file of a user cannot be read, no user is changed.
+
 ### Restoring an old backup of the CA
 
 Restoring an older `index.txt` could make revoked clients valid again. The tool treats this as an error and refuses to publish a CRL that drops an unexpired revoked certificate, even in the timer and in repair. **Restore the current `index.txt`.** Only if you really want the revocation undone:
@@ -377,6 +379,10 @@ On a new server, with another CA, or where the index of the same CA cannot be re
 ```bash
 sudo darban restore --acknowledge
 ```
+
+<a id="users-after-a-restore"></a>
+
+**Users after a restore.** The users of this server stay, and those of the backup come back. Then the list is put right by the restored CA. A user of this server whose certificate came from another CA can no longer connect: the restore says how many such profiles there are, **Diagnostics** name them, and the menu marks them `unlisted`. They are never removed by themselves. Remove the ones you do not want in **2 Users and profiles**, or with `sudo darban profile remove ID --yes`. When the tool cannot tell which CA a certificate came from, it says that the profile may still connect; once you remove it, OpenVPN refuses it. That needs [connection events](#connection-events).
 
 **What the end of a restore checks:** that OpenVPN is really running, each of its ports is open, and the blocklist and **Diagnostics** are healthy. It does not connect a client.
 

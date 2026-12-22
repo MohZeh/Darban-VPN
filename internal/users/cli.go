@@ -20,7 +20,16 @@ darban-core users COMMAND --dir DIR --identity FILE [options]: the users, their 
 this server. DIR is the users' folder, FILE the identity directory. "-" stands for an empty field.
   migrate --pki DIR --ledger DIR --server-serial HEX
            makes each client of the CA that no user holds a user with one profile; prints "made" when it made the
-           store, then "adopted PROFILE USER", "revoked PROFILE" and "damaged CLIENT" for each
+           store, then "adopted PROFILE USER", "revoked PROFILE", "damaged CLIENT" and "unlisted PROFILE USER
+           foreign|unsure" for each, as ca-check has it. Run again, it makes the users follow the CA: a valid certificate
+           without a user gets one, and a profile the CA has revoked is recorded as revoked. The caller holds the CA lock
+  ca-seen --pki DIR --server-serial HEX
+           prints "same" when the CA's database is the one the last migrate went by, else "changed"; reads no user
+  ca-check --pki DIR --server-serial HEX [--id USER]
+           where the users, or one user, are not what the CA says; writes nothing. Prints "missing CLIENT" for a valid
+           certificate no user holds, "revoked PROFILE USER" for an active profile the CA has revoked, and "unlisted PROFILE
+           USER foreign|unsure" for one the CA's database does not have: foreign when its record names another CA, so it
+           cannot connect, unsure when it may
   merge-check --backup DIR
            prints "clash PROFILE USER OTHER" for each profile that a restore of the users in DIR would leave held by
            two users: USER holds it here (or came first in DIR), OTHER is the user of DIR that holds it too. Writes nothing
@@ -79,10 +88,13 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
   profile-remove [--id USER] --profile CN
   suspend --id USER, resume --id USER
            each prints "user ID VERSION"; a user's change of status is the same again, and changes nothing
-  denied   one "denied CN" for each active profile of a user who is suspended or whose time is up: what the connection
-           script refuses; then "ended USER ENDS" and "over CN USER" for each user whose time is up and each of their
+  denied [--list FILE] [--pki DIR]
+           one "denied CN" for each active profile of a user who is suspended or whose time is up: what the connection
+           script refuses, and with --pki also for each profile that was revoked or removed and that the CA's database
+           does not have, unless it is another CA's; then "ended USER ENDS" and "over CN USER" for each user whose time is up and each of their
            active profiles, "waiting CN" for each active profile of a user whose days wait for the first connection, and
-           "limited N", how many users have a duration
+           "limited N", how many users have a duration, and "damaged USER" for each user whose file cannot be read. With
+           --list, the names FILE refuses now and no user who can be read holds stay denied while there is such a user
   connected --uptime CS
            reads the connections OpenVPN accepted on standard input, a line "CN CS US" each: the hundredths of a second
            since boot, and the wall clock in microseconds; or "CN" alone for a profile that is connected now. CS is the
@@ -140,6 +152,8 @@ func refusal(err error) bool {
 // commands are the options each command takes besides --dir and --identity: those it needs, then those it may have.
 var commands = map[string][2][]string{
 	"migrate":        {{"pki", "ledger", "server-serial"}, nil},
+	"ca-seen":        {{"pki", "server-serial"}, nil},
+	"ca-check":       {{"pki", "server-serial"}, {"id"}},
 	"merge-check":    {{"backup"}, nil},
 	"list":           {nil, {"search", "status", "program", "page", "per-page", "shares"}},
 	"active":         {{"program"}, nil},
@@ -164,7 +178,7 @@ var commands = map[string][2][]string{
 	"servable":       {{"profile"}, nil},
 	"suspend":        {{"id"}, nil},
 	"resume":         {{"id"}, nil},
-	"denied":         {nil, nil},
+	"denied":         {nil, {"list", "pki"}},
 	"connected":      {{"uptime"}, nil},
 	"plan-list":      {nil, nil},
 	"plan-get":       {{"plan"}, nil},
@@ -175,7 +189,7 @@ var commands = map[string][2][]string{
 
 var optionNames = []string{"dir", "identity", "backup", "pki", "ledger", "server-serial", "search", "status", "page", "per-page",
 	"shares", "id", "name", "plan", "profile", "bytes", "days", "start", "reset", "kind", "profiles",
-	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime"}
+	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime", "list"}
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -255,8 +269,39 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			w.Write("time", u.ID, state, ends)
 		}
 	}
+	unlisted := func(all []Unlisted) {
+		for _, p := range all {
+			kind := "unsure"
+			if p.Foreign {
+				kind = "foreign"
+			}
+			w.Write("unlisted", p.Profile, p.User, kind)
+		}
+	}
 	var err error
 	switch args[0] {
+	case "ca-seen":
+		var same bool
+		if same, err = store.Follows(Sources{PKI: o("pki"), ServerSerial: o("server-serial")}); err != nil {
+			return err
+		}
+		if same {
+			w.Write("same")
+		} else {
+			w.Write("changed")
+		}
+	case "ca-check":
+		var d Differences
+		if d, err = store.Check(Sources{PKI: o("pki"), ServerSerial: o("server-serial")}, o("id")); err != nil {
+			return err
+		}
+		for _, cn := range d.Missing {
+			w.Write("missing", cn)
+		}
+		for _, p := range d.Revoked {
+			w.Write("revoked", p.Profile, p.User)
+		}
+		unlisted(d.Unlisted)
 	case "migrate":
 		var m Migration
 		if m, err = store.Migrate(root, Sources{PKI: o("pki"), Ledger: o("ledger"), ServerSerial: o("server-serial")}); err != nil {
@@ -274,6 +319,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		for _, c := range m.Damaged {
 			w.Write("damaged", c)
 		}
+		unlisted(m.Unlisted)
 	case "merge-check":
 		var clashes []Clash
 		if clashes, err = store.MergeClashes(o("backup")); err != nil {
@@ -494,7 +540,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		err = changedUser(store.Resume(root, o("id")))
 	case "denied":
 		var l Limits
-		if l, err = store.Limits(); err != nil {
+		if l, err = store.Limits(Refusals{List: o("list"), PKI: o("pki")}); err != nil {
 			return err
 		}
 		for _, cn := range l.Denied {
@@ -511,6 +557,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		if l.Limited > 0 {
 			w.Write("limited", strconv.Itoa(l.Limited))
+		}
+		for _, id := range l.Damaged {
+			w.Write("damaged", id)
 		}
 	case "connected":
 		up, convErr := strconv.ParseInt(o("uptime"), 10, 64)

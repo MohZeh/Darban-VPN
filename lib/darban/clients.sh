@@ -474,14 +474,64 @@ act_expiring() {
 # certificate; there is one today, so the CRL and revocation have one too.
 ca_id_tool() { "$DARBAN_CORE" ca id --file "$DARBAN_PKI/ca.crt" 2>/dev/null; }
 # The users and their profiles (internal/users): a client of the menu is a user with one profile, its certificate.
-# Only darban-core users reads and writes them. The store needs a migration while its index of the profiles is not
-# there: before it was ever made, and after a restore.
+# Only darban-core users reads and writes them. The CA is what counts and the users follow it (users_migrate): the menu
+# compares the two when it opens, and so do the repair of the CRL and the end of a restore. The store needs it at once
+# while its index of the profiles is not there: before it was ever made, and after a restore.
 users_core() { "$DARBAN_CORE" users "$@" --dir "$USERS_DIR" --identity "$IDENTITY_FILE"; }
 users_migrate() {
-    # users_migrate: each client of the CA that no user holds becomes a user with one profile, and nothing changes for
-    # its certificate, its file or its record. Safe to run again. Quiet: what it cannot do now, a later run does.
+    # users_migrate: makes the users what the CA says, under the CA lock: a client with a valid certificate that no user
+    # holds becomes a user with one profile, and a profile the CA has revoked is recorded as revoked. Nothing changes in the
+    # CA, nor for a certificate, its file or its record. Safe to run again. Quiet: what it cannot do now, a later run
+    # does, and when the CA or a user cannot be read nothing changes. USERS_FOLLOWED is what darban-core said of it.
+    local out held=$CA_LOCKED rc=0 made revoked
+    USERS_FOLLOWED=''
     [[ -n $SERVER_SERIAL ]] || return 1
-    users_core migrate --pki "$DARBAN_PKI" --ledger "$LEDGER_DIR" --server-serial "$SERVER_SERIAL" >/dev/null 2>&1
+    ca_lock || return 1
+    out=$(users_core migrate --pki "$DARBAN_PKI" --ledger "$LEDGER_DIR" --server-serial "$SERVER_SERIAL" 2>/dev/null) || rc=1
+    if (( ! held )); then ca_unlock; fi
+    if (( rc )); then return 1; fi
+    USERS_FOLLOWED=$out
+    if [[ $out == made* ]]; then return 0; fi
+    made=$(users_followed_count adopted) revoked=$(users_followed_count revoked)
+    if (( made || revoked )); then audit "users follow the CA: $made user(s) made for certificates without one, $revoked profile(s) recorded as revoked"; fi
+}
+users_followed_count() {
+    # users_followed_count <kind> [foreign|unsure] [users]: how many lines of that kind USERS_FOLLOWED has, or how many users
+    # they name.
+    awk -F '\t' -v k="$1" -v how="${2:-}" -v who="${3:-}" '
+        $1 == k && (how == "" || $4 == how) {n++; if (!seen[$3]++) users++}
+        END {print (who == "" ? n : users) + 0}' <<<"$USERS_FOLLOWED"
+}
+users_followed_say() {
+    # users_followed_say: what the last users_migrate changed, and the profiles the CA does not have, for a person.
+    local n
+    n=$(users_followed_count adopted)
+    if (( n )); then ok "$n certificate(s) had no user: each has one now."; fi
+    n=$(users_followed_count revoked)
+    if (( n )); then ok "$n profile(s) are recorded as revoked now, as the CA has them."; fi
+    n=$(users_followed_count unlisted foreign)
+    if (( n )); then
+        warn "$n profile(s) of $(users_followed_count unlisted foreign users) user(s) are from another CA, and no longer connect. They are kept in the lists. To remove one: menu 2, or sudo darban profile remove ID --yes"
+    fi
+    n=$(users_followed_count unlisted unsure)
+    if (( n )); then
+        warn "$n profile(s) of $(users_followed_count unlisted unsure users) user(s) are not in the CA's database, and may still connect. They are kept in the lists. Removing one also makes OpenVPN refuse it: menu 2, or sudo darban profile remove ID --yes"
+    fi
+}
+users_follow_ca() {
+    # users_follow_ca: users_migrate when the menu opens. While the CA's database is the one the users were last put right
+    # by, no user's file is read, so a big server opens its menu as fast as a small one.
+    if [[ -n $SERVER_SERIAL && $(users_core ca-seen --pki "$DARBAN_PKI" --server-serial "$SERVER_SERIAL" 2>/dev/null) == same ]]; then return 0; fi
+    users_migrate
+}
+profile_ca_state() {
+    # profile_ca_state <user> <profile>: what the CA says of an active profile of the user: active, revoked, foreign (its
+    # database does not have it, and it is another CA's) or unsure (it does not have it, and it may still connect). Fails when
+    # it cannot be read.
+    local out
+    [[ -n $SERVER_SERIAL ]] || return 1
+    out=$(users_core ca-check --id "$1" --pki "$DARBAN_PKI" --server-serial "$SERVER_SERIAL" 2>/dev/null) || return 1
+    awk -F '\t' -v p="$2" '$2 == p {s = $1 == "unlisted" ? $4 : $1} END {print s == "" ? "active" : s}' <<<"$out"
 }
 users_ready() { [[ -e $USERS_DIR/profiles.index ]] || users_migrate; }
 profile_servable() {
@@ -575,15 +625,20 @@ act_users_change() {
     users_say_refusal "$out"
     return "$(users_refusal_rc "$out")"
 }
+users_denied() {
+    # users_denied [the list as it was]: who OpenVPN must refuse now. The names refused already are given too: they stay for
+    # a user whose file cannot be read.
+    users_core denied --list "${1:-$DARBAN_DENIED}" --pki "$DARBAN_PKI"
+}
 denied_sync() {
-    # denied_sync: the profiles of the users who are suspended, or whose time is up, are the ones OpenVPN refuses at
+    # denied_sync [the list as it was, when it is not in its place]: the profiles of the users who are suspended, or whose time is up, are the ones OpenVPN refuses at
     # connect: the list is written from the users, whole, so a connection is never judged by a half-written one. Sets
     # LIMITS_NOW to what darban-core users denied says, and LIMITS_READ to 1; when it cannot be read they are "" and 0, which
     # is not the same as nobody. 1: it could not be read or written, and the list stays as it was.
     LIMITS_NOW='' LIMITS_READ=1
     if [[ ! -d $USERS_DIR ]]; then engine_deny_write; return; fi
     # DARBAN_TEST_FAIL=limits_read makes the read fail once.
-    if darban_failpoint limits_read || ! LIMITS_NOW=$(users_core denied 2>/dev/null); then LIMITS_NOW='' LIMITS_READ=0; return 1; fi
+    if darban_failpoint limits_read || ! LIMITS_NOW=$(users_denied "$@" 2>/dev/null); then LIMITS_NOW='' LIMITS_READ=0; return 1; fi
     darban_failpoint denied_sync && return 1
     # shellcheck disable=SC2046 # a profile's ID has no space or glob character
     engine_deny_write $(sed -n 's/^denied\t//p' <<<"$LIMITS_NOW")
@@ -890,13 +945,15 @@ act_client_create() {
         # A profile of an add-on: act_user_addon gives it to the user, with the rest of the add-on, in one write.
         audit "profile issued for an add-on: $name ($id) for user $user"
     elif [[ -n $user ]]; then
-        if users_core profile-add --id "$user" --profile "$id" --ledger "$LEDGER_DIR" --name "$profile" ${PROFILE_CALLER:+--caller "$PROFILE_CALLER"} >/dev/null 2>&1; then
+        # DARBAN_TEST_FAIL=profile_add makes the store refuse once, as a full disk would.
+        if ! darban_failpoint profile_add && users_core profile-add --id "$user" --profile "$id" --ledger "$LEDGER_DIR" --name "$profile" ${PROFILE_CALLER:+--caller "$PROFILE_CALLER"} >/dev/null 2>&1; then
             record member "$user" "$id" added
+            audit "profile added: $name ($id) to user $user"
         else
-            warn "The certificate of $name is issued, but it could not be added to its user. It connects all the same; revoke it from menu 4 if it is not wanted."
+            warn "The certificate of $name is issued, but it could not be added to its user. It connects all the same, and the menu makes it a user of its own the next time it opens. Revoke it from menu 4 if it is not wanted."
+            audit "certificate issued, but not added to user $user: $name ($id)"
             if (( CREATE_USER_STRICT )); then unfinished=1; record partial user "$id" 'the certificate is issued, but it was not added to its user'; fi
         fi
-        audit "profile added: $name ($id) to user $user"
     else
         if users_add_client "$id" "$name" "${CREATE_USER_OPTIONS[@]}"; then
             if [[ -n $USER_MADE ]]; then record user "$USER_MADE" created; fi
@@ -1110,6 +1167,45 @@ act_client_revoke() {
         record partial links "$name" 'it is revoked, but some of its links are still open: sudo darban repair-crl'
         return "$ACT_PARTIAL"
     fi
+}
+act_profile_unlisted_remove() {
+    # act_profile_unlisted_remove <user> <profile>: removes an active profile the CA's database does not have, which so
+    # cannot be revoked, under the CA lock. Another CA's cannot connect. Any other may be a certificate of this CA that the
+    # database lost, as in a restore of an older backup: once it is removed, the list of the refused connections holds it
+    # (darban-core users denied), and its session and links end. So it is not removed while nothing would refuse it.
+    # Records: member <user> <profile> removed, open_session <profile>, and partial connect|links <profile> <detail>.
+    # ACT_CONFLICT: the CA has it after all; ACT_UNAVAILABLE: the connection events are off; ACT_PARTIAL: it is removed, and a
+    # step after that was not done; 1: nothing was changed.
+    local user=$1 profile=$2 state left=0 rc=0
+    ca_lock || return 1
+    state=$(profile_ca_state "$user" "$profile") || { fail 'The CA database or the user could not be read. Nothing was changed.'; return 1; }
+    case $state in
+        foreign) ;;
+        unsure)
+            if ! engine_deny_ready; then
+                warn 'Not removed: the CA does not have this certificate, so it cannot be revoked, and the connection events are off, so OpenVPN would not refuse it. sudo darban status says how to turn them on.'
+                return "$ACT_UNAVAILABLE"
+            fi ;;
+        *) warn 'Not removed: the CA has this certificate now. Try again.'; return "$ACT_CONFLICT" ;;
+    esac
+    act_users_change profile-remove --id "$user" --profile "$profile" || return
+    audit "profile removed that the CA does not have: $profile of user $user"
+    if ! denied_sync; then
+        record partial connect "$profile" 'it is removed, but the list OpenVPN refuses by was not written: the five-minute check writes it'
+        left=1
+    fi
+    if ! remove_links_for "$profile"; then
+        record partial links "$profile" 'it is removed, but some of its links are still open: the five-minute check ends them'
+        left=1
+    fi
+    if [[ -e $OUT_DIR/$profile.ovpn ]]; then kept_file_drop "$profile" 'its profile was removed' || true; fi
+    if [[ $state == unsure ]]; then
+        act_session_end "$profile" || rc=$?
+        if (( rc == ACT_PARTIAL )); then record open_session "$profile"; fi
+    fi
+    ca_unlock
+    if (( left )); then return "$ACT_PARTIAL"; fi
+    return 0
 }
 act_profile_write() {
     # act_profile_write <name> [what the audit log says] [auto|udp|tcp] [copy]: builds the profile of a valid client

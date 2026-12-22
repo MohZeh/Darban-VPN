@@ -178,7 +178,7 @@ func TestAConnectionThatBeginsNothing(t *testing.T) {
 
 func (l *limited) denied(t *testing.T, what string, want bool) Limits {
 	t.Helper()
-	got, err := l.store.Limits()
+	got, err := l.store.Limits(Refusals{})
 	if err != nil {
 		t.Fatal(err)
 	}

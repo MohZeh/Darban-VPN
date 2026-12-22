@@ -3,7 +3,6 @@ package users
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,18 +31,24 @@ type Migration struct {
 	// Damaged are the clients whose records cannot be read: they are left as they are, and become users when Migrate
 	// runs again after they are repaired.
 	Damaged []string
+	// Unlisted are the active profiles the CA's database does not have. They are left as they are.
+	Unlisted []Unlisted
 }
 
-// Migrate makes every client of the CA that no user holds a user with one profile, P1, named as the client was, with
-// the CA of its record and no limits: nothing changes for its certificate or its file. A client whose every
-// certificate is revoked becomes a user with a revoked profile. Profiles whose certificates the CA has revoked since
-// are marked revoked, and the index of the profiles is made again from the users.
+// Migrate makes the users what the CA says (compare). A client of the CA that no user holds becomes a user with one
+// profile, P1, named as the client was, with the CA of its record and no limits: nothing changes for its certificate or
+// its file. The run that makes the store takes every client, so that one whose every certificate is revoked stays listed, as
+// a user with a revoked profile; a later run takes only a client whose certificate is valid now. Profiles whose
+// certificates the CA has revoked since are marked revoked, and the index of the profiles is made again from the users.
+// A profile the CA does not have is named, and kept. The CA itself is only read.
 //
 // The first run makes the store: every user is written in a folder beside it, which is renamed into place only when
 // all of it is written, so a store that is there is a whole one. It is safe to run again: a client a user holds
 // already is not adopted twice. A user's file that cannot be read stops it, since the profiles of that user are not
-// known, and so does a CA database that cannot be read; nothing is written then. A client record is never written.
-// Root only: it is no verb of the machine interface.
+// known, and so does a CA database that cannot be read, or that does not have the server's certificate, as an empty one;
+// nothing is written then. A write that fails half way leaves the rest for the next run: the mark that says the users
+// follow the CA (Follows) is written last. A client record is never written. The caller holds the CA lock, so the database
+// does not change meanwhile. Root only: it is no verb of the machine interface.
 func (s *Store) Migrate(req identity.Request, src Sources) (Migration, error) {
 	var out Migration
 	if req.Channel != identity.Root {
@@ -74,34 +79,40 @@ func (s *Store) Migrate(req identity.Request, src Sources) (Migration, error) {
 			return out, ledger.Damaged(s.userPath(damaged[0]), "the users cannot be made from the clients without it")
 		}
 	}
-	idx, err := caindex.Read(src.PKI)
+	data, err := caindex.Load(src.PKI)
 	if err != nil {
 		return out, err
 	}
-	order, active, err := clientsOf(idx, src.ServerSerial)
+	idx, err := caindex.Parse(caindex.IndexPath(src.PKI), data)
 	if err != nil {
 		return out, err
 	}
 	now := s.now()
-	held := map[string]*User{}
+	ca, err := clientsOf(idx, src.ServerSerial, now)
+	if err != nil {
+		return out, err
+	}
+	byID := map[string]*User{}
 	taken := map[string]bool{}
 	for _, u := range users {
-		taken[u.ID] = true
-		for i := range u.Profiles {
-			held[u.Profiles[i].ID] = u
-		}
+		byID[u.ID], taken[u.ID] = u, true
+	}
+	diff := compare(users, ca, caIDOf(src.PKI))
+	out.Unlisted = diff.Unlisted
+	missing := diff.Missing
+	if !made {
+		missing = ca.order
 	}
 	var fresh []*User
 	touched := map[string]*User{}
-	for _, cn := range order {
-		if u := held[cn]; u != nil {
-			if p := u.profile(cn); !active[cn] && p.Status == ProfileActive {
-				p.Status, p.Revoked = ProfileRevoked, now
-				touched[u.ID] = u
-				out.Revoked = append(out.Revoked, cn)
-			}
-			continue
-		}
+	for _, h := range diff.Revoked {
+		u := byID[h.User]
+		p := u.profile(h.Profile)
+		p.Status, p.Revoked = ProfileRevoked, now
+		touched[u.ID] = u
+		out.Revoked = append(out.Revoked, h.Profile)
+	}
+	for _, cn := range missing {
 		record, _, err := ledger.ReadClient(src.Ledger, cn)
 		if err != nil {
 			if errors.Is(err, ledger.ErrDamaged) {
@@ -110,12 +121,11 @@ func (s *Store) Migrate(req identity.Request, src Sources) (Migration, error) {
 			}
 			return Migration{}, err
 		}
-		u, err := adopt(cn, record, active[cn], now, taken)
+		u, err := adopt(cn, record, ca.of[cn].active, now, taken)
 		if err != nil {
 			return Migration{}, err
 		}
 		fresh = append(fresh, u)
-		held[cn] = u
 		out.Adopted = append(out.Adopted, Adopted{cn, u.ID})
 	}
 	for _, u := range touched {
@@ -130,6 +140,7 @@ func (s *Store) Migrate(req identity.Request, src Sources) (Migration, error) {
 			return Migration{}, err
 		}
 		out.Made = true
+		s.mark(data, src, out)
 		return out, nil
 	}
 	// The index first, then the users: the index never lacks a profile a user holds. One that is not there is
@@ -152,39 +163,21 @@ func (s *Store) Migrate(req identity.Request, src Sources) (Migration, error) {
 			return Migration{}, err
 		}
 	}
+	s.mark(data, src, out)
 	return out, nil
 }
 
-// clientsOf are the common names of the CA's clients, in the order of their first certificate, and whether each has
-// a certificate that is not revoked. The server's common name is none of them, nor is a name this tool cannot manage.
-func clientsOf(idx *caindex.Index, serverSerial string) (order []string, active map[string]bool, err error) {
-	want, err := caindex.NormSerial(serverSerial)
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: not the serial of the server's certificate: %q", identity.ErrInvalid, serverSerial)
+// mark writes that the users follow the database data, unless a client is left for a later run. Without a mark the next
+// run reads the users again and finds nothing to do, so one that cannot be written fails nothing.
+func (s *Store) mark(data []byte, src Sources, m Migration) {
+	if len(m.Damaged) > 0 {
+		return
 	}
-	server := ""
-	for _, row := range idx.Rows {
-		if row.Norm == want && row.HasCN {
-			server = row.CN
-		}
+	want := seenMark(data, src.ServerSerial)
+	if old, there, err := ledger.ReadFile(s.seenPath(), 256); err == nil && there && bytes.Equal(old, want) {
+		return
 	}
-	if server == "" {
-		return nil, nil, errors.New("the server's certificate is not in the CA's database, so its clients are not known")
-	}
-	active = map[string]bool{}
-	for _, row := range idx.Rows {
-		if !row.HasCN || row.CN == server || !ledger.ValidID(row.CN) || row.State == "S" {
-			continue
-		}
-		if _, seen := active[row.CN]; !seen {
-			order = append(order, row.CN)
-			active[row.CN] = false
-		}
-		if row.State == "V" || row.State == "E" {
-			active[row.CN] = true
-		}
-	}
-	return order, active, nil
+	_ = ledger.Write(s.seenPath(), want)
 }
 
 // adopt is the user a client becomes: its name, or its ID for a client made before v1.1, and one profile.
