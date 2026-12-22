@@ -85,7 +85,7 @@ revoke_and_publish() {
     ok 'Marked revoked in the CA index.'
     audit "client revoked in the CA: $name (serial $client_serial)"
     # Its profile stays listed, as revoked: before the CRL, whose backup then holds the user as the CA has it. When it
-    # cannot be written now, the menu, when it opens, and the repair below do it.
+    # cannot be written now, the five-minute check, the menu when it opens, and the repair below do it.
     { users_core profile-revoke --profile "$name" || users_migrate; } >/dev/null 2>&1 || true
     generate_and_publish_crl "$client_serial" || {
         urgent "$name is revoked in the CA, but OpenVPN can still accept it. Do NOT assume it is blocked."

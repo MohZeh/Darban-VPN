@@ -20,8 +20,8 @@ darban-core users COMMAND --dir DIR --identity FILE [options]: the users, their 
 this server. DIR is the users' folder, FILE the identity directory. "-" stands for an empty field.
   migrate --pki DIR --ledger DIR --server-serial HEX
            makes each client of the CA that no user holds a user with one profile; prints "made" when it made the
-           store, then "adopted PROFILE USER", "revoked PROFILE", "damaged CLIENT" and "unlisted PROFILE USER
-           foreign|unsure" for each, as ca-check has it. Run again, it makes the users follow the CA: a valid certificate
+           store, then "adopted PROFILE USER", "revoked PROFILE", "damaged CLIENT", "unlisted PROFILE USER
+           foreign|unsure" and "valid PROFILE USER" for each, as ca-check has it. Run again, it makes the users follow the CA: a valid certificate
            without a user gets one, and a profile the CA has revoked is recorded as revoked. The caller holds the CA lock
   ca-seen --pki DIR --server-serial HEX
            prints "same" when the CA's database is the one the last migrate went by, else "changed"; reads no user
@@ -29,7 +29,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            where the users, or one user, are not what the CA says; writes nothing. Prints "missing CLIENT" for a valid
            certificate no user holds, "revoked PROFILE USER" for an active profile the CA has revoked, and "unlisted PROFILE
            USER foreign|unsure" for one the CA's database does not have: foreign when its record names another CA, so it
-           cannot connect, unsure when it may
+           cannot connect, unsure when it may; and "valid PROFILE USER" for a revoked or removed profile whose certificate
+           is valid in the CA, so it may connect
   merge-check --backup DIR
            prints "clash PROFILE USER OTHER" for each profile that a restore of the users in DIR would leave held by
            two users: USER holds it here (or came first in DIR), OTHER is the user of DIR that holds it too. Writes nothing
@@ -278,6 +279,11 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			w.Write("unlisted", p.Profile, p.User, kind)
 		}
 	}
+	valid := func(all []Held) {
+		for _, p := range all {
+			w.Write("valid", p.Profile, p.User)
+		}
+	}
 	var err error
 	switch args[0] {
 	case "ca-seen":
@@ -302,6 +308,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			w.Write("revoked", p.Profile, p.User)
 		}
 		unlisted(d.Unlisted)
+		valid(d.Valid)
 	case "migrate":
 		var m Migration
 		if m, err = store.Migrate(root, Sources{PKI: o("pki"), Ledger: o("ledger"), ServerSerial: o("server-serial")}); err != nil {
@@ -320,6 +327,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			w.Write("damaged", c)
 		}
 		unlisted(m.Unlisted)
+		valid(m.Valid)
 	case "merge-check":
 		var clashes []Clash
 		if clashes, err = store.MergeClashes(o("backup")); err != nil {

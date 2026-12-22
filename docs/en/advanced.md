@@ -283,7 +283,7 @@ If a certificate is revoked in the CA but the CRL is not published, **that clien
 
 The repair finds what is left by the certificate inside each file, not by the name: an open link, the profile kept on the server, and the copy made for the SSH user. Only those that hold a revoked certificate are deleted, so the links and files of a client created again with the same name stay. A link or file whose certificate cannot be identified, for example a damaged one or one from another CA, is not deleted. The diagnostics name it, a new client with that name cannot be created, and you can delete it yourself in **Links and files**.
 
-The same repair puts the list of users right: the CA is what counts. A valid certificate without a user gets one, and a profile the CA has revoked is recorded as revoked. The menu does this too when it opens. Neither ever changes the CA, and when the CA index or the file of a user cannot be read, no user is changed.
+The same repair puts the list of users right: the CA is what counts. A valid certificate without a user gets one, and a profile the CA has revoked is recorded as revoked. The menu does this too when it opens, and so does the five-minute check. None of them ever changes the CA, and when the CA index or the file of a user cannot be read, no user is changed.
 
 ### Restoring an old backup of the CA
 
@@ -383,6 +383,8 @@ sudo darban restore --acknowledge
 <a id="users-after-a-restore"></a>
 
 **Users after a restore.** The users of this server stay, and those of the backup come back. Then the list is put right by the restored CA. A user of this server whose certificate came from another CA can no longer connect: the restore says how many such profiles there are, **Diagnostics** name them, and the menu marks them `unlisted`. They are never removed by themselves. Remove the ones you do not want in **2 Users and profiles**, or with `sudo darban profile remove ID --yes`. When the tool cannot tell which CA a certificate came from, it says that the profile may still connect; once you remove it, OpenVPN refuses it. That needs [connection events](#connection-events).
+
+A profile you revoked after the backup may be valid again in the restored CA. When the users of this server still know that it was revoked, the restore and **Diagnostics** name it. Nothing is revoked by itself: revoke it again in `4` **Revoke client**, or with `sudo darban profile revoke ID --yes`.
 
 **What the end of a restore checks:** that OpenVPN is really running, each of its ports is open, and the blocklist and **Diagnostics** are healthy. It does not connect a client.
 

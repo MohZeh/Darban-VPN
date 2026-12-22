@@ -33,6 +33,8 @@ type Migration struct {
 	Damaged []string
 	// Unlisted are the active profiles the CA's database does not have. They are left as they are.
 	Unlisted []Unlisted
+	// Valid are the revoked and removed profiles whose certificate is valid in the CA. They are left as they are.
+	Valid []Held
 }
 
 // Migrate makes the users what the CA says (compare). A client of the CA that no user holds becomes a user with one
@@ -98,7 +100,7 @@ func (s *Store) Migrate(req identity.Request, src Sources) (Migration, error) {
 		byID[u.ID], taken[u.ID] = u, true
 	}
 	diff := compare(users, ca, caIDOf(src.PKI))
-	out.Unlisted = diff.Unlisted
+	out.Unlisted, out.Valid = diff.Unlisted, diff.Valid
 	missing := diff.Missing
 	if !made {
 		missing = ca.order

@@ -494,6 +494,21 @@ limits_connected() {
     # kind that are connected, one a line.
     awk -F '\t' -v k="$1" 'NR == FNR {if ($1 == k) want[$2] = 1; next} ($1 in want) && !said[$1]++ {print $1}' <(printf '%s\n' "$2") <(printf '%s\n' "$3")
 }
+sweep_users() {
+    # The users as the CA has them (users_migrate), so that a server only programs manage does not wait for its menu. One
+    # question without a lock while the CA is as it was. While something else holds the lock, or the CA cannot be read, the next
+    # check does it, without a word; while a restore is unfinished, its end does.
+    local seen
+    [[ -d $USERS_DIR && ! -e $DARBAN_RESTORE_JOURNAL ]] || return 0
+    # This command runs without the checks that read the serial (setup, lib/darban/config.sh).
+    if [[ -z $SERVER_SERIAL ]]; then SERVER_SERIAL=$(darban_server_serial 2>/dev/null) || SERVER_SERIAL=''; fi
+    seen=$(users_ca_seen) || return 0
+    [[ $seen == changed ]] || return 0
+    events_lock || return 0
+    # Asked again under the lock: a restore may have begun since.
+    if [[ ! -e $DARBAN_RESTORE_JOURNAL ]]; then users_migrate || true; fi
+    ca_unlock
+}
 sweep_limits() {
     # The duration of the users (G21), also on a server with no link and no file: a user whose days wait for the first
     # connection and who is connected has it recorded now, when no event did it; a user whose time is up since the last
@@ -554,6 +569,8 @@ sweep() {
         if systemctl start darban-events.path 2>/dev/null; then audit 'connection events: the queue watcher had failed, and was started again'; fi
     fi
     events_run
+    # First, so that the list of the refused connections is made from the users as the CA has them.
+    sweep_users
     sweep_limits
     if compgen -G "$OUT_DIR/*.ovpn" >/dev/null || compgen -G "$OUT_DIR/*.share" >/dev/null || compgen -G "$OUT_DIR/.homecopy.*" >/dev/null; then files=1; fi
     if [[ -d $LINK_DIR ]] || (( files )); then
@@ -583,12 +600,14 @@ events_turn_on() { printf '%s\n' "sudo bash -c 'curl -fsSL https://github.com/$D
 users_ca_health() {
     # Where the users are not what the CA says: nothing is changed here.
     local out kind id how name missing=0 revoked=0 foreign='' unsure=''
+    local -a valid=()
     [[ -n $SERVER_SERIAL ]] || return 0
     out=$(users_core ca-check --pki "$DARBAN_PKI" --server-serial "$SERVER_SERIAL" 2>/dev/null) || return 0
     while IFS=$'\t' read -r kind id _ how; do
         case $kind in
             missing) missing=$((missing + 1)) ;;
             revoked) revoked=$((revoked + 1)) ;;
+            valid) valid+=("$id") ;;
             unlisted)
                 name=$(client_label "$id") || name=$id
                 if [[ $how == foreign ]]; then foreign+="$name"$'\n'; else unsure+="$name"$'\n'; fi ;;
@@ -596,6 +615,9 @@ users_ca_health() {
     done <<<"$out"
     if (( missing || revoked )); then
         check warn "The users are behind the CA: $missing valid certificate(s) without a user, and $revoked revoked profile(s) still listed as active. To put it right $S_ARROW sudo darban repair-crl"
+    fi
+    if (( ${#valid[@]} )); then
+        check bad "${#valid[@]} profile(s) were revoked or removed here, but the CA has their certificates as valid, so they may connect: $(users_labels "${valid[@]}"). To revoke them again $S_ARROW menu 4, or sudo darban profile revoke ID --yes"
     fi
     if [[ -n $foreign ]]; then check warn "Profiles from another CA, which no longer connect: $(safe_text "$(printf '%s' "$foreign" | join_lines)"). To remove them from the lists $S_ARROW menu 2"; fi
     if [[ -n $unsure ]]; then check warn "Profiles the CA does not have, which may still connect: $(safe_text "$(printf '%s' "$unsure" | join_lines)"). Removing one makes OpenVPN refuse it $S_ARROW menu 2"; fi

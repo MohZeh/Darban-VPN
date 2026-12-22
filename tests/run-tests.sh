@@ -8855,6 +8855,50 @@ test_the_users_follow_the_ca() {
     has 'the profile is revoked in the users' $'profile\t'"$third"$'\trevoked' "$(users_of get --id "$user")"
     rc_is 'the first profile stays valid' V "$(state_row "$id")"
 }
+test_the_five_minute_check_follows_the_ca() {
+    # A server only programs manage never opens its menu: the five-minute check puts its users right. A second check writes
+    # nothing, a record that cannot be read adds no line at each check, and an unfinished restore is left alone.
+    local out rc
+    template_server
+    mgr user create Kian >/dev/null
+    out=$(DARBAN_TEST_FAIL=users_create mgr user create Parto)
+    has 'it says when the user is made' 'the next five-minute check, or the menu when it opens, adds it' "$out"
+    : > "$E/varlib/restore.journal"
+    mgr sweep >/dev/null 2>&1
+    [[ -z $(user_id Parto) ]]; rc_is 'nothing is done while a restore is unfinished' 0 "$?"
+    rm -f "$E/varlib/restore.journal"
+    : > "$STUB_LOG"
+    mgr sweep >/dev/null 2>&1
+    [[ -n $(user_id Parto) ]]; rc_is 'the check makes the user' 0 "$?"
+    has 'the audit log says it' 'users follow the CA: 1 user(s) made' "$(cat "$STUB_LOG")"
+    find "$E/varlib/users" -type f -exec touch -d '2001-01-01' {} +
+    mgr sweep >/dev/null 2>&1
+    [[ $(find "$E/varlib/users" -type f -printf '%Ts\n' | sort -u) == "$(date -d 2001-01-01 +%s)" ]]; rc_is 'a second check writes nothing' 0 "$?"
+    out=$(DARBAN_TEST_FAIL=users_create mgr user create Mina)
+    printf 'first_seen=not a time\n' > "$E/varlib/clients/$(cn_of Mina)"
+    : > "$STUB_LOG"
+    mgr sweep >/dev/null 2>&1; mgr sweep >/dev/null 2>&1
+    lacks 'a damaged record adds no line' 'users follow the CA' "$(cat "$STUB_LOG")"
+}
+test_a_revoked_profile_the_ca_has_as_valid() {
+    # After a restore of a backup from before a revocation, the users say revoked and the CA says valid. Nothing is revoked by
+    # itself: Diagnostics and the restore name the profile and say how, and that way works.
+    local out fp id user
+    template_server
+    backup_key_set
+    mgr user create Kian >/dev/null
+    id=$(cn_of Kian); user=$(user_id Kian)
+    (cd "$E" && opened_backup "$E/backup.tar")
+    fp=$(ca_fp)
+    user_json "$user" "p['$id'].update(status='revoked', revoked=1)"
+    has 'Diagnostics name it' '1 profile(s) were revoked or removed here, but the CA has their certificates as valid, so they may connect: Kian' "$(mgr status)"
+    out=$(printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'the restore succeeds' 0 "$?"
+    has 'and names it too' 'so they may connect: Kian. Nothing was revoked now' "$out"
+    rc_is 'nothing is revoked by itself' V "$(state_row "$id")"
+    out=$(mgr profile revoke "$id" --yes); rc_is 'the command it gives revokes it' 0 "$?"
+    rc_is 'in the CA' R "$(state_row "$id")"
+    lacks 'and Diagnostics have nothing more to say' 'were revoked or removed here' "$(mgr status)"
+}
 test_a_profile_the_ca_does_not_have() {
     # After a restore of another CA some profiles are of certificates this CA does not have. They stay listed, apart, until
     # the owner removes them; one that may still connect is refused from then on.

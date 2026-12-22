@@ -37,6 +37,9 @@ type Differences struct {
 	Revoked []Held
 	// Unlisted are the active profiles the CA's database does not have.
 	Unlisted []Unlisted
+	// Valid are the profiles that were revoked or removed here and whose certificate is valid in the CA, as after a restore
+	// of a backup from before the revocation: it may connect. Nothing is revoked by itself.
+	Valid []Held
 }
 
 // standing is what the CA's database says of one common name.
@@ -103,6 +106,9 @@ func compare(users []*User, ca clients, caID string) Differences {
 			p := &u.Profiles[i]
 			held[p.ID] = true
 			if p.Status != ProfileActive {
+				if c := ca.of[p.ID]; c != nil && c.valid {
+					out.Valid = append(out.Valid, Held{p.ID, u.ID})
+				}
 				continue
 			}
 			if !ca.listed[p.ID] {

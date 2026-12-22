@@ -922,7 +922,6 @@ s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(100); open(sys
     out=$(DARBAN_TEST_FAIL=users_create darban user create nouser --json) || rc=$?
     [[ $rc == 3 ]] || { echo "FAIL: a user that was not made is not partial: $rc $out"; exit 1; }
     s_users() { "$CORE" users list --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --search nouser | grep -c '^user' || true; }
-    [[ $(s_users) == 0 ]] || { echo 'FAIL: the user was made after all.'; exit 1; }
     printf '0\n' | darban >/dev/null
     [[ $(s_users) == 1 ]] || { echo 'FAIL: the menu did not make a user for a valid certificate.'; exit 1; }
     darban profile revoke "$(cn_of nouser)" --yes >/dev/null

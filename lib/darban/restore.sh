@@ -448,7 +448,7 @@ restore_users_follow() {
     # than the one read when this began.
     USERS_FOLLOWED=''
     SERVER_SERIAL=$(darban_server_serial 2>/dev/null) || SERVER_SERIAL=''
-    if ! users_migrate; then warn 'The users were not compared with the restored CA. The menu does it when it opens; if sudo darban status names a file that cannot be read, repair that first.'; fi
+    if ! users_migrate; then warn 'The users were not compared with the restored CA. The five-minute check does it; if sudo darban status names a file that cannot be read, repair that first.'; fi
 }
 restore_done_message() {
     # The end of a restore, the same from scr_restore_from and from resume.

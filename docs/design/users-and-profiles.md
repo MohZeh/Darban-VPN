@@ -230,14 +230,19 @@ where they differ; `darban-core users migrate` acts on it, and `darban-core user
 | the server's certificate, or one that is revoked or expired | no user holds it | nothing |
 | revoked | the profile is `active` | it is recorded as `revoked`, so it no longer counts for `max_users` |
 | not in the database | the profile is `active` | nothing by itself: it is named, and shown as `unlisted` |
+| a certificate that is valid now | the profile is `revoked` or `removed` | nothing by itself: it is named, with how to revoke it again |
 
-- It runs when the menu opens, in `darban repair-crl` (`crl.fix` of the interface), and at the end of a restore, which says
+- It runs in the five-minute check, when the menu opens, in `darban repair-crl` (`crl.fix` of the interface), and at the end of a restore, which says
   how many profiles no longer connect. It runs under the CA lock, and a second run changes nothing.
 - A database that cannot be read, is empty, or does not have the server's own certificate says nothing: no user changes.
 - `ca.seen` in the store is the mark of the database the users were last put right by, a SHA-256. While it is the same, the
-  menu reads no user's file. The mark is written last, so a run that stopped half way is run again. It is in no backup, and
+  menu and the five-minute check read no user's file, and the check takes no lock. The mark is written last, so a run that stopped half way is run again. It is in no backup, and
   counts for nothing while the index of the profiles is not there, as after a restore.
+- The five-minute check leaves it to the next one while something else holds the CA lock, and to the end of a restore while
+  one is unfinished.
 - Removing a profile the CA has revoked already only hides it.
+- A restore refuses a backup that does not know a revocation the CA in use has. It cannot know one when this server has another CA by then, or
+  when neither its database nor its CRL can be read. The users kept here may know it all the same: that is the last row of the table.
 - An `unlisted` profile cannot be revoked. When its record names another CA than this one, it cannot connect, and removing
   it hides it. Otherwise it may be a certificate of this CA that the database lost, and in no CRL. Removing it then puts it on
   `darban-denied` for as long as the CA does not have it as revoked, and it is not removed while the connection events are

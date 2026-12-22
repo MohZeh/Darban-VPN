@@ -201,6 +201,39 @@ func snapshotUsers(t *testing.T, dir string) string {
 	return b.String()
 }
 
+// A profile revoked or removed here whose certificate the CA has as valid, as after a restore of a backup from before the
+// revocation, is named, and nothing is changed.
+func TestARevokedProfileTheCAHasAsValid(t *testing.T) {
+	f := migrated(t)
+	revoked, removed, active, past := cn(t), cn(t), cn(t), cn(t)
+	u := create(t, f.store, root, NewUser{Name: "Kian", Profiles: []NewProfile{{ID: revoked}, {ID: removed}, {ID: active}, {ID: past}}})
+	for _, p := range []string{revoked, past} {
+		if _, err := f.store.RevokeProfile(root, u.ID, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.store.RemoveProfile(root, u.ID, removed); err != nil {
+		t.Fatal(err)
+	}
+	f.ca(t, row("V", 2001, revoked), row("V", 2002, removed), row("V", 2003, active), row("X", 2004, past))
+	before := snapshotUsers(t, f.store.Dir)
+	want := []Held{{revoked, u.ID}, {removed, u.ID}}
+	if d, err := f.store.Check(f.sources(), ""); err != nil || !slices.Equal(d.Valid, want) {
+		t.Errorf("the check: %+v, %v", d, err)
+	}
+	m, err := migrate(t, f)
+	if err != nil || !slices.Equal(m.Valid, want) || len(m.Adopted)+len(m.Revoked)+len(m.Unlisted) != 0 {
+		t.Errorf("the run: %+v, %v", m, err)
+	}
+	if snapshotUsers(t, f.store.Dir) != before {
+		t.Error("a user was changed")
+	}
+	rc, out, _ := call(f, "ca-check", "--pki", f.pki, "--server-serial", "1000")
+	if line := "valid\t" + revoked + "\t" + u.ID + "\nvalid\t" + removed + "\t" + u.ID + "\n"; rc != 0 || out != line {
+		t.Errorf("ca-check: %d %q, want %q", rc, out, line)
+	}
+}
+
 // A database that cannot be read, is empty, or lacks the server's certificate changes no user.
 func TestADatabaseThatSaysNothingChangesNothing(t *testing.T) {
 	f := migrated(t)

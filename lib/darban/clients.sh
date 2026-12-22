@@ -475,7 +475,7 @@ act_expiring() {
 ca_id_tool() { "$DARBAN_CORE" ca id --file "$DARBAN_PKI/ca.crt" 2>/dev/null; }
 # The users and their profiles (internal/users): a client of the menu is a user with one profile, its certificate.
 # Only darban-core users reads and writes them. The CA is what counts and the users follow it (users_migrate): the menu
-# compares the two when it opens, and so do the repair of the CRL and the end of a restore. The store needs it at once
+# compares the two when it opens, and so do the five-minute check, the repair of the CRL and the end of a restore. The store needs it at once
 # while its index of the profiles is not there: before it was ever made, and after a restore.
 users_core() { "$DARBAN_CORE" users "$@" --dir "$USERS_DIR" --identity "$IDENTITY_FILE"; }
 users_migrate() {
@@ -502,9 +502,18 @@ users_followed_count() {
         $1 == k && (how == "" || $4 == how) {n++; if (!seen[$3]++) users++}
         END {print (who == "" ? n : users) + 0}' <<<"$USERS_FOLLOWED"
 }
+users_labels() {
+    # users_labels <profile>...: their names, for a line of text: the first 20, and how many more.
+    local id names
+    names=$(for id in "${@:1:20}"; do client_label "$id" || printf '%s\n' "$id"; done | join_lines)
+    if (( $# > 20 )); then names+=", and $(($# - 20)) more"; fi
+    safe_text "$names"
+}
 users_followed_say() {
-    # users_followed_say: what the last users_migrate changed, and the profiles the CA does not have, for a person.
+    # users_followed_say: what the last users_migrate changed, the profiles the CA does not have, and the revoked ones it has as
+    # valid, for a person.
     local n
+    local -a valid=()
     n=$(users_followed_count adopted)
     if (( n )); then ok "$n certificate(s) had no user: each has one now."; fi
     n=$(users_followed_count revoked)
@@ -517,11 +526,21 @@ users_followed_say() {
     if (( n )); then
         warn "$n profile(s) of $(users_followed_count unlisted unsure users) user(s) are not in the CA's database, and may still connect. They are kept in the lists. Removing one also makes OpenVPN refuse it: menu 2, or sudo darban profile remove ID --yes"
     fi
+    mapfile -t valid < <(awk -F '\t' '$1 == "valid" {print $2}' <<<"$USERS_FOLLOWED")
+    if (( ${#valid[@]} )); then
+        urgent "${#valid[@]} profile(s) were revoked or removed here, but the CA has their certificates as valid, so they may connect: $(users_labels "${valid[@]}"). Nothing was revoked now. To revoke them again: menu 4, or sudo darban profile revoke ID --yes"
+    fi
+}
+users_ca_seen() {
+    # users_ca_seen: "same" while the CA's database is the one the users were last put right by, else "changed". It takes no
+    # lock and reads no user's file. Fails when the database cannot be read.
+    [[ -n $SERVER_SERIAL ]] || return 1
+    users_core ca-seen --pki "$DARBAN_PKI" --server-serial "$SERVER_SERIAL" 2>/dev/null
 }
 users_follow_ca() {
     # users_follow_ca: users_migrate when the menu opens. While the CA's database is the one the users were last put right
     # by, no user's file is read, so a big server opens its menu as fast as a small one.
-    if [[ -n $SERVER_SERIAL && $(users_core ca-seen --pki "$DARBAN_PKI" --server-serial "$SERVER_SERIAL" 2>/dev/null) == same ]]; then return 0; fi
+    if [[ $(users_ca_seen) == same ]]; then return 0; fi
     users_migrate
 }
 profile_ca_state() {
@@ -950,7 +969,7 @@ act_client_create() {
             record member "$user" "$id" added
             audit "profile added: $name ($id) to user $user"
         else
-            warn "The certificate of $name is issued, but it could not be added to its user. It connects all the same, and the menu makes it a user of its own the next time it opens. Revoke it from menu 4 if it is not wanted."
+            warn "The certificate of $name is issued, but it could not be added to its user. It connects all the same, and the next five-minute check, or the menu when it opens, makes it a user of its own. Revoke it from menu 4 if it is not wanted."
             audit "certificate issued, but not added to user $user: $name ($id)"
             if (( CREATE_USER_STRICT )); then unfinished=1; record partial user "$id" 'the certificate is issued, but it was not added to its user'; fi
         fi
@@ -958,7 +977,7 @@ act_client_create() {
         if users_add_client "$id" "$name" "${CREATE_USER_OPTIONS[@]}"; then
             if [[ -n $USER_MADE ]]; then record user "$USER_MADE" created; fi
         else
-            warn "$name is not among the users yet: the menu adds it the next time it opens."
+            warn "$name is not among the users yet: the next five-minute check, or the menu when it opens, adds it."
             if (( CREATE_USER_STRICT )); then unfinished=1; record partial user "$id" 'the certificate is issued, but its user was not made'; fi
         fi
         if (( reused )); then audit "client created again with a used name: $name ($id)"; else audit "client created: $name ($id)"; fi
