@@ -83,7 +83,12 @@ Profiles keep the address they were made with. Send them again from menu `5`.
 
 On a domain name or a public IP address, a link can have a trusted certificate, and the browser then shows no warning. The setup already installs `certbot` for it. Getting one can still fail, for example when TCP port 80 is closed in the provider's firewall; the tool then says so.
 
-1. **A trusted certificate already on this server** comes first: one that certbot, a panel such as 3x-ui or x-ui, or acme.sh got for the same address. The tool asks, and Enter uses it. The link service gets a copy, and when the certificate is renewed there, the next link takes the new one. **Settings › Link certificate** shows two lines, the certificate and how it is renewed, and asks what to do. Enter changes nothing:
+1. **A trusted certificate already on this server** comes first: one that certbot, a panel such as 3x-ui or x-ui, or acme.sh got for the same address. The tool asks, and Enter uses it. The link service gets a copy, and when the certificate is renewed there, the next link takes the new one.
+2. Otherwise the tool offers a free certificate from **Let's Encrypt**, and Enter means Yes. It needs TCP port 80 open in your provider's firewall for a moment, when the certificate is requested and at each renewal.
+
+Until the link has a trusted certificate, the question comes back each time you share by link.
+
+**Settings › Link certificate** shows two lines, the certificate and how it is renewed, and asks what to do. Enter changes nothing:
 
 1. **Keep it.**
 2. **Renew now** for this tool's Let's Encrypt certificate, which certbot does only when it is due, or **Get a trusted one** otherwise, which is one of 5 new a week. A private address has no such row.
@@ -91,11 +96,8 @@ On a domain name or a public IP address, a link can have a trusted certificate, 
 4. **Details:** the dates, where the certificate came from, its fingerprint, and the certificates recorded this week.
 
 A certificate changed there reaches open links at once: the link service reloads it, a download in progress finishes, and the tool checks that the port answers with the new certificate. If it does not, the previous one is put back and the tool says so.
-2. Otherwise the tool offers a free certificate from **Let's Encrypt**, and Enter means Yes. It needs TCP port 80 open in your provider's firewall for a moment, when the certificate is requested and at each renewal.
 
-Until the link has a trusted certificate, the question comes back each time you share by link.
-
-A **Cloudflare Origin certificate** is not used, and the tool says so. Browsers trust it only through Cloudflare's proxy, and the VPN address cannot go through that proxy, because OpenVPN uses UDP. A Let's Encrypt certificate works for a domain whose DNS is at Cloudflare, with the proxy off for that name.
+A **Cloudflare Origin certificate** is not used, and the tool says so. Browsers trust it only through Cloudflare's proxy, and the VPN address cannot go through that proxy, because the proxy passes only web traffic and OpenVPN is not that, over TCP either. A Let's Encrypt certificate works for a domain whose DNS is at Cloudflare, with the proxy off for that name.
 
 - **Domain name:** the certificate comes from Ubuntu's `certbot` package, and certbot renews it by itself. If a renewal fails, for example because port 80 is closed, the tool asks again when a link needs a new one.
 - **IP address:** Let's Encrypt gives a six-day certificate, and a new one is requested when a link needs it. This needs `certbot` 5.3 or newer, which Ubuntu does not have yet, so the tool uses a certbot that is new enough, or installs it from the Certbot project as a snap. A server with neither is not offered one.
@@ -143,6 +145,6 @@ If you send the password separately, add:
 - No link is made to last past the time of its user, and the links of a user who is suspended or revoked end at once; when their time is up, within five minutes.
 - Revoking a client deletes its open links.
 - A copy left behind by a crash is removed after a minute.
-- The link service runs only while a link exists, and tokens never reach the logs. Creating a link and each download are recorded with the client's name and IP address.
+- The link service runs only while a link exists, or always when [**Share the TCP port**](advanced.md#udp-tcp-or-both) is on. Tokens never reach the logs. Creating a link and each download are recorded with the client's name and IP address.
 
 The page has no button that opens the app directly. In tests on Android, OpenVPN Connect opened but did not import the profile from such a button, even with a trusted certificate. Opening the downloaded file worked on every device tested, Android and Windows.

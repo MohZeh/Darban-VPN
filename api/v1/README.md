@@ -90,6 +90,8 @@ The statuses of the commands of `darban` (`lib/darban/paths.sh`) map to the inte
 | `ACT_NOT_FOUND` (42) | `not_found`, `DRB-USER-204` |
 | `ACT_PARTIAL` (43) | status `partial`, exit 3; no error code, since part of it was done |
 | `ACT_UNAVAILABLE` (44) | `unavailable`, `DRB-CORE-203`; going back to a version that cannot read this server's data is `data_format_newer`, `DRB-UPD-201` |
+| `ACT_LIMIT` (47) | `user_limit_reached`, `DRB-USER-302` |
+| `ACT_REFERENCE` (48) | `reference_used`, `DRB-USER-207` |
 
 A restore refused because a profile would be held by two users is `profile_clash`, `DRB-BAK-201`.
 

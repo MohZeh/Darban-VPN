@@ -49,8 +49,9 @@ takes 64 MiB in all, so about 110 users as full as that, or far more ordinary on
 
 A user has no engine: each profile has its own, so one user could later hold profiles of two.
 
-The owner and operators set the volume, the duration, the start and the reset, always; nobody else does. G21
-enforces them, and a renewal (G10) resets the counted volume.
+The owner and operators set the volume, the duration, the start and the reset, always; nobody else does. The duration and
+the start are enforced ([below](#the-time-of-a-user-g21)). The volume and its reset are only stored and shown: nothing
+counts usage yet, and `users.renew`, `usage.user` and `usage.server` are in the table of verbs but not built.
 
 ## A profile
 
@@ -69,7 +70,6 @@ A part such as `openvpn` goes only with its own engine: a file where the two do 
 - `profiles.revoke` follows the revocation of the certificate. The profile stays listed, as revoked.
 - `profiles.remove` is a revocation, then the profile is hidden from every list. The user's file keeps it, so no
   other user can ever take its certificate.
-- Both keep counting usage until the end of the period (G21).
 
 ### Suspending a user (G10)
 

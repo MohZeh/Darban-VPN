@@ -9,6 +9,6 @@
 ## Checklist
 
 - [ ] A test fails without this change
-- [ ] `bash tests/run-tests.sh` and `python3 tests/run-tty-tests.py` pass
-- [ ] `docs/en`, `docs/fa` and `CHANGELOG.md` are updated if behavior changed
+- [ ] `bash tests/run-tests.sh`, `python3 tests/run-tty-tests.py` and `go test ./...` pass
+- [ ] `docs/en` and `docs/fa` are updated if behavior changed (`CHANGELOG.md` is written only for a release)
 - [ ] No real keys, profiles, addresses or tokens are included

@@ -3,8 +3,8 @@
 Long work, such as refreshing the lists, a backup, a restore, getting a certificate or an update, takes longer than one
 request, and an update replaces the files of the tool that runs it. The core keeps it as a **job**: the caller starts
 it, gets an ID, and reads its state with `jobs.get` and `jobs.list` (api/v1) later, from the same process or from another,
-whatever restarted in between. G15 (#122) builds the runner and its command line, `darban job`; the verbs of the machine
-interface are wired to it in G8b and G8c.
+whatever restarted in between. The runner and its command line are `darban job` (G15, #122); the verbs of the
+machine interface that start or read a job use the same runner.
 
 ## The kinds
 

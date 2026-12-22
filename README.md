@@ -47,6 +47,12 @@ sudo darban
 - See every valid certificate, and why one cannot be managed if that is the case
 - See who is connected, and end one client's session without touching the others, when OpenVPN's management interface is available
 
+**Users**
+- One user for each person, with a profile for each device
+- A number of days for a user, from the first connection or from a date; when they end, the user cannot connect until you give more, and nothing is revoked
+- Suspend a user and let them in again, with the same profiles
+- Commands for scripts that ask nothing, with JSON output
+
 **Sharing**
 - Temporary links valid for at most 24 hours, or another time from 1 to 72 hours in Settings, which end sooner once a connection with their profile is seen, and QR codes
 - A trusted certificate for links, for a domain name or a public IP address: one already on the server, or a free one from Let's Encrypt
@@ -59,6 +65,8 @@ sudo darban
 - TCP MSS for VPN traffic is limited, so websites also open on networks that drop split packets
 - Blocked destinations: VPN clients cannot reach the addresses of chosen countries, such as Iran, Russia or China, or addresses you choose, through the server, so those sites never see its address; the sites of those countries can go outside the VPN instead, so they still open
 - DNS on this server: clients ask the server for names, and it asks the DNS you choose, over TLS if you like, so sites never see the server; DNS clients send elsewhere can be made to come here; it can block names too: Iranian sites hosted abroad, ads and trackers, malware and phishing, or names you choose
+- UDP, TCP or both, for networks that block UDP
+- Encrypted backup of the CA and the users, locked with a key only you have, and sent to Telegram, email or cloud storage if you like
 - Update notice in the menu, update and restore from inside the tool
 - A setup that stops half way continues on the next run, or can be undone
 - Diagnostics, updates and removal keep working on a broken server
@@ -68,10 +76,10 @@ sudo darban
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.png">
-  <img src="docs/assets/how-it-works-light.png" alt="Architecture diagram. An admin reaches the darban tool over SSH. The tool issues and revokes certificates in the Easy-RSA PKI, which produces a verified CRL in crl.pem; a daily timer renews that file. The tool also edits server.conf and rolls back on failure. OpenVPN reads both files. For sharing, the tool creates a temporary link in the link service, and the VPN user downloads the profile over HTTPS; the link ends at the first connection the server sees. The VPN user connects to OpenVPN through a UDP tunnel, and traffic reaches the internet through NAT." width="100%">
+  <img src="docs/assets/how-it-works-light.png" alt="Architecture diagram. An admin reaches the darban tool over SSH. The tool issues and revokes certificates in the Easy-RSA PKI, which produces a verified CRL in crl.pem; a daily timer renews that file. The tool also edits server.conf and rolls back on failure. OpenVPN reads both files. For sharing, the tool creates a temporary link in the link service, and the VPN user downloads the profile over HTTPS; the link ends at the first connection the server sees. The VPN user connects to OpenVPN through the VPN tunnel, and traffic reaches the internet through NAT." width="100%">
 </picture>
 
-Green is management, blue is profile delivery and orange is VPN traffic. The tool is written in Bash and Go. The link service is a small Go program that runs only while a link exists, as a system user of its own. See [the case study](docs/case-study.md) for the reasoning behind the main decisions.
+Green is management, blue is profile delivery and orange is VPN traffic. The tool is written in Bash and Go. The link service is a small Go program that runs as a system user of its own, and only while a link exists, unless you share the VPN's TCP port with it. See [the case study](docs/case-study.md) for the reasoning behind the main decisions.
 
 ## Programs
 
@@ -92,7 +100,7 @@ Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
 ## Known limits
 
-- Only Ubuntu 24.04 and 26.04 are supported for server setup, with one OpenVPN server, `udp4`, and the layout described in [Advanced](docs/en/advanced.md#a-server-that-already-runs-openvpn).
+- Only Ubuntu 24.04 and 26.04 are supported for server setup, with one OpenVPN server that listens on UDP, TCP or both, and the layout described in [Advanced](docs/en/advanced.md#a-server-that-already-runs-openvpn).
 - Only IPv4 goes through the VPN. A client with its own IPv6 connection uses it directly for IPv6.
 - Client, server and CA certificates are not renewed automatically; only the CRL is.
 

@@ -91,6 +91,36 @@ It then connects to the socket `/run/darban/api.sock`.
 
 `sudo darban programs ssh-list Shop` shows its SSH keys, and `sudo darban programs ssh-remove Shop FINGERPRINT` removes one.
 
+### 4. The people who sign in through a console
+
+A person who signs in through a console, such as a web panel, needs an ID and a password. The first one, an owner, is made
+here on the server:
+
+1. Run this:
+
+   ```bash
+   sudo darban persons add-owner
+   ```
+
+2. Type the name of the person, then a password twice. It is not shown as you type. It needs at least 10 characters, and a
+   common password is refused.
+3. The tool says `Owner "Sara" added, with the ID ...`. **Keep that ID:** the person signs in with the ID and the
+   password, not with the name.
+
+When the owner should choose their own password, add `--setup-code`. The tool then prints a one-time code instead: the
+console asks for it at the first sign-in, and then for a new password. The code works once, for 30 minutes.
+
+An owner adds the other people in the console. When someone cannot sign in any more, find their ID with the first command,
+then use the one that fits:
+
+```bash
+sudo darban persons list
+sudo darban persons reset-password ID    # a new password, which you type
+sudo darban persons reset-2fa ID         # removes the two-step sign-in, for a lost phone
+```
+
+Both resets sign the person out everywhere.
+
 ### The cap on users
 
 A service with a cap may have at most that many active users. Past it, the program gets the answer `user_limit_reached`,

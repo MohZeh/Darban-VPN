@@ -6,11 +6,14 @@ Bug reports and focused improvements are welcome. For a larger change, please op
 
 ```text
 bin/       the darban menu and the CRL maintainer
-lib/       shared checks, terminal interface, link service
-lib/darban/  the parts of the darban menu: paths.sh, backup.sh, restore.sh
+lib/       shared checks and the terminal interface
+lib/darban/  the parts of the darban menu, and its screens in screens/
+cmd/       darban-core, the Go program the menu calls
+internal/  its packages: users, identity, backup, the link service (linkd), the machine interface (api) and more
+api/       the contract of the machine interface, with examples
 setup/     get.sh, server-setup.sh, install.sh, uninstall.sh, remove-server.sh
-systemd/   units for CRL renewal and temporary links
-scripts/   release build
+systemd/   units for CRL renewal, backups, connection events, temporary links and the machine interface
+scripts/   Lint, the builds and the helpers of CI
 tests/     automated tests
 docs/      guides in English and Persian
 ```
@@ -24,6 +27,7 @@ On Linux, from the repository root. These use only a temporary directory and syn
 ```bash
 bash tests/run-tests.sh
 python3 tests/run-tty-tests.py
+go test ./...
 ```
 
 Pass part of a test name to run a subset: `bash tests/run-tests.sh temporary_link`. `DARBAN_TEST_PART=2/5` runs the second of five parts of the suite, as CI does on runners side by side.
@@ -61,7 +65,7 @@ When the text of a row in `bash.tsv` is no longer exactly once in its function, 
 
 - Add a test that fails without your change.
 - Run `bash scripts/lint.sh`. It needs [ShellCheck](https://www.shellcheck.net/) and checks scripts, file modes and documentation links.
-- Update the guides in both `docs/en` and `docs/fa`, and `CHANGELOG.md`, when behavior changes.
+- Update the guides in both `docs/en` and `docs/fa` when behavior changes. Leave `CHANGELOG.md` alone: it is written when a release is prepared.
 - Keep a pull request to one purpose.
 - A draft pull request runs Lint and the unit tests, and has no **CI result**, only "Draft result: Lint and unit tests", so it cannot merge. The acceptance and other slow tests start when it is marked ready for review.
 - Never include real keys, profiles, addresses or tokens, including in test data.

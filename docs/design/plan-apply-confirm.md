@@ -5,7 +5,7 @@ blocks the new port, a network the owner's own clients cannot route. The menu ro
 not come back. G16 (#123) adds the other half: a change made through `darban settings` stays only when a person says it
 works, within 120 seconds; without that word it is rolled back, whatever happens meanwhile to the program that asked, the VPN, the
 SSH session or the server itself. The code is `lib/darban/change.sh`; the verbs `settings.plan`, `settings.apply`,
-`settings.confirm` and `settings.pending` of api/v1 are wired to it in G8b.
+`settings.confirm` and `settings.pending` of api/v1 run the same commands.
 
 ## The commands
 
