@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# acme.sh on a server without snap, for tests/acceptance-ci.sh, which runs it on a throwaway runner as root:
+# acme.sh on a server without snap, for tests/acme-short-ci.sh, which runs it on a throwaway runner as root:
 #   acme-sh-ci.sh issue <CA file of the test ACME server> <log folder>
 #       the tool installs acme.sh, checked by its SHA-256, and gets the links' certificate with it from Pebble,
-#       Let's Encrypt's test server, which Acceptance started at https://localhost:14000/dir. A renewal reaches the
+#       Let's Encrypt's test server, which acme-short-ci.sh started at https://localhost:14000/dir. A renewal reaches the
 #       links, and a test with the "staging" server leaves the real certificate as it was.
 #   acme-sh-ci.sh removed <log folder>
 #       after Remove everything: acme.sh, its folder and its timer are gone.

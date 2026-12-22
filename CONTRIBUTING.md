@@ -26,7 +26,16 @@ bash tests/run-tests.sh
 python3 tests/run-tty-tests.py
 ```
 
-Pass part of a test name to run a subset: `bash tests/run-tests.sh temporary_link`. `DARBAN_TEST_PART=2/4` runs the second of four parts of the suite, as CI does on four runners side by side.
+Pass part of a test name to run a subset: `bash tests/run-tests.sh temporary_link`. `DARBAN_TEST_PART=2/5` runs the second of five parts of the suite, as CI does on runners side by side.
+
+The parts take about the same time, by `tests/test-times.tsv`. A new test needs no line there: it counts as five seconds, and Lint fails when a test is not in exactly one part. When the parts drift apart, make the file again from the log of a green run:
+
+```bash
+gh run view RUN --log > run.log
+python3 scripts/test-times.py run.log
+```
+
+A pull request runs the suite with the real Easy-RSA, and with the stand-in only the tests that differ with it (`DARBAN_TEST_STAND_IN_ONLY=1`). The whole suite with the stand-in runs weekly and on a tag.
 
 `tests/acceptance-ci.sh` **reconfigures the machine it runs on**. Use it only on a disposable Ubuntu 24.04 or 26.04 machine. After the install it runs two parts; `1` or `2` after `--i-know` runs only one, as CI does on two runners. `tests/release-smoke.sh` does the same with a published release, and `tests/vm-reboot.sh` runs inside a virtual machine and needs KVM. `tests/scale-ci.sh` also reconfigures its machine: after a real setup it fills the CA with fake clients and writes how long the everyday commands take to the CI summary. CI runs it weekly, and on a pull request with the label `scale`, from its next push. `tests/tunnels-ci.sh` connects about 50 real clients at once, each in its own network namespace, sends traffic through every tunnel, and writes the connection times, the loss and the server's CPU and memory to the CI summary. It reconfigures its machine too. CI runs it weekly, on a tag, and by hand with `tunnels`, never on a pull request.
 

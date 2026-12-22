@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2319  # "[[ ... ]]; rc_is ... "$?"" is how these tests read a condition's result.
 # Regression tests for Darban OVPN. Run: bash tests/run-tests.sh [name-filter]
-# DARBAN_TEST_PART=<i>/<n> runs only part i of n: every n-th test of the sorted list, from the i-th on. CI runs
-# the parts side by side, and together they are the whole suite.
+# DARBAN_TEST_PART=<i>/<n> runs only part i of n. The parts take about the same time, by tests/test-times.tsv, where a
+# test that is not in it counts as five seconds. CI runs them side by side, and together they are the whole suite:
+# scripts/check-test-parts.py checks in Lint that each test is in exactly one.
+# DARBAN_TEST_STAND_IN_ONLY=1 runs only the tests that do something else with the stand-in Easy-RSA than with the real
+# one: those that read DARBAN_REAL_EASYRSA. DARBAN_TEST_LIST=1 prints the names of what would run, and runs nothing.
 #
 # Each test gets a fresh fake server (see fake-server.sh) and drives the real entry points: the
 # manager's menu and commands, and the CRL maintainer. Only synthetic data under a temp directory.
@@ -19,7 +22,7 @@ PART=${DARBAN_TEST_PART:-1/1}
 if [[ ! $PART =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || (( BASH_REMATCH[1] > BASH_REMATCH[2] )); then
     printf 'DARBAN_TEST_PART must be <i>/<n> with 1 <= i <= n, not: %s\n' "$PART" >&2; exit 2
 fi
-PART_INDEX=$(( BASH_REMATCH[1] - 1 )) PARTS=${BASH_REMATCH[2]}
+PART_NUMBER=${BASH_REMATCH[1]} PARTS=${BASH_REMATCH[2]}
 export MSYS2_ARG_CONV_EXCL='*' LC_ALL=C.UTF-8 NO_COLOR=1
 # The one more try of a failed snap install comes at once.
 export DARBAN_SNAP_RETRY_DELAY=0
@@ -13898,12 +13901,32 @@ test_programs_in_the_backup_and_a_restore() {
 # shellcheck source=/dev/null  # The file is named only at run time.
 if [[ -n ${RUN_TESTS_EXTRA:-} ]]; then source "$RUN_TESTS_EXTRA"; fi
 mapfile -t TESTS < <(declare -F | awk '$3 ~ /^test_/ {print $3}' | sort)
+parts_of_tests() {
+    # "<part><tab><test>" for each test: the longest first, each to the part with the least time so far.
+    printf '%s\n' "${TESTS[@]}" | awk -F '\t' -v other=5 '
+        !names {if ($1 !~ /^#/ && $2 ~ /^[0-9]+(\.[0-9]+)?$/) time[$1] = $2; next}
+        {printf "%.1f\t%s\n", ($1 in time) ? time[$1] : other, $1}' "$HERE/test-times.tsv" names=1 - |
+        sort -t $'\t' -k1,1nr -k2,2 |
+        awk -F '\t' -v parts="$PARTS" '{
+            least = 1
+            for (i = 2; i <= parts; i++) if (load[i] + 0 < load[least] + 0) least = i
+            load[least] += $1
+            print least "\t" $2}'
+}
+declare -A PART_OF=()
+if (( PARTS > 1 )); then
+    while IFS=$'\t' read -r PART t; do PART_OF[$t]=$PART; done < <(parts_of_tests)
+    for t in "${TESTS[@]}"; do
+        [[ -n ${PART_OF[$t]:-} ]] || { printf 'The tests could not be split in parts: %s is in none.\n' "$t" >&2; exit 2; }
+    done
+fi
 SELECTED=0
-for TEST_INDEX in "${!TESTS[@]}"; do
-    t=${TESTS[TEST_INDEX]}
-    (( TEST_INDEX % PARTS == PART_INDEX )) || continue
+for t in "${TESTS[@]}"; do
+    (( PARTS == 1 || ${PART_OF[$t]:-0} == PART_NUMBER )) || continue
     [[ -z $FILTER || $t == *"$FILTER"* ]] || continue
+    if [[ -n ${DARBAN_TEST_STAND_IN_ONLY:-} && $(declare -f "$t") != *DARBAN_REAL_EASYRSA* ]]; then continue; fi
     SELECTED=$((SELECTED + 1))
+    if [[ -n ${DARBAN_TEST_LIST:-} ]]; then printf '%s\n' "$t"; continue; fi
     CURRENT=$t
     printf '%s\n' "$t"
     fresh
@@ -13918,7 +13941,8 @@ done
 # A filter that matches no test runs nothing, and must not pass either.
 if (( SELECTED == 0 )); then printf 'No test matches: %s\n' "$FILTER" >&2; exit 1; fi
 RUN_DONE=1
-if (( PARTS > 1 )); then printf '\nPart %d of %d: %d of the %d tests\n' "$((PART_INDEX + 1))" "$PARTS" "$SELECTED" "${#TESTS[@]}"; fi
+if [[ -n ${DARBAN_TEST_LIST:-} ]]; then exit 0; fi
+if (( PARTS > 1 )); then printf '\nPart %d of %d: %d of the %d tests\n' "$PART_NUMBER" "$PARTS" "$SELECTED" "${#TESTS[@]}"; fi
 printf '\n%d tests, %d passed, %d failed, %d tests skipped here\n' "$SELECTED" "$PASS" "$FAIL" "${#SKIPPED[@]}"
 if (( ${#SKIPPED[@]} )); then printf 'Skipped here:\n'; printf '  %s\n' "${SKIPPED[@]}"; fi
 if (( FAIL > 0 )); then printf 'Failed:\n'; printf '  %s\n' "${FAILED[@]}"; exit 1; fi

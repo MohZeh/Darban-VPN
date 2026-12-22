@@ -4,14 +4,20 @@ set -Eeuo pipefail
 cd -- "$(git -C "$(dirname -- "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 
 mapfile -t scripts < <(git ls-files 'setup/*.sh' 'bin/*' 'lib/*.sh' 'scripts/*.sh' 'tests/*.sh' 'docs/assets/*.sh' | grep -v '^lib/darban/')
-shellcheck --severity=warning "${scripts[@]}"
+# One process for each file, on every processor, the largest first: tests/run-tests.sh alone takes longer than most of the
+# others together. -x reads the files a script sources, as when all are given at once. bin/darban sources every module
+# below, which are checked by themselves, so it is read without -x.
+largest_first() { stat -c '%s %n' -- "$@" | sort -rn | cut -d' ' -f2- | tr '\n' '\0'; }
+shellcheck --severity=warning bin/darban
+for i in "${!scripts[@]}"; do if [[ ${scripts[i]} == bin/darban ]]; then unset "scripts[i]"; fi; done
+largest_first "${scripts[@]}" | xargs -0 -n 1 -P "$(nproc)" shellcheck -x --severity=warning
 # The modules in lib/darban are parts of bin/darban, which sources them all, yet ShellCheck reads each file alone. So
 # for them only, it is not told what only the whole program can know: a function whose callers, with or without
 # arguments, are in another file (SC2120), and a variable assigned in another file (SC2154). SC2034, a variable used
 # in another file, is off for every file in .shellcheckrc. Everything else is checked as in the other files.
 mapfile -t modules < <(git ls-files 'lib/darban/*.sh')
-shellcheck --severity=warning --exclude=SC2120,SC2154 "${modules[@]}"
-printf 'ShellCheck: %d files and %d modules clean.\n' "${#scripts[@]}" "${#modules[@]}"
+largest_first "${modules[@]}" | xargs -0 -n 1 -P "$(nproc)" shellcheck --severity=warning --exclude=SC2120,SC2154
+printf 'ShellCheck: %d files and %d modules clean.\n' "$(( ${#scripts[@]} + 1 ))" "${#modules[@]}"
 # Every Python file compiles, read only: no __pycache__ is written.
 git ls-files -z '*.py' | python3 -c '
 import sys
@@ -32,6 +38,9 @@ python3 scripts/check-modules.py --self-test
 # ends before any test starts.
 if bash tests/run-tests.sh no_test_has_this_name >/dev/null 2>&1; then echo 'run-tests.sh passed a filter that matched no test' >&2; exit 1; fi
 echo 'run-tests.sh: a filter that matches no test fails.'
+# Every test is in exactly one of the parts CI runs side by side. No test runs here.
+python3 scripts/check-test-parts.py --self-test
+python3 scripts/check-test-parts.py
 # A test that calls exit ends the whole run; with status 0 it must still fail, and a test that passes must not.
 extra=$(mktemp)
 trap 'rm -f -- "$extra"' EXIT

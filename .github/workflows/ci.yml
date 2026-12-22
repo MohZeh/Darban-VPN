@@ -38,12 +38,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Always runs, and decides whether the slower jobs are needed.
-  lint:
-    name: Lint
+  # Always runs, and decides which jobs are needed. It only reads the change, so it takes seconds, and the tests start
+  # side by side with Lint instead of after it. CI result needs both green.
+  scope:
+    name: Scope
     runs-on: ubuntu-24.04
-    # Building staticcheck and govulncheck takes a minute or two.
-    timeout-minutes: 10
+    timeout-minutes: 5
     # Read-only, to find the pull request of a push to main and whether its CI passed.
     permissions:
       contents: read
@@ -59,6 +59,10 @@ jobs:
       # The mutation testing: as the slow jobs, and only when the CRL code, its tests or the runner changed, or when a
       # manual run asks for it.
       mutation: ${{ inputs.mutation && 'true' || (steps.tested.outputs.tested == 'true' || inputs.vm_only || inputs.scale || inputs.tunnels || github.event.pull_request.draft) && 'false' || steps.scope.outputs.mutation }}
+      # The parts of the unit tests, and which Go steps of Lint the change needs.
+      tests: ${{ steps.scope.outputs.tests }}
+      go: ${{ steps.scope.outputs.go }}
+      vuln: ${{ steps.scope.outputs.vuln }}
       tree: ${{ steps.source.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,6 +107,20 @@ jobs:
           if grep -qx 'tested=true' "$GITHUB_OUTPUT"; then
             echo 'The pull request of this commit already tested these exact files, and passed: the slow tests are not run again.' >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # Waits only for Scope, and nothing but CI result waits for it. When it fails, the tests still run to their end.
+  lint:
+    name: Lint
+    needs: scope
+    runs-on: ubuntu-24.04
+    # Building staticcheck and govulncheck takes a minute or two.
+    timeout-minutes: 10
+    steps:
+      # The whole history: some checks compare with the commit the change starts from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       # The toolchain go.mod pins, for darban-core. No module cache: it has no dependency.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -113,7 +131,7 @@ jobs:
       # The Go steps run when a Go file, go.mod or this workflow changed, and always weekly and by hand. The build cache
       # and the two pinned tools are kept between runs, keyed on the Go version and the tool versions.
       - name: Cache the Go build and the tools
-        if: steps.scope.outputs.go == 'true'
+        if: needs.scope.outputs.go == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -123,11 +141,11 @@ jobs:
           restore-keys: |
             go-${{ hashFiles('go.mod', '.github/workflows/ci.yml') }}-
       - name: 'Go: gofmt, go vet, staticcheck, govulncheck, the standard library only'
-        if: steps.scope.outputs.go == 'true'
+        if: needs.scope.outputs.go == 'true'
         env:
           STATICCHECK: v0.8.2
           GOVULNCHECK: v1.9.0
-          VULN: ${{ steps.scope.outputs.vuln }}
+          VULN: ${{ needs.scope.outputs.vuln }}
         run: |
           test ! -e go.sum
           test "$(go list -m all)" = github.com/MohZeh/Darban-VPN
@@ -145,13 +163,13 @@ jobs:
           fi
       # In Lint, so a draft sees them: about half a minute. The race detector needs cgo; the release build has none.
       - name: 'Go: go test -race'
-        if: steps.scope.outputs.go == 'true'
+        if: needs.scope.outputs.go == 'true'
         env:
           CGO_ENABLED: 1
         run: go test -race -count=1 ./...
       # G8b: the parser and the admission of the machine interface, fuzzed with Go's own fuzzing for half a minute.
       - name: 'Go: fuzz the machine interface'
-        if: steps.scope.outputs.go == 'true'
+        if: needs.scope.outputs.go == 'true'
         run: go test ./internal/api -run '^$' -fuzz '^FuzzServe$' -fuzztime 30s
       # The suite's runner, which lint.sh starts once, builds a fake server with it.
       - name: Build darban-core
@@ -186,31 +204,21 @@ jobs:
         run: bash scripts/build-release.sh "$RUNNER_TEMP/release"
 
   test:
-    # Each Ubuntu version and each suite is its own job, so they run side by side and the slowest alone sets the
-    # waiting time. One failing does not stop the others. A whole suite took 12 to 17 minutes, so each runs in
-    # parts, every part on a runner of its own: about 4 to 5 minutes each, and together the whole suite.
+    # Each part of the suite is its own job, so they run side by side and the slowest alone sets the waiting time. One
+    # failing does not stop the others. The parts take about the same time (tests/test-times.tsv): about 7 minutes each
+    # with the real Easy-RSA. scripts/ci-scope.sh names them, and Lint checks that each test is in exactly one. The
+    # stand-in produces the same failures as the wrapper around the real one, so its whole suite runs only weekly and on
+    # a tag; a pull request runs the few tests that differ with it, in one of the parts.
     name: Test (Ubuntu ${{ matrix.ubuntu }}, ${{ matrix.suite }}${{ matrix.parts > 1 && format(', part {0} of {1}', matrix.part, matrix.parts) || '' }})
-    needs: lint
-    if: needs.lint.outputs.code == 'true'
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The stand-in adds only failure cases Easy-RSA cannot produce, so one Ubuntu version is enough.
-          - {ubuntu: '24.04', suite: stand-in Easy-RSA, part: 1, parts: 3}
-          - {ubuntu: '24.04', suite: stand-in Easy-RSA, part: 2, parts: 3}
-          - {ubuntu: '24.04', suite: stand-in Easy-RSA, part: 3, parts: 3}
-          - {ubuntu: '24.04', suite: real Easy-RSA, part: 1, parts: 4}
-          - {ubuntu: '24.04', suite: real Easy-RSA, part: 2, parts: 4}
-          - {ubuntu: '24.04', suite: real Easy-RSA, part: 3, parts: 4}
-          - {ubuntu: '24.04', suite: real Easy-RSA, part: 4, parts: 4}
-          - {ubuntu: '26.04', suite: real Easy-RSA, part: 1, parts: 4}
-          - {ubuntu: '26.04', suite: real Easy-RSA, part: 2, parts: 4}
-          - {ubuntu: '26.04', suite: real Easy-RSA, part: 3, parts: 4}
-          - {ubuntu: '26.04', suite: real Easy-RSA, part: 4, parts: 4}
+        include: ${{ fromJSON(needs.scope.outputs.tests) }}
         # The real-terminal tests take under a minute, so they run in the short checks job below.
     runs-on: ubuntu-${{ matrix.ubuntu }}
-    # A part takes about 5 minutes. A slow runner has run every test about 1.8 times slower.
+    # A part takes about 7 minutes. A slow runner has run every test about 1.8 times slower.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -250,6 +258,12 @@ jobs:
           DARBAN_TEST_EVIDENCE: ${{ runner.temp }}/evidence
           DARBAN_TEST_PART: ${{ matrix.part }}/${{ matrix.parts }}
         run: DARBAN_REAL_EASYRSA=/usr/share/easy-rsa/easyrsa bash tests/run-tests.sh </dev/null
+      - name: The tests that differ with the stand-in Easy-RSA
+        if: matrix.stand_in_only
+        env:
+          DARBAN_TEST_EVIDENCE: ${{ runner.temp }}/evidence
+          DARBAN_TEST_STAND_IN_ONLY: 1
+        run: bash tests/run-tests.sh </dev/null
       # What a failed test left: its whole outputs, the fake server's logs, the listeners and processes of that
       # moment. The suite writes no key, certificate or profile there (scrub in run-tests.sh).
       - name: Keep the evidence of failed tests
@@ -265,8 +279,8 @@ jobs:
   # the first client, its checks come in two parts, each on a runner of its own, so neither waits for the other.
   acceptance:
     name: Acceptance (Ubuntu ${{ matrix.ubuntu }}, part ${{ matrix.part }})
-    needs: lint
-    if: needs.lint.outputs.slow == 'true'
+    needs: scope
+    if: needs.scope.outputs.slow == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -304,9 +318,12 @@ jobs:
         # sudo keeps no variable, so the summary file is named: what a green run did not test is written there.
         env:
           PART: ${{ matrix.part }}
+          # certbot from the snap store against the test ACME server says something of the runner and fails nothing, and
+          # the snap store has held a run up for five minutes: weekly only.
+          SNAP_CERTBOT: ${{ github.event_name == 'schedule' && '1' || '0' }}
           # The measurements only record numbers and fail nothing, so an ordinary pull request does not run them.
           MEASURE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'scale')) && '1' || '0' }}
-        run: sudo MEASURE="$MEASURE" GO="$(command -v go)" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bash tests/acceptance-ci.sh --i-know "$PART"
+        run: sudo MEASURE="$MEASURE" SNAP_CERTBOT="$SNAP_CERTBOT" GO="$(command -v go)" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bash tests/acceptance-ci.sh --i-know "$PART"
 
   # Three checks of about a minute each, on one runner, so a run waits less for runners: the real-terminal tests,
   # which change nothing on the machine, then the setup on a public address, the path the acceptance run skips
@@ -314,8 +331,8 @@ jobs:
   # and back. That that machine has no PKI or server left is checked first, so it is a clean start for rc.10 too.
   short:
     name: Terminal, public address and rc.10 (Ubuntu ${{ matrix.ubuntu }})
-    needs: lint
-    if: needs.lint.outputs.slow == 'true'
+    needs: scope
+    if: needs.scope.outputs.slow == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -356,8 +373,8 @@ jobs:
   # program, and the way back from a lost server.
   restore:
     name: Backup and restore of the CA (Ubuntu ${{ matrix.ubuntu }})
-    needs: lint
-    if: needs.lint.outputs.slow == 'true'
+    needs: scope
+    if: needs.scope.outputs.slow == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -394,8 +411,8 @@ jobs:
   # when a command of the change is more than 10% slower than the base. Both numbers and the ratio go to the summary.
   scale:
     name: Scale (Ubuntu ${{ matrix.ubuntu }}, ${{ matrix.clients }} clients)
-    needs: lint
-    if: inputs.scale || github.event_name == 'schedule' || github.ref_type == 'tag' || (needs.lint.outputs.slow == 'true' && contains(github.event.pull_request.labels.*.name, 'scale'))
+    needs: scope
+    if: inputs.scale || github.event_name == 'schedule' || github.ref_type == 'tag' || (needs.scope.outputs.slow == 'true' && contains(github.event.pull_request.labels.*.name, 'scale'))
     strategy:
       fail-fast: false
       matrix:
@@ -465,7 +482,7 @@ jobs:
   # and on a tag, as release prep.
   tunnels:
     name: Tunnels (Ubuntu 24.04, 50 at once)
-    needs: lint
+    needs: scope
     if: inputs.tunnels || github.event_name == 'schedule' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -504,8 +521,8 @@ jobs:
   # code, its tests or the runner (scripts/ci-scope.sh); other pull requests do not wait for it.
   mutation:
     name: Mutation testing (CRL)
-    needs: lint
-    if: needs.lint.outputs.mutation == 'true'
+    needs: scope
+    if: needs.scope.outputs.mutation == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -528,7 +545,7 @@ jobs:
   # A real virtual machine, so a real reboot. Not on every push: it takes several minutes.
   reboot:
     name: Reboot test (Ubuntu ${{ matrix.ubuntu }})
-    needs: lint
+    needs: scope
     # A manual run for the scale measurements, the tunnels or the mutation testing only skips it.
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.vm_only || (!inputs.scale && !inputs.tunnels && !inputs.mutation))) || github.ref_type == 'tag'
     strategy:
@@ -561,7 +578,7 @@ jobs:
   # arm64 runners are free only for public repositories. Not on every push: the code is the same.
   acceptance-arm:
     name: Acceptance (Ubuntu 24.04, arm64)
-    needs: lint
+    needs: scope
     if: ${{ !github.event.repository.private && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.vm_only || (!inputs.scale && !inputs.tunnels && !inputs.mutation))) || github.ref_type == 'tag') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
@@ -580,7 +597,9 @@ jobs:
       - name: The runner must not already have a PKI or server
         run: sudo test ! -e /root/pki && test ! -e /etc/openvpn/server/server.conf
       - name: Real setup and client on arm64
-        run: sudo GO="$(command -v go)" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bash tests/acceptance-ci.sh --i-know
+        env:
+          SNAP_CERTBOT: ${{ github.event_name == 'schedule' && '1' || '0' }}
+        run: sudo SNAP_CERTBOT="$SNAP_CERTBOT" GO="$(command -v go)" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bash tests/acceptance-ci.sh --i-know
 
   # The one check a branch rule requires. Matrix job names cannot be required reliably when they are skipped.
   # A manual run for one part only, such as the reboot and arm64 tests, gets another name: it skips the
@@ -591,13 +610,14 @@ jobs:
     # stays a draft result, and a ready pull request, whose run starts at ready_for_review, always gets "CI result".
     name: "${{ inputs.vm_only && 'VM qualification result' || inputs.scale && 'Scale measurement result' || inputs.tunnels && 'Tunnels result' || inputs.mutation && 'Mutation testing result' || github.event.pull_request.draft && 'Draft result: Lint and unit tests' || 'CI result' }}"
     if: always()
-    needs: [lint, test, acceptance, short, restore, scale, tunnels, mutation, acceptance-arm, reboot]
+    needs: [scope, lint, test, acceptance, short, restore, scale, tunnels, mutation, acceptance-arm, reboot]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Every needed job must have passed
         env:
-          CODE: ${{ needs.lint.outputs.code }}
+          CODE: ${{ needs.scope.outputs.code }}
+          SCOPE: ${{ needs.scope.result }}
           LINT: ${{ needs.lint.result }}
           TEST: ${{ needs.test.result }}
           ACCEPTANCE: ${{ needs.acceptance.result }}
@@ -607,7 +627,7 @@ jobs:
           TUNNELS: ${{ needs.tunnels.result }}
           TUNNELS_ONLY: ${{ inputs.tunnels && 'true' || 'false' }}
           MUTATION: ${{ needs.mutation.result }}
-          MUTATION_DUE: ${{ needs.lint.outputs.mutation }}
+          MUTATION_DUE: ${{ needs.scope.outputs.mutation }}
           ARM: ${{ needs.acceptance-arm.result }}
           REBOOT: ${{ needs.reboot.result }}
           VM_ONLY: ${{ inputs.vm_only && 'true' || 'false' }}
@@ -615,12 +635,15 @@ jobs:
           DRAFT: ${{ github.event.pull_request.draft && 'true' || 'false' }}
           EVENT: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
-          TREE: ${{ needs.lint.outputs.tree }}
+          TREE: ${{ needs.scope.outputs.tree }}
         run: |
-          echo "Lint: $LINT, Test: $TEST, Acceptance: $ACCEPTANCE, terminal, public address and rc.10: $SHORT, restore: $RESTORE, scale: $SCALE, tunnels: $TUNNELS, mutation testing: $MUTATION (due: $MUTATION_DUE), arm64: $ARM, reboot: $REBOOT, code changed: $CODE, reboot and arm64 only: $VM_ONLY, scale only: $SCALE_ONLY, tunnels only: $TUNNELS_ONLY"
+          echo "Scope: $SCOPE, Lint: $LINT, Test: $TEST, Acceptance: $ACCEPTANCE, terminal, public address and rc.10: $SHORT, restore: $RESTORE, scale: $SCALE, tunnels: $TUNNELS, mutation testing: $MUTATION (due: $MUTATION_DUE), arm64: $ARM, reboot: $REBOOT, code changed: $CODE, reboot and arm64 only: $VM_ONLY, scale only: $SCALE_ONLY, tunnels only: $TUNNELS_ONLY"
           echo "Tree $TREE" >> "$GITHUB_STEP_SUMMARY"
+          # Without Scope nobody decided what had to run, so nothing below could tell a skipped test from one not needed.
+          test "$SCOPE" = success
+          case $CODE in true|false) ;; *) echo "Scope did not say whether the code changed: '$CODE'"; exit 1 ;; esac
           test "$LINT" = success
-          # The mutation testing runs when Lint said so, and only then: one that should have run and did not is no pass.
+          # The mutation testing runs when Scope said so, and only then: one that should have run and did not is no pass.
           if [ "$MUTATION_DUE" = true ]; then test "$MUTATION" = success; else test "$MUTATION" = skipped; fi
           # A draft is named "Draft result: Lint and unit tests", which no rule requires, so it can pass here: it is
           # never "CI result". It needs the unit tests green, or skipped when the change needs none.
