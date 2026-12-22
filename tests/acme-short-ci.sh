@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# acme.sh on a server without snap, on the machine rc10-upgrade-ci.sh leaves: this code installed, with a server.
+# acme.sh on a server without snap, on the machine upgrade-ci.sh leaves: this code installed, with a server.
 # Starts Pebble, runs tests/acme-sh-ci.sh, then Remove everything and the check that acme.sh went with it.
 #   acme-short-ci.sh --i-know
 set -Eeuo pipefail

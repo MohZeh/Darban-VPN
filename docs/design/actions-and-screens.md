@@ -139,5 +139,4 @@ value is not valid; from the menu that never happens, since the screen checked i
 of the CA key that `darban list` needs: whether `private/ca.key` is the key of `ca.crt`. It answers only when it can
 tell for sure; for an encrypted key, or one of a kind it does not read, openssl tells, with the words it always had.
 The rows come with their sort fields, and Bash sorts them in its locale, as before. `tests/run-tests.sh` compares the
-table with the one Bash laid out before (`tests/fixtures/list-clients-before.txt`), in a UTF-8 locale and in the C
-locale.
+whole output with a written sample (`tests/fixtures/list-clients.txt`), in a UTF-8 locale and in the C locale.

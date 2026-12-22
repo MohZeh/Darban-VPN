@@ -31,6 +31,19 @@
 8. Nothing that is installed runs Python, so a server needs none (#120). In the files of INSTALLED_PARTS no line names
    python or pip, but a line that is a comment as a whole, and no file is a .py file. Go tests are not
    installed. PYTHON_ALLOWED lists the one exception, a package the removal takes away. --self-test plants such calls.
+9. The manager names each variable it reads for the tests, DARBAN_TEST_*, in one list of lib/darban/paths.sh, and the
+   list names no other (R18-16). No other part of what is installed names one.
+10. The locks nest in the one order of docs/design/jobs.md and never twice (G3, G15). What runs under the lock of the
+   link files (links_locked) takes no other; the link service and darban-core job take none of the manager's; ca_lock
+   takes its lock once in a process; the runner of a job (JOB_RUNNER) takes none itself, takes its run lock without
+   waiting and asks nobody; the installer takes the setup lock before the CA lock, and no part of the manager takes the
+   setup lock. That document names the locks in LOCK_ORDER.
+11. setup/install.sh replaces the installed files under the lock every writer takes, and gives it back after the last
+   one and before darban restore --resume, which takes it itself; nothing in between takes it again (M24-08).
+12. The units of the five-minute check may write what it writes though their /etc is read-only: UNIT_LINES, the settings
+   directory for a renewed certificate of the links (G16), and the directory of server.conf for the refused
+   connections (G21). No stand-in has a read-only /etc.
+--self-test breaks each part of rules 9 to 12 in a small sample, one at a time, and fails unless each is caught.
 """
 import collections
 import os
@@ -481,6 +494,204 @@ def python_self_test():
     return 1 if failed else 0
 
 
+TEST_VARIABLE = re.compile(r'DARBAN_TEST_[A-Z_]+')
+TEST_LIST = re.compile(r'^# Variables for the tests only.*?^# scripts/check-modules\.py checks', re.MULTILINE | re.DOTALL)
+PATHS = f'{MODULES}/paths.sh'
+
+
+def without_comments(text):
+    return '\n'.join('' if line.lstrip().startswith('#') else line for line in text.split('\n'))
+
+
+def test_variable_problems(files):
+    """The variables for the tests are the ones paths.sh lists, all of them, and only the manager reads them."""
+    problems = []
+    found = TEST_LIST.search(files.get(PATHS, ''))
+    listed = set(TEST_VARIABLE.findall(found.group())) if found else set()
+    if not listed:
+        problems.append(f'{PATHS}: no list of the variables for the tests, from "# Variables for the tests only" on')
+    used = {}
+    for path, text in files.items():
+        if path == MANAGER or path.startswith(MODULES + '/'):
+            for name in TEST_VARIABLE.findall(without_comments(text)):
+                used.setdefault(name, path)
+        elif path.startswith(('lib/', 'setup/', 'systemd/')):
+            for name in sorted(set(TEST_VARIABLE.findall(text))):
+                problems.append(f'{path}: names {name}: only the manager reads a variable for the tests')
+    for name in sorted(set(used) - listed):
+        problems.append(f'{used[name]}: reads {name}, which the list in {PATHS} does not name')
+    for name in sorted(listed - set(used)):
+        problems.append(f'{PATHS}: lists {name}, which nothing reads any more')
+    return problems
+
+
+LOCKS_DOC = 'docs/design/jobs.md'
+LOCK_ORDER = ('`darban_setup_lock`', '`.start.lock`', '`<ID>.run`', '`ca_lock`', '`$USERS_DIR.lock`', '`links_locked`')
+JOB_RUNNER = ('job_start', 'job_run', 'job_step', 'job_do', 'job_update', 'job_body')
+JOBS = f'{MODULES}/jobs.sh'
+INSTALLER = 'setup/install.sh'
+UNDER_LINKS = re.compile(r'links_locked ([a-z_]+)')
+OUTER_LOCKS = re.compile(r'ca_lock|darban_lock|events_lock|with_link_lock')
+MANAGER_LOCKS = re.compile(r'ca_lock|darban_lock|darban_setup_lock|links_locked|with_link_lock|events_lock|restore_locked')
+ASKS = re.compile(r'\b(?:ask|confirm_choice|choose_one|prompt_valid|pause)\b')
+
+
+def first_line(lines, pattern, after=0):
+    """The number of the first line after line number "after" that the pattern finds, or 0."""
+    return next((number for number, line in enumerate(lines, 1) if number > after and re.search(pattern, line)), 0)
+
+
+def lock_problems(files):
+    """The locks are taken in one order, and never twice."""
+    problems = []
+    manager = {path: text for path, text in files.items() if path.startswith(MODULES + '/')}
+    bodies = {}
+    for text in manager.values():
+        for name, (_, body) in function_bodies(text).items():
+            bodies[name] = '\n'.join(body)
+    # rm is a command, not a function of the manager.
+    for name in sorted({name for text in manager.values() for name in UNDER_LINKS.findall(text)} - {'rm'}):
+        if name not in bodies:
+            problems.append(f'{MODULES}: {name}, run under the lock of the link files, is not found')
+        elif OUTER_LOCKS.search(bodies[name]):
+            problems.append(f'{MODULES}: {name} runs under the lock of the link files and takes another')
+    for path, text in files.items():
+        if path.startswith('internal/linkd/') and re.search(r'darban_lock|/run/darban\.lock', text):
+            problems.append(f'{path}: the link service takes only the lock of the link files')
+        if path.startswith('internal/jobs/') and re.search(r'darban\.lock|darban-setup\.lock|users\.lock|identity', text):
+            problems.append(f'{path}: darban-core job takes no lock of the manager')
+        if path.startswith(MODULES + '/') and 'darban_setup_lock' in text:
+            problems.append(f'{path}: no part of the manager takes the setup lock')
+    if 'if (( CA_LOCKED )); then return 0; fi' not in files.get(f'{MODULES}/core.sh', ''):
+        problems.append(f'{MODULES}/core.sh: ca_lock must take the lock only when this process does not hold it')
+    order = files.get(LOCKS_DOC, '').split('\n')
+    start = first_line(order, '^## The order of the locks')
+    before = start
+    for token in LOCK_ORDER:
+        line = first_line(order, re.escape(token), start) if start else 0
+        if line <= before:
+            problems.append(f'{LOCKS_DOC}: the order of the locks must name {token} after the one before it')
+        before = line or before
+    for name in JOB_RUNNER:
+        if name not in bodies:
+            problems.append(f'{JOBS}: no {name}(), a part of the runner of a job; update JOB_RUNNER')
+        elif MANAGER_LOCKS.search(without_comments(bodies[name])):
+            problems.append(f'{JOBS}: {name} takes a lock of the manager; the action of the job takes them')
+    jobs = files.get(JOBS, '')
+    if ASKS.search(without_comments(jobs)):
+        problems.append(f'{JOBS}: asks or pauses: a job waits for no person')
+    if 'flock -n "$JOB_RUN_FD"' not in jobs:
+        problems.append(f'{JOBS}: the run lock of a job must be taken without waiting')
+    reader = 'internal/jobs/lock_linux.go'
+    if sum('LOCK_NB' in line for line in files.get(reader, '').split('\n')) != 1:
+        problems.append(f'{reader}: one lock, the run lock, is only tried (LOCK_NB); the others are waited for')
+    install = files.get(INSTALLER, '').split('\n')
+    setup, lock = first_line(install, r'^darban_setup_lock \|\| exit 1'), first_line(install, 'darban_lock 60')
+    if not 0 < setup < lock:
+        problems.append(f'{INSTALLER}: must take the setup lock, and before the CA lock')
+    return problems
+
+
+def install_problems(files):
+    """The installed files are replaced under the lock, which is given back before the restore is resumed."""
+    lines = files.get(INSTALLER, '').split('\n')
+    lock = first_line(lines, '^DARBAN_RESTORE_OWNER=1 darban_lock ')
+    first = first_line(lines, r'^rm -f -- "\$LIB/\.installed"$')
+    last = first_line(lines, '^systemctl daemon-reload$')
+    unlock = first_line(lines, '^flock -u 9; exec 9>&-$', last) if last else 0
+    resume = first_line(without_comments('\n'.join(lines)).split('\n'), 'darban restore --resume')
+    if not (lock and first and last and unlock and resume):
+        return [f'{INSTALLER}: a step of the install is not found: the lock, the first file, the last, the unlock, or the resume']
+    problems = []
+    if not lock < first:
+        problems.append(f'{INSTALLER}: the lock must come before the first file is replaced')
+    if not last < unlock < resume:
+        problems.append(f'{INSTALLER}: the lock must be given back after the last file and before the restore is resumed')
+    if sum(bool(re.search('darban_lock|darban restore', line)) for line in lines[lock - 1:unlock]) != 1:
+        problems.append(f'{INSTALLER}: something between the lock and the unlock takes the lock again')
+    return problems
+
+
+UNIT_LINES = {f'systemd/{unit}.service': ('ReadWritePaths=-/etc/darban', 'ReadWritePaths=-/etc/openvpn/server')
+              for unit in ('darban-sweep', 'darban-expire')}
+
+
+def unit_problems(files):
+    """The five-minute check may write the certificate of the links and the refused connections."""
+    return [f'{path}: no line "{line}", so the five-minute check cannot write there'
+            for path, lines in UNIT_LINES.items() for line in lines if line not in files.get(path, '').split('\n')]
+
+
+def static_problems(files):
+    return test_variable_problems(files) + lock_problems(files) + install_problems(files) + unit_problems(files)
+
+
+STATIC_SAMPLE = {
+    MANAGER: 'if [[ -n ${DARBAN_TEST_ONE:-} ]]; then :; fi\n',
+    PATHS: '# Variables for the tests only.\n#   DARBAN_TEST_ONE=1  that step fails\n#   DARBAN_TEST_TWO=1  so does that\n'
+           '# scripts/check-modules.py checks this list.\n',
+    f'{MODULES}/core.sh': 'ca_lock() {\n    if (( CA_LOCKED )); then return 0; fi\n    darban_lock 5\n}\n',
+    f'{MODULES}/shares.sh': 'end_link() {\n    links_locked rm -f "$1"\n    links_locked write_link "$1"\n}\n'
+                            'write_link() {\n    printf x >"$1"\n}\n: "${DARBAN_TEST_TWO:-}"\n',
+    JOBS: '# DARBAN_TEST_OLD, ask and ca_lock, in a comment, are none\n'
+          + ''.join(f'{name}() {{\n    # ca_lock is taken by the action\n    :\n}}\n' for name in JOB_RUNNER)
+          + 'job_mark() { flock -n "$JOB_RUN_FD"; }\n',
+    'lib/common.sh': 'darban_lock() { :; }\n',
+    'internal/linkd/files.go': 'package linkd\n',
+    'internal/jobs/lock_linux.go': 'try(LOCK_EX | LOCK_NB)\nwait(LOCK_EX)\n',
+    LOCKS_DOC: '`links_locked` is named before its place.\n## The order of the locks\n' + ''.join(f'- {token}\n' for token in LOCK_ORDER),
+    INSTALLER: 'darban_setup_lock || exit 1\nDARBAN_RESTORE_OWNER=1 darban_lock 60\nrm -f -- "$LIB/.installed"\n'
+               'place files\nsystemctl daemon-reload\nflock -u 9; exec 9>&-\n# then the restore\ndarban restore --resume\n',
+    **{path: '\n'.join(('[Service]', *lines, '')) for path, lines in UNIT_LINES.items()},
+}
+# (file, what stands in the sample, what is planted instead, the one problem it must give)
+STATIC_PLANTED = [
+    (PATHS, '# Variables for the tests only', '# Variables', ('no list of the variables', 'reads DARBAN_TEST_ONE, which',
+                                                             'reads DARBAN_TEST_TWO, which')),
+    (PATHS, '#   DARBAN_TEST_TWO=1  so does that\n', '', ('shares.sh: reads DARBAN_TEST_TWO, which',)),
+    (MANAGER, 'DARBAN_TEST_ONE', 'ONE', ('lists DARBAN_TEST_ONE, which nothing reads',)),
+    ('lib/common.sh', ':;', ': "$DARBAN_TEST_ONE";', ('lib/common.sh: names DARBAN_TEST_ONE',)),
+    (f'{MODULES}/shares.sh', 'write_link() {', 'other() {', ('write_link, run under the lock of the link files, is not found',)),
+    (f'{MODULES}/shares.sh', '    printf x', '    ca_lock; printf x', ('write_link runs under the lock of the link files and takes',)),
+    ('internal/linkd/files.go', 'package linkd', 'const lock = "/run/darban.lock"', ('the link service takes only',)),
+    (f'{MODULES}/core.sh', 'if (( CA_LOCKED ))', 'if false', ('ca_lock must take the lock only when',)),
+    (LOCKS_DOC, '- `.start.lock`\n- `<ID>.run`\n', '- `<ID>.run`\n- `.start.lock`\n', ('must name `<ID>.run` after',)),
+    (LOCKS_DOC, '- `links_locked`\n', '', ('must name `links_locked` after',)),
+    (JOBS, 'job_step() {', 'job_stage() {', ('no job_step()',)),
+    (JOBS, 'job_body() {\n', 'job_body() {\n    ca_lock\n', ('job_body takes a lock of the manager',)),
+    (JOBS, 'job_mark() { ', 'job_mark() { pause; ', ('a job waits for no person',)),
+    (JOBS, 'flock -n', 'flock', ('must be taken without waiting',)),
+    ('internal/jobs/lock_linux.go', 'wait(LOCK_EX)', 'try(LOCK_EX | LOCK_NB)', ('one lock, the run lock, is only tried',)),
+    ('internal/jobs/lock_linux.go', 'wait(', 'wait("/run/darban.lock", ', ('darban-core job takes no lock of the manager',)),
+    (INSTALLER, 'darban_setup_lock || exit 1\n', '', ('must take the setup lock',)),
+    (f'{MODULES}/core.sh', '    darban_lock 5', '    darban_setup_lock; darban_lock 5', ('no part of the manager takes the setup lock',)),
+    (INSTALLER, 'systemctl daemon-reload\n', '', ('a step of the install is not found',)),
+    (INSTALLER, 'DARBAN_RESTORE_OWNER=1 darban_lock 60\nrm -f -- "$LIB/.installed"\n',
+     'rm -f -- "$LIB/.installed"\nDARBAN_RESTORE_OWNER=1 darban_lock 60\n', ('the lock must come before the first file',)),
+    (INSTALLER, 'flock -u 9; exec 9>&-\n# then the restore\ndarban restore --resume\n', 'darban restore --resume\nflock -u 9; exec 9>&-\n',
+     ('the lock must be given back', 'takes the lock again')),
+    (INSTALLER, 'place files', 'darban_lock 60', ('takes the lock again',)),
+    *((path, line + '\n', '', (f'{path}: no line "{line}"',)) for path, lines in UNIT_LINES.items() for line in lines),
+]
+
+
+def static_self_test():
+    """The sample has no problem, and each fault planted in it gives its own and no other."""
+    failed = [f'the sample itself: {problem}' for problem in static_problems(STATIC_SAMPLE)]
+    for path, there, planted, wanted in STATIC_PLANTED:
+        if STATIC_SAMPLE[path].count(there) != 1:
+            failed.append(f'{path}: the sample does not hold "{there.strip()}" once')
+            continue
+        problems = static_problems({**STATIC_SAMPLE, path: STATIC_SAMPLE[path].replace(there, planted)})
+        if len(problems) != len(wanted) or not all(any(want in problem for problem in problems) for want in wanted):
+            failed.append(f'{path}: "{planted.strip()}" for "{there.strip()}" gives {problems}, not {wanted}')
+    for problem in failed:
+        print(f'ERROR: self-test: {problem}', file=sys.stderr)
+    print(f'Self-test of the locks, the install, the units and the variables for the tests: {len(STATIC_PLANTED)} planted; '
+          f'{len(failed)} problem(s).')
+    return 1 if failed else 0
+
+
 CORE_SELF_TEST = [
     ('internal/planted.go', 'type AgentRef struct{}\nvar maxCredit = 1\n// the buyer pays\nconst a = "insufficient_credit"\n'
                             '// a User-Agent\nfunc Telegram() {}\n// Darban-WebPanel\nconst PanelGroup = "x"\n'),
@@ -578,7 +789,7 @@ def self_test():
 
 def main():
     if sys.argv[1:] == ['--self-test']:
-        return self_test() | core_self_test() | python_self_test()
+        return self_test() | core_self_test() | python_self_test() | static_self_test()
     base = sys.argv[1] if len(sys.argv) > 1 else ''
     title = os.environ.get('TITLE', '').strip().splitlines()[0:1]
     title = title[0] if title else ''
@@ -591,6 +802,8 @@ def main():
     problems += action_problems(files)
     problems += core_problems(core_files(), CORE_ALLOWED)
     problems += python_problems(core_files(INSTALLED_PARTS))
+    problems += static_problems({**dict(core_files(('bin', 'lib', 'setup', 'systemd', 'internal/linkd', 'internal/jobs'))),
+                                 LOCKS_DOC: (ROOT / LOCKS_DOC).read_text(encoding='utf-8')})
     compared = 'not compared with a base'
     if base and not re.fullmatch(r'0+', base) and REFACTOR.match(title):
         before = base_functions(base)

@@ -8,8 +8,8 @@ set -Eeuo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib-ids.sh"
 [[ ${1:-} == --i-know ]] || { echo 'This reconfigures the machine. Use only on a disposable one: acceptance-ci.sh --i-know [1|2]' >&2; exit 2; }
 # After the install and the first client, the checks come in two parts, so CI runs each on a runner of its own:
-# 1 is revocation, the CRL, the ends of sessions and the connection events; 2 is the settings, the network, links
-# and files, certbot, the update and the removal. With no part named, both run, one after the other.
+# 1 is revocation, the CRL, the ends of sessions, the connection events and what a program changes; 2 is the settings,
+# the network, links and files, certbot, the update and the removal. With no part named, both run, one after the other.
 PART=${2:-all}
 [[ $PART == all || $PART == 1 || $PART == 2 ]] || { echo "No such part: $PART. The parts are 1 and 2." >&2; exit 2; }
 part() { [[ $PART == all || $PART == "$1" ]]; }
@@ -267,6 +267,45 @@ if [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]]; then
     echo 'PASS: the SSH user gets a private copy of the profile.'
 fi
 echo 'PASS: the tool saw the real connection after sharing.'
+
+# The socket of programs, for both parts: a request of the console api_key, as the user of a program.
+api_send() {
+    # api_send <request> [<key>]: one connection of the socket, with the key of a program, the console's when none is given;
+    # prints the response.
+    printf '{"program":{"key":"%s"},%s' "${2:-$api_key}" "${1#\{}" | runuser -u darban-program-ci -- python3 -I -c '
+import socket, sys
+c = socket.socket(socket.AF_UNIX)
+c.settimeout(30)
+c.connect("/run/darban/api.sock")
+c.sendall(sys.stdin.buffer.read())
+c.shutdown(socket.SHUT_WR)
+while True:
+    data = c.recv(65536)
+    if not data:
+        break
+    sys.stdout.buffer.write(data)
+'
+}
+api_field() { python3 -I -c 'import json, sys
+value = json.load(sys.stdin)
+for key in sys.argv[1].split("."):
+    value = value[key]
+print(value)' "$1"; }
+api_login() {
+    # api_login: a new session of the owner; sets api_session, the "session" object of a request.
+    local out token
+    out=$(api_send "{\"verb\":\"auth.login\",\"params\":{\"person\":\"$api_person\",\"password\":\"$api_password\",\"channel\":\"local\",\"address\":\"127.0.0.1\"}}")
+    token=$(api_field result.token <<<"$out") || { echo "FAIL: no session: $out"; exit 1; }
+    api_session="{\"token\":\"$token\",\"channel\":\"local\",\"address\":\"127.0.0.1\"}"
+}
+api_ok() {
+    # api_ok <verb> <params> [<more of the request>]: asks as the owner who signed in, prints the response, and fails
+    # unless it is ok.
+    local out
+    out=$(api_send "{\"verb\":\"$1\",\"session\":$api_session,${3:-}\"params\":$2}")
+    [[ $(api_field status <<<"$out") == ok ]] || { echo "FAIL: $1 through the socket: $out" >&2; return 1; }
+    printf '%s\n' "$out"
+}
 
 # ---------- part 1: revocation, the CRL, the ends of sessions and the connection events ----------
 if part 1; then
@@ -824,6 +863,86 @@ ip netns del "$NS-t"
 ip link del dt4 2>/dev/null || true
 connect "$PROFILE" "$LOG/t1-back.log"; disconnect
 echo 'PASS: back to UDP only, server.conf is the same as before, byte for byte, and the first profile connects.'
+
+# What a program changes on the server, asked through the socket as a console asks, against the real OpenVPN, NAT and age:
+# a user suspended and resumed, a setting that waits for its confirmation, and a backup. Only when this part runs alone:
+# part 2 checks that the install opened nothing for programs, on a server where nothing opened it before.
+if [[ $PART == 1 ]]; then
+    darban programs access local
+    useradd --system --no-create-home --shell /usr/sbin/nologin --groups darban-api darban-program-ci
+    api_made=$("$CORE" programs add --name 'CI console' --kind console --scopes read,manage,settings,network,admin)
+    api_key=$(awk -F '\t' '$1 == "key" {print $2}' <<<"$api_made")
+    api_password=$(openssl rand -hex 16)
+    out=$(printf 'Acceptance\n%s\n%s\n' "$api_password" "$api_password" | darban persons add-owner)
+    api_person=$(sed -n 's/.*with the ID \([0-9a-f]\{32\}\).*/\1/p' <<<"$out")
+    [[ -n $api_person ]] || { echo "FAIL: no owner to sign in: $out"; exit 1; }
+    api_login
+
+    s_user=$(darban user create apisuspend --json | python3 -c 'import json, sys; print(next(r["fields"]["id"] for r in json.load(sys.stdin)["records"] if r["kind"] == "user"))')
+    s_cn=$(darban profile add "$s_user" --json | python3 -c 'import json, sys; print(next(r["fields"]["name"] for r in json.load(sys.stdin)["records"] if r["kind"] == "client"))')
+    api_ok profiles.download "{\"user\":\"$s_user\",\"profile\":\"$s_cn\"}" | api_field result.file >"$LOG/api-suspend.ovpn"
+    s_open() { darban connected | grep apisuspend >/dev/null; }
+    connect "$LOG/api-suspend.ovpn" "$LOG/api-suspend-1.log"
+    s_open || { echo 'FAIL: the session of the user is not listed.'; darban connected; exit 1; }
+    out=$(api_ok users.suspend "{\"user\":\"$s_user\"}")
+    [[ $(api_field result.status <<<"$out") == suspended ]] || { echo "FAIL: users.suspend: $out"; exit 1; }
+    for _ in $(seq 1 10); do s_open || break; sleep 0.5; done
+    if s_open; then echo 'FAIL: the session of a suspended user stays open.'; darban connected; exit 1; fi
+    disconnect
+    refused "$LOG/api-suspend.ovpn" "$LOG/api-suspend-2.log" 'Failed running command (--client-connect)' \
+        || { echo 'FAIL: a suspended user connects.'; tail -n 15 "$LOG/api-suspend-2.log"; exit 1; }
+    disconnect
+    out=$(api_ok users.resume "{\"user\":\"$s_user\"}")
+    [[ $(api_field result.status <<<"$out") == active ]] || { echo "FAIL: users.resume: $out"; exit 1; }
+    connect "$LOG/api-suspend.ovpn" "$LOG/api-suspend-3.log" || { echo 'FAIL: the same profile does not connect after users.resume.'; tail -n 30 "$LOG/api-suspend-3.log"; exit 1; }
+    disconnect
+    echo 'PASS: users.suspend through the socket ends the real session and refuses the profile, and users.resume lets the same file in.'
+
+    # TCP MSS is a setting of group 3 that restarts nothing: planned, applied, waiting, confirmed.
+    s_mss() { grep -c -F "tcp option maxseg size > $1 tcp option maxseg size set $1" /etc/darban/nat.nft || true; }
+    s_change() {
+        # s_change <value>: tcp_mss through plan, apply and confirm; the change waits between the last two.
+        local plan pending
+        plan=$(api_ok settings.plan "{\"changes\":[{\"key\":\"tcp_mss\",\"value\":\"$1\"}]}" | api_field result.plan)
+        api_ok settings.apply "{\"plan\":\"$plan\"}" >/dev/null
+        pending=$(api_ok settings.pending '{}')
+        [[ $(api_field result.pending.plan <<<"$pending") == "$plan" ]] || { echo "FAIL: the applied change does not wait: $pending"; return 1; }
+        api_ok settings.confirm "{\"plan\":\"$plan\"}" >/dev/null
+        pending=$(api_ok settings.pending '{}')
+        [[ $(api_field result.pending <<<"$pending") == None ]] || { echo "FAIL: a confirmed change still waits: $pending"; return 1; }
+    }
+    s_change 1400
+    grep -qx 'TCP_MSS=1400' /etc/darban/config
+    [[ $(s_mss 1400) == 4 ]] || { echo 'FAIL: settings.confirm did not keep the TCP MSS in the rules.'; exit 1; }
+    nft list chain ip darban forward | grep 'maxseg size set 1400' >/dev/null
+    s_change 0
+    [[ $(s_mss 1330) == 4 ]] || { echo 'FAIL: 0 did not bring the default TCP MSS back.'; exit 1; }
+    if grep -q '^TCP_MSS=' /etc/darban/config; then echo 'FAIL: the default TCP MSS left a line in the config file.'; exit 1; fi
+    echo 'PASS: a setting changed through the socket waits for its confirmation, and confirmed, it is in the rules and stays.'
+
+    # A backup with the key of the owner: a job, listed when it is done, and opened by that key alone.
+    apt-get -o Acquire::Retries=3 -y -q install age >/dev/null
+    age-keygen -o "$LOG/owner.key" 2>/dev/null
+    api_ok backup.set_key "{\"public_key\":\"$(age-keygen -y "$LOG/owner.key")\"}" "\"recheck\":{\"password\":\"$api_password\"}," >/dev/null
+    job=$(api_ok backup.now '{}' | api_field result.job)
+    for (( try = 0; try < 150; try++ )); do
+        out=$(api_ok jobs.get "{\"id\":\"$job\"}")
+        case $(api_field result.state <<<"$out") in queued|running) sleep 0.2 ;; *) break ;; esac
+    done
+    [[ $(api_field result.state <<<"$out") == 'done' ]] || { echo "FAIL: backup.now did not end done: $out"; journalctl -u "darban-job-$job" --no-pager | tail -n 40; exit 1; }
+    archive=$(readlink -f /var/backups/darban-pki/latest.tar.age)
+    out=$(api_ok backup.list '{}')
+    python3 -I -c 'import json, sys; b, = json.load(sys.stdin)["result"]["backups"]; assert b["sha256"] == sys.argv[1], b' "$(sha256sum "$archive" | cut -d' ' -f1)" <<<"$out" \
+        || { echo "FAIL: backup.list does not hold the backup just made: $out"; exit 1; }
+    age -d -i "$LOG/owner.key" -o "$LOG/api-backup.tar" "$archive"
+    tar -tf "$LOG/api-backup.tar" | grep -x 'pki/private/ca.key' >/dev/null
+    rm -f "$LOG/api-backup.tar"
+    echo 'PASS: backup.now through the socket makes an archive that backup.list names and only the key of the owner opens.'
+
+    darban programs access off
+    if systemctl is-active --quiet darban-api.socket || [[ -e /run/darban/api.sock ]]; then echo 'FAIL: access off left the socket.'; exit 1; fi
+    userdel darban-program-ci
+fi
 fi
 
 # ---------- part 2: the settings, the network, links and files, certbot, the update and the removal ----------
@@ -1629,35 +1748,6 @@ api_made=$("$CORE" programs add --name 'CI console' --kind console --scopes read
 api_key=$(awk -F '\t' '$1 == "key" {print $2}' <<<"$api_made")
 api_console=$(awk -F '\t' '$1 == "program" {print $2}' <<<"$api_made")
 [[ $api_key == drbp_* && -n $api_console ]] || { echo 'FAIL: root made no console.'; exit 1; }
-api_send() {
-    # api_send <request> [<key>]: one connection of the socket, with the key of a program, the console's when none is given;
-    # prints the response.
-    printf '{"program":{"key":"%s"},%s' "${2:-$api_key}" "${1#\{}" | runuser -u darban-program-ci -- python3 -I -c '
-import socket, sys
-c = socket.socket(socket.AF_UNIX)
-c.settimeout(30)
-c.connect("/run/darban/api.sock")
-c.sendall(sys.stdin.buffer.read())
-c.shutdown(socket.SHUT_WR)
-while True:
-    data = c.recv(65536)
-    if not data:
-        break
-    sys.stdout.buffer.write(data)
-'
-}
-api_field() { python3 -I -c 'import json, sys
-value = json.load(sys.stdin)
-for key in sys.argv[1].split("."):
-    value = value[key]
-print(value)' "$1"; }
-api_login() {
-    # api_login: a new session of the owner; sets api_session, the "session" object of a request.
-    local out token
-    out=$(api_send "{\"verb\":\"auth.login\",\"params\":{\"person\":\"$api_person\",\"password\":\"$api_password\",\"channel\":\"local\",\"address\":\"127.0.0.1\"}}")
-    token=$(api_field result.token <<<"$out") || { echo "FAIL: no session: $out"; exit 1; }
-    api_session="{\"token\":\"$token\",\"channel\":\"local\",\"address\":\"127.0.0.1\"}"
-}
 api_password=$(openssl rand -hex 16)
 out=$(printf 'Acceptance\n%s\n%s\n' "$api_password" "$api_password" | darban persons add-owner)
 api_person=$(sed -n 's/.*with the ID \([0-9a-f]\{32\}\).*/\1/p' <<<"$out")

@@ -220,7 +220,7 @@ Lowering what the link service can do must not give it anything new: no `.url`, 
 2. **The management interface.** The unit allows `AF_INET` and `AF_INET6`, and not `AF_UNIX`.
 3. **Reload.** A renewed certificate is served after the reload, by the same MainPID.
 4. **A server without events.** The five-minute check ends the link of a connected client. The suite already tests this, and B does not change that code.
-5. **Unchanged jobs.** The reboot job, and the job that goes to rc.10 and back, pass unchanged. Going back to rc.10 brings back its own unit, so its link service asks the management interface again.
+5. **Unchanged jobs.** The reboot job, and the job that updates the releases before this code and goes back to v1.0.1, pass unchanged. Going back brings back the unit of that release, which runs as root, and the user `darban-link` goes.
 
 **C, in addition:**
 

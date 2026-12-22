@@ -1,0 +1,135 @@
+# What "darban list" prints for the clients of test_list_table_is_the_sample (tests/run-tests.sh), a part for each case.
+# A word between two @ depends on the date: the last day of a certificate, or the days that are left of it, 5 wide.
+== C.UTF-8
+  CLIENT                            STATUS    EXPIRES      DAYS  LAST SEEN   PROFILE
+  a-very-long-client-name-that-do…  VALID     2035-12-31  @LEFT@  -           -
+  alice                             VALID     @DAY-ALICE@  @LEFT-ALICE@  -           -
+  bob                               VALID     2035-12-31  @LEFT@  2 h ago     ✓ on server
+  carol-soon                        VALID     @DAY-SOON@  @LEFT-SOON@  -           -
+  erin                              VALID     2035-12-31  @LEFT@  -           -
+  raw?byte                          VALID     2035-12-31  @LEFT@  -           -
+  twice                             VALID     2035-12-31  @LEFT@  -           -
+  twice                             VALID     2035-12-31  @LEFT@  -           -
+  x\xD8\xB9y                        VALID     2035-12-31  @LEFT@  -           -
+  لیل‌ا                       VALID     2035-12-31  @LEFT@  -           -
+  bad-date                          BAD-DATE  ?               -  -           -
+  e-state                           EXPIRED   2020-01-01      -  -           -
+  old-expired                       EXPIRED   2020-01-01      -  -           -
+
+  10 valid · 2 revoked · 3 expired · 1 expiring within 30 days
+  Revoked clients are hidden. To see them: sudo darban list --all
+
+  ! a-very-long-client-name-that-does-not-fit-the-column cannot be revoked here: pki/issued/a-very-long-client-name-that-does-not-fit-the-column.crt is missing; restore it from pki/certs_by_serial/A8.pem
+  ! bad-date cannot be revoked here: pki/issued/bad-date.crt is missing; restore it from pki/certs_by_serial/AC.pem
+  ! bob cannot be revoked here: pki/issued/bob.crt is missing; restore it from pki/certs_by_serial/A1.pem
+  ! carol-soon cannot be revoked here: pki/issued/carol-soon.crt is missing; restore it from pki/certs_by_serial/A2.pem
+  ! erin cannot be revoked here: pki/issued/erin.crt is missing; restore it from pki/certs_by_serial/A7.pem
+  ! old-expired cannot be revoked here: pki/issued/old-expired.crt is missing; restore it from pki/certs_by_serial/A3.pem
+  ! raw?byte cannot be revoked here: this tool cannot manage this name safely
+  ! twice cannot be revoked here: several valid certificates share this name; this tool will not guess which one to revoke
+  ! x\xD8\xB9y cannot be revoked here: this tool cannot manage this name safely
+  ! لیل‌ا cannot be revoked here: this tool cannot manage this name safely
+  ! Revoked but NOT blocked yet: dave, erin → Maintenance › 2
+== C.UTF-8 --all
+  CLIENT                            STATUS    EXPIRES      DAYS  LAST SEEN   PROFILE
+  a-very-long-client-name-that-do…  VALID     2035-12-31  @LEFT@  -           -
+  alice                             VALID     @DAY-ALICE@  @LEFT-ALICE@  -           -
+  bob                               VALID     2035-12-31  @LEFT@  2 h ago     ✓ on server
+  carol-soon                        VALID     @DAY-SOON@  @LEFT-SOON@  -           -
+  erin                              VALID     2035-12-31  @LEFT@  -           -
+  raw?byte                          VALID     2035-12-31  @LEFT@  -           -
+  twice                             VALID     2035-12-31  @LEFT@  -           -
+  twice                             VALID     2035-12-31  @LEFT@  -           -
+  x\xD8\xB9y                        VALID     2035-12-31  @LEFT@  -           -
+  لیل‌ا                       VALID     2035-12-31  @LEFT@  -           -
+  bad-date                          BAD-DATE  ?               -  -           -
+  e-state                           EXPIRED   2020-01-01      -  -           -
+  old-expired                       EXPIRED   2020-01-01      -  -           -
+  dave                              REVOKED   2035-12-31      -  -           ✓ on server
+  erin                              REVOKED   2035-12-31      -  -           -
+
+  10 valid · 2 revoked · 3 expired · 1 expiring within 30 days
+  Revoked clients stay in the CA index because the CRL depends on them.
+
+  ! a-very-long-client-name-that-does-not-fit-the-column cannot be revoked here: pki/issued/a-very-long-client-name-that-does-not-fit-the-column.crt is missing; restore it from pki/certs_by_serial/A8.pem
+  ! bad-date cannot be revoked here: pki/issued/bad-date.crt is missing; restore it from pki/certs_by_serial/AC.pem
+  ! bob cannot be revoked here: pki/issued/bob.crt is missing; restore it from pki/certs_by_serial/A1.pem
+  ! carol-soon cannot be revoked here: pki/issued/carol-soon.crt is missing; restore it from pki/certs_by_serial/A2.pem
+  ! erin cannot be revoked here: pki/issued/erin.crt is missing; restore it from pki/certs_by_serial/A7.pem
+  ! old-expired cannot be revoked here: pki/issued/old-expired.crt is missing; restore it from pki/certs_by_serial/A3.pem
+  ! raw?byte cannot be revoked here: this tool cannot manage this name safely
+  ! twice cannot be revoked here: several valid certificates share this name; this tool will not guess which one to revoke
+  ! x\xD8\xB9y cannot be revoked here: this tool cannot manage this name safely
+  ! لیل‌ا cannot be revoked here: this tool cannot manage this name safely
+  ! Revoked but NOT blocked yet: dave, erin → Maintenance › 2
+== C
+  CLIENT                            STATUS    EXPIRES      DAYS  LAST SEEN   PROFILE
+  a-very-long-client-name-that-do...  VALID     2035-12-31  @LEFT@  -           -
+  alice                             VALID     @DAY-ALICE@  @LEFT-ALICE@  -           -
+  bob                               VALID     2035-12-31  @LEFT@  2 h ago     + on server
+  carol-soon                        VALID     @DAY-SOON@  @LEFT-SOON@  -           -
+  erin                              VALID     2035-12-31  @LEFT@  -           -
+  raw?byte                          VALID     2035-12-31  @LEFT@  -           -
+  twice                             VALID     2035-12-31  @LEFT@  -           -
+  twice                             VALID     2035-12-31  @LEFT@  -           -
+  x\xD8\xB9y                        VALID     2035-12-31  @LEFT@  -           -
+  ???????????                       VALID     2035-12-31  @LEFT@  -           -
+  bad-date                          BAD-DATE  ?               -  -           -
+  e-state                           EXPIRED   2020-01-01      -  -           -
+  old-expired                       EXPIRED   2020-01-01      -  -           -
+
+  10 valid | 2 revoked | 3 expired | 1 expiring within 30 days
+  Revoked clients are hidden. To see them: sudo darban list --all
+
+  ! a-very-long-client-name-that-does-not-fit-the-column cannot be revoked here: pki/issued/a-very-long-client-name-that-does-not-fit-the-column.crt is missing; restore it from pki/certs_by_serial/A8.pem
+  ! bad-date cannot be revoked here: pki/issued/bad-date.crt is missing; restore it from pki/certs_by_serial/AC.pem
+  ! bob cannot be revoked here: pki/issued/bob.crt is missing; restore it from pki/certs_by_serial/A1.pem
+  ! carol-soon cannot be revoked here: pki/issued/carol-soon.crt is missing; restore it from pki/certs_by_serial/A2.pem
+  ! erin cannot be revoked here: pki/issued/erin.crt is missing; restore it from pki/certs_by_serial/A7.pem
+  ! old-expired cannot be revoked here: pki/issued/old-expired.crt is missing; restore it from pki/certs_by_serial/A3.pem
+  ! raw?byte cannot be revoked here: this tool cannot manage this name safely
+  ! twice cannot be revoked here: several valid certificates share this name; this tool will not guess which one to revoke
+  ! x\xD8\xB9y cannot be revoked here: this tool cannot manage this name safely
+  ! ??????????? cannot be revoked here: this tool cannot manage this name safely
+  ! Revoked but NOT blocked yet: dave, erin -> Maintenance > 2
+== C --all
+  CLIENT                            STATUS    EXPIRES      DAYS  LAST SEEN   PROFILE
+  a-very-long-client-name-that-do...  VALID     2035-12-31  @LEFT@  -           -
+  alice                             VALID     @DAY-ALICE@  @LEFT-ALICE@  -           -
+  bob                               VALID     2035-12-31  @LEFT@  2 h ago     + on server
+  carol-soon                        VALID     @DAY-SOON@  @LEFT-SOON@  -           -
+  erin                              VALID     2035-12-31  @LEFT@  -           -
+  raw?byte                          VALID     2035-12-31  @LEFT@  -           -
+  twice                             VALID     2035-12-31  @LEFT@  -           -
+  twice                             VALID     2035-12-31  @LEFT@  -           -
+  x\xD8\xB9y                        VALID     2035-12-31  @LEFT@  -           -
+  ???????????                       VALID     2035-12-31  @LEFT@  -           -
+  bad-date                          BAD-DATE  ?               -  -           -
+  e-state                           EXPIRED   2020-01-01      -  -           -
+  old-expired                       EXPIRED   2020-01-01      -  -           -
+  dave                              REVOKED   2035-12-31      -  -           + on server
+  erin                              REVOKED   2035-12-31      -  -           -
+
+  10 valid | 2 revoked | 3 expired | 1 expiring within 30 days
+  Revoked clients stay in the CA index because the CRL depends on them.
+
+  ! a-very-long-client-name-that-does-not-fit-the-column cannot be revoked here: pki/issued/a-very-long-client-name-that-does-not-fit-the-column.crt is missing; restore it from pki/certs_by_serial/A8.pem
+  ! bad-date cannot be revoked here: pki/issued/bad-date.crt is missing; restore it from pki/certs_by_serial/AC.pem
+  ! bob cannot be revoked here: pki/issued/bob.crt is missing; restore it from pki/certs_by_serial/A1.pem
+  ! carol-soon cannot be revoked here: pki/issued/carol-soon.crt is missing; restore it from pki/certs_by_serial/A2.pem
+  ! erin cannot be revoked here: pki/issued/erin.crt is missing; restore it from pki/certs_by_serial/A7.pem
+  ! old-expired cannot be revoked here: pki/issued/old-expired.crt is missing; restore it from pki/certs_by_serial/A3.pem
+  ! raw?byte cannot be revoked here: this tool cannot manage this name safely
+  ! twice cannot be revoked here: several valid certificates share this name; this tool will not guess which one to revoke
+  ! x\xD8\xB9y cannot be revoked here: this tool cannot manage this name safely
+  ! ??????????? cannot be revoked here: this tool cannot manage this name safely
+  ! Revoked but NOT blocked yet: dave, erin -> Maintenance > 2
+== another CA key
+✗ ERROR: CA private key and CA certificate do not match.
+• Details: sudo darban status
+== encrypted CA key
+✗ ERROR: CA key is encrypted or invalid. Unattended CRL maintenance is not available.
+• Details: sudo darban status
+== no tls-crypt key
+✗ ERROR: OpenVPN tls-crypt.key is missing.
+• Details: sudo darban status
