@@ -16,6 +16,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 QUOTED = re.compile(r"""'([^'\n]{12,})'|"([^"\n]{12,})\"""")
+# An awk program is code, not screen text: a test may well have the same one for something else.
+AWK = re.compile(r'\{\s*printf?\b')
 ENTER = re.compile(r'Enter: (.+?) =>')
 OPTION_LABEL = re.compile(r' => [^\n]*?\{([^{}$\n]+)\}')
 
@@ -28,7 +30,7 @@ def literal_parts(text):
     # The fixed pieces of a quoted text: a variable or a command substitution splits it.
     for part in re.split(r'\$\(.*?\)|\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\\n|%s', text):
         part = part.strip()
-        if len(part) >= 12 and ' ' in part and re.search(r'[A-Za-z]{3}', part):
+        if len(part) >= 12 and ' ' in part and re.search(r'[A-Za-z]{3}', part) and not AWK.search(part):
             yield part
 
 
