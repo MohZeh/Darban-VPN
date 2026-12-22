@@ -94,7 +94,7 @@ load_config() {
     local key value old_iran='' old_direct='' direct='' bad rc=0
     # The defaults first: the menu reads the file again after each action, and a setting returned to its
     # default has no line left in the file.
-    DOWNLOAD_SSH_HOST='' DOWNLOAD_SSH_PORT=22 DOWNLOAD_SSH_USER=root CLIENT_CERT_DAYS='' LINK_PORT='' LINK_HOURS=''
+    DOWNLOAD_SSH_HOST='' DOWNLOAD_SSH_PORT=22 DOWNLOAD_SSH_USER=root CLIENT_CERT_DAYS='' LINK_PORT='' LINK_HOURS='' USER_ENDING_DAYS=''
     UPDATE_CHECK=yes SHARE_ID_IN_PROFILE=no BLOCK_COUNTRIES='' BLOCK_EXTRA='' COUNTRY_DIRECT=no
     DNS_SERVER=no DNS_UPSTREAM='' DNS_TLS=no DNS_FORCE=yes DNS_DNSSEC=yes NAME_LISTS='' NAMES_BLOCK='' NAMES_ALLOW=''
     TCP_MSS=''
@@ -110,6 +110,7 @@ load_config() {
             CLIENT_CERT_DAYS) CLIENT_CERT_DAYS=$value ;;
             LINK_PORT) LINK_PORT=$value ;;
             LINK_HOURS) LINK_HOURS=$value ;;
+            USER_ENDING_DAYS) USER_ENDING_DAYS=$value ;;
             UPDATE_CHECK) UPDATE_CHECK=$value ;;
             SHARE_ID_IN_PROFILE) SHARE_ID_IN_PROFILE=$value ;;
             BLOCK_COUNTRIES) BLOCK_COUNTRIES=$value ;;
@@ -138,7 +139,7 @@ load_config() {
     # nothing is saved over the file (save_config) until it can.
     CONFIG_UNCHECKED=0
     bad=$(for key in DOWNLOAD_SSH_HOST DOWNLOAD_SSH_PORT DOWNLOAD_SSH_USER CLIENT_CERT_DAYS UPDATE_CHECK LINK_PORT \
-            LINK_HOURS SHARE_ID_IN_PROFILE BLOCK_COUNTRIES COUNTRY_DIRECT DNS_SERVER DNS_TLS DNS_FORCE DNS_DNSSEC \
+            LINK_HOURS USER_ENDING_DAYS SHARE_ID_IN_PROFILE BLOCK_COUNTRIES COUNTRY_DIRECT DNS_SERVER DNS_TLS DNS_FORCE DNS_DNSSEC \
             DNS_UPSTREAM NAME_LISTS NAMES_BLOCK NAMES_ALLOW BLOCK_EXTRA TCP_MSS; do
               printf '%s=%s\n' "$key" "${!key}"
           done | "$DARBAN_CORE" config check --file - 2>/dev/null) || rc=$?
@@ -146,7 +147,7 @@ load_config() {
     if (( rc != 0 && rc != 1 )) || { (( rc == 1 )) && [[ -z ${bad//[[:space:]]/} ]]; }; then
         CONFIG_ISSUES+=("darban-core could not check $CONFIG_FILE, so its settings are not used and nothing is saved over it.")
         CONFIG_UNCHECKED=1
-        DOWNLOAD_SSH_HOST='' DOWNLOAD_SSH_PORT=22 DOWNLOAD_SSH_USER=root CLIENT_CERT_DAYS='' LINK_PORT='' LINK_HOURS=''
+        DOWNLOAD_SSH_HOST='' DOWNLOAD_SSH_PORT=22 DOWNLOAD_SSH_USER=root CLIENT_CERT_DAYS='' LINK_PORT='' LINK_HOURS='' USER_ENDING_DAYS=''
         UPDATE_CHECK=yes SHARE_ID_IN_PROFILE=no BLOCK_COUNTRIES='' BLOCK_EXTRA='' COUNTRY_DIRECT=no
         DNS_SERVER=no DNS_UPSTREAM='' DNS_TLS=no DNS_FORCE=yes DNS_DNSSEC=yes NAME_LISTS='' NAMES_BLOCK='' NAMES_ALLOW=''
         TCP_MSS='' bad=''
@@ -160,6 +161,7 @@ load_config() {
             UPDATE_CHECK) CONFIG_ISSUES+=("Invalid UPDATE_CHECK in $CONFIG_FILE; using yes."); UPDATE_CHECK=yes ;;
             LINK_PORT) CONFIG_ISSUES+=("Invalid LINK_PORT in $CONFIG_FILE; choosing a free port."); LINK_PORT='' ;;
             LINK_HOURS) CONFIG_ISSUES+=("Invalid LINK_HOURS in $CONFIG_FILE; shares expire after 24 hours."); LINK_HOURS='' ;;
+            USER_ENDING_DAYS) CONFIG_ISSUES+=("Invalid USER_ENDING_DAYS in $CONFIG_FILE; using 3 days."); USER_ENDING_DAYS='' ;;
             SHARE_ID_IN_PROFILE) CONFIG_ISSUES+=("Invalid SHARE_ID_IN_PROFILE in $CONFIG_FILE; using no."); SHARE_ID_IN_PROFILE=no ;;
             BLOCK_COUNTRIES) CONFIG_ISSUES+=("Invalid BLOCK_COUNTRIES in $CONFIG_FILE; no country is blocked."); BLOCK_COUNTRIES='' ;;
             COUNTRY_DIRECT) CONFIG_ISSUES+=("Invalid COUNTRY_DIRECT in $CONFIG_FILE; using no."); COUNTRY_DIRECT=no ;;
@@ -176,6 +178,7 @@ load_config() {
         esac
     done
     if [[ -n $LINK_HOURS ]]; then LINK_HOURS=$((10#$LINK_HOURS)); fi
+    if [[ -n $USER_ENDING_DAYS ]]; then USER_ENDING_DAYS=$((10#$USER_ENDING_DAYS)); fi
     if [[ -n $TCP_MSS ]]; then TCP_MSS=$((10#$TCP_MSS)); fi
     if [[ -z $DOWNLOAD_SSH_HOST ]] && (( ${#CONFIG_ISSUES[@]} == 0 )); then
         CONFIG_ISSUES+=("DOWNLOAD_SSH_HOST is not set in $CONFIG_FILE; download commands are disabled.")
@@ -376,7 +379,7 @@ config_write() {
     # (lib/darban/change.sh) writes its copy with it too, so a plan and the menu give the same file.
     local out=$1
     if [[ -f $CONFIG_FILE ]]; then
-        awk -F= '$1!="DOWNLOAD_SSH_HOST" && $1!="DOWNLOAD_SSH_PORT" && $1!="DOWNLOAD_SSH_USER" && $1!="CLIENT_CERT_DAYS" && $1!="LINK_PORT" && $1!="LINK_HOURS" && $1!="UPDATE_CHECK" && $1!="BLOCK_IRAN" && $1!="BLOCK_EXTRA" && $1!="IRAN_DIRECT" && $1!="BLOCK_COUNTRIES" && $1!="COUNTRY_DIRECT" && $1!="DNS_SERVER" && $1!="DNS_UPSTREAM" && $1!="DNS_TLS" && $1!="DNS_FORCE" && $1!="DNS_DNSSEC" && $1!="NAME_LISTS" && $1!="NAMES_BLOCK" && $1!="NAMES_ALLOW" && $1!="TCP_MSS"' "$CONFIG_FILE" >"$out" || return 1
+        awk -F= '$1!="DOWNLOAD_SSH_HOST" && $1!="DOWNLOAD_SSH_PORT" && $1!="DOWNLOAD_SSH_USER" && $1!="CLIENT_CERT_DAYS" && $1!="LINK_PORT" && $1!="LINK_HOURS" && $1!="USER_ENDING_DAYS" && $1!="UPDATE_CHECK" && $1!="BLOCK_IRAN" && $1!="BLOCK_EXTRA" && $1!="IRAN_DIRECT" && $1!="BLOCK_COUNTRIES" && $1!="COUNTRY_DIRECT" && $1!="DNS_SERVER" && $1!="DNS_UPSTREAM" && $1!="DNS_TLS" && $1!="DNS_FORCE" && $1!="DNS_DNSSEC" && $1!="NAME_LISTS" && $1!="NAMES_BLOCK" && $1!="NAMES_ALLOW" && $1!="TCP_MSS"' "$CONFIG_FILE" >"$out" || return 1
     else
         : >"$out" || return 1
     fi
@@ -384,6 +387,7 @@ config_write() {
     if [[ -n $CLIENT_CERT_DAYS ]]; then printf 'CLIENT_CERT_DAYS=%s\n' "$CLIENT_CERT_DAYS" >>"$out" || return 1; fi
     if [[ -n $LINK_PORT ]]; then printf 'LINK_PORT=%s\n' "$LINK_PORT" >>"$out" || return 1; fi
     if [[ -n $LINK_HOURS ]]; then printf 'LINK_HOURS=%s\n' "$LINK_HOURS" >>"$out" || return 1; fi
+    if [[ -n $USER_ENDING_DAYS ]]; then printf 'USER_ENDING_DAYS=%s\n' "$USER_ENDING_DAYS" >>"$out" || return 1; fi
     if [[ $UPDATE_CHECK == no ]]; then printf 'UPDATE_CHECK=no\n' >>"$out" || return 1; fi
     if [[ -n $BLOCK_COUNTRIES ]]; then printf 'BLOCK_COUNTRIES=%s\n' "$BLOCK_COUNTRIES" >>"$out" || return 1; fi
     if [[ -n $BLOCK_EXTRA ]]; then printf 'BLOCK_EXTRA=%s\n' "$BLOCK_EXTRA" >>"$out" || return 1; fi

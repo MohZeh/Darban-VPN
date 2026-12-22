@@ -656,7 +656,8 @@ type Addresses struct {
 
 // The kinds of an attention item, with what Object, Name and Time are. A program skips a kind it does not know.
 const (
-	// AttentionUserExpiring: an active user whose days end within 30 days, or have ended. The user's ID, their name, the end.
+	// AttentionUserExpiring: an active user whose days end within the setting user_ending_days (1 to 30, 3 when not set), or
+	// have ended. The user's ID, their name, the end.
 	AttentionUserExpiring = "user_expiring"
 	// AttentionUserVolume: a user near their volume limit. Not given yet: it comes with the volume limit (G21).
 	AttentionUserVolume = "user_volume"

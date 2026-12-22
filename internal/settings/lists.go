@@ -77,13 +77,9 @@ type StaleList struct {
 	Refreshed int64
 }
 
-// StaleLists are the lists that the settings use now and that are too old at now, the countries first. A list whose facts
+// StaleLists are the lists that the settings cfg (Config) use and that are too old at now, the countries first. A list whose facts
 // cannot be read is in the error, and does not hide the others.
-func StaleLists(geoDir, configPath string, now int64) ([]StaleList, error) {
-	cfg, err := Config(configPath)
-	if err != nil {
-		return nil, err
-	}
+func StaleLists(geoDir string, cfg map[string]string, now int64) ([]StaleList, error) {
 	var out []StaleList
 	var failed []error
 	look := func(id, file string, days int64) {

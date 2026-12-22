@@ -1758,7 +1758,21 @@ refused "$LOG/api-download.ovpn" "$LOG/days-2.log" 'Failed running command (--cl
 disconnect
 darban user add-days "$dl_user" 30 >/dev/null
 connect "$LOG/api-download.ovpn" "$LOG/days-3.log" || { echo 'FAIL: the same profile does not connect with more days.'; tail -n 30 "$LOG/days-3.log"; exit 1; }
-# G22 (#132): the overview, while that client is connected. Its user has 29 days left, so they need attention.
+# G22 (#132): the overview, while that client is connected. Its user has 29 days left: they need attention only once the owner
+# sets user_ending_days to 30, through the interface, and no more when it is 3 again.
+ending_days() {
+    # ending_days <days>: sets user_ending_days, and says whether the user of the client is in overview.attention then.
+    local out
+    out=$(api_send "{\"verb\":\"settings.set\",\"session\":$api_session,\"params\":{\"changes\":[{\"key\":\"user_ending_days\",\"value\":\"$1\"}]}}")
+    [[ $(api_field status <<<"$out") == ok ]] && grep -qx "USER_ENDING_DAYS=$1" /etc/darban/config || { echo "FAIL: settings.set user_ending_days $1: $out" >&2; return 1; }
+    api_send "{\"verb\":\"overview.attention\",\"session\":$api_session,\"params\":{}}" | python3 -I -c '
+import json, sys
+r = json.load(sys.stdin)["result"]
+assert r["unread"] == []
+print("listed" if any(i["kind"] == "user_expiring" and i["object"] == sys.argv[1] for i in r["items"]) else "absent")' "$dl_user"
+}
+[[ $(ending_days 3) == absent ]] || { echo 'FAIL: a user with 29 days left needs attention from 3 days before the end.'; exit 1; }
+[[ $(ending_days 30) == listed ]] || { echo 'FAIL: a user with 29 days left is missing with user_ending_days 30.'; exit 1; }
 for verb in overview.addresses overview.attention overview.health; do
     started=${EPOCHREALTIME/./}
     out=$(api_send "{\"verb\":\"$verb\",\"session\":$api_session,\"params\":{}}")
@@ -1784,6 +1798,8 @@ else:
     assert r["networks"][0]["free"] == 253 - r["sessions"] and r["link_service"] in ("idle", "running")
 EOF
 done
+[[ $(ending_days 3) == absent ]] || { echo 'FAIL: user_ending_days 3 does not hold again.'; exit 1; }
+echo 'PASS: user_ending_days says from when a user needs attention.'
 echo 'PASS: the overview shows the connected client, what needs attention, and the health of the server.'
 disconnect
 echo 'PASS: the days begin at the first connection, their end disconnects and refuses the user, and more days let the same profile in.'

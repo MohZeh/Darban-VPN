@@ -19,6 +19,7 @@ func TestTheSchemaRefusesWhatTheMenuRefuses(t *testing.T) {
 		refus []string
 	}{
 		{"LINK_HOURS", []string{"1", "24", "72", "07", ""}, []string{"0", "73", "007", "1.5", "x", "24 "}},
+		{"USER_ENDING_DAYS", []string{"1", "3", "30", "07", ""}, []string{"0", "31", "007", "-1", "2.5", "x"}},
 		{"CLIENT_CERT_DAYS", []string{"1", "3650", "0365", ""}, []string{"0", "3651", "03650"}},
 		{"LINK_PORT", []string{"1", "65535", "8443"}, []string{"0", "65536", "123456"}},
 		{"DOWNLOAD_SSH_PORT", []string{"22", "65535"}, []string{"", "0", "65536"}},
@@ -78,7 +79,7 @@ func TestEveryKeyHasItsGroupAndScope(t *testing.T) {
 			t.Errorf("%s: its default %q is refused", k.Name, k.Default)
 		}
 	}
-	for name, scope := range map[string]string{"link_hours": ScopeGlobal, "countries": ScopeGlobal, "blocked_addresses": ScopeGlobal,
+	for name, scope := range map[string]string{"link_hours": ScopeGlobal, "user_ending_days": ScopeGlobal, "countries": ScopeGlobal, "blocked_addresses": ScopeGlobal,
 		"protocol": ScopeNode, "udp_port": ScopeNode, "dns_server": ScopeNode, "name_lists": ScopeNode} {
 		if k, _ := Find(name); k.Scope != scope {
 			t.Errorf("%s: scope %s, want %s", name, k.Scope, scope)
@@ -177,7 +178,7 @@ func TestGetReadsTheFilesAsTheMenuDoes(t *testing.T) {
 	for _, s := range got.Settings {
 		values[s.Key] = s
 	}
-	for key, want := range map[string]string{"link_hours": "24", "country_direct": "no-android", "protocol": "udp", "udp_port": "1543",
+	for key, want := range map[string]string{"link_hours": "24", "user_ending_days": "3", "country_direct": "no-android", "protocol": "udp", "udp_port": "1543",
 		"tcp_port": "", "routing": "full", "vpn_network": "10.8.0.0", "keepalive": "10 60", "verb": "3", "server_address": "203.0.113.10",
 		"download_ssh_port": "22", "tcp_mss": "1330", "dns_server": "no", "port_share": "no"} {
 		if values[key].Value != want {

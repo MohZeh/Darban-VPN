@@ -382,6 +382,8 @@ the contract only grows (README.md).
     connected. `server`, the server's own address, is new.
   - `Attention` has `more`, how many items are left out past 100, and `unread`, the kinds of which something could not be read.
     An item has `name`, what a person calls the object, and `ended`.
+  - The setting `user_ending_days` is new: from how many days before their end `user_expiring` lists a user, 1 to 30, 3 when it
+    is not set. It applies at once (`settings.set`). `users.expiring` keeps its own `days`.
   - The kind `first_password` is gone: it was about a web panel, not the core. `user_volume` stays, and is not given yet: it
     comes with the volume limit (G21).
   - `Health` has `engines`, each with whether it runs, where it had `openvpn`; `networks`, the free addresses of each, where it had

@@ -3119,6 +3119,39 @@ test_link_lifetime_setting() {
     stop_links_stub
 }
 
+test_user_ending_days_setting() {
+    # From how many days before their end a user needs attention is a setting, in whole days from 1 to 30.
+    local out rc
+    has 'Settings shows the default' '10  Users ending soon        3 days before the end' "$(menu '7\n0\n0\n')"
+    out=$(menu '7\n10\n31\n0\nabc\n\n0\n0\n')
+    has 'a number out of range is refused' 'Enter a whole number of days from 1 to 30.' "$out"
+    has 'Enter keeps what it was' 'Cancelled; nothing changed.' "$out"
+    if grep -q '^USER_ENDING_DAYS=' "$E/cfg/config"; then result 1 'nothing is saved then'; else result 0 'nothing is saved then'; fi
+    out=$(menu '7\n10\n07\n0\n0\n')
+    has 'a number is saved' 'Saved: a user needs attention from 7 days before the end.' "$out"
+    has 'and Settings shows it at once' 'Users ending soon        7 days before the end' "$out"
+    grep -qx 'USER_ENDING_DAYS=7' "$E/cfg/config"; rc_is 'it is in the file' 0 "$?"
+    menu '7\n3\n6\n0\n0\n' >/dev/null
+    [[ $(grep -c '^USER_ENDING_DAYS=7$' "$E/cfg/config") == 1 ]]; rc_is 'another setting keeps it, once' 0 "$?"
+    out=$(mgr settings set user_ending_days=1 --json); rc=$?
+    rc_is 'darban settings set changes it' 0 "$rc"
+    has 'and records it' '"name":"user_ending_days","value":"1"' "$out"
+    has 'one day is said as one' 'Users ending soon        1 day before the end' "$(menu '7\n0\n0\n')"
+    out=$(mgr settings set user_ending_days=1)
+    has 'the value it has already changes nothing' 'user_ending_days is 1 already; nothing changed.' "$out"
+    out=$(mgr settings set user_ending_days=31 --json); rc=$?
+    rc_is 'a value out of range fails' 1 "$rc"
+    has 'as invalid' '"reason":"invalid"' "$out"
+    out=$(mgr settings set user_ending_days= --json); rc=$?
+    rc_is 'an empty value is the default' 0 "$rc"
+    has 'which is 3' '"name":"user_ending_days","value":"3"' "$out"
+    sed -i '/^USER_ENDING_DAYS=/d' "$E/cfg/config"
+    printf 'USER_ENDING_DAYS=100\n' >> "$E/cfg/config"
+    out=$(menu '7\n0\n0\n')
+    has 'a bad value in the file is said' 'Invalid USER_ENDING_DAYS' "$out"
+    has 'and the default is used' 'Users ending soon        3 days before the end' "$out"
+}
+
 test_link_page_language_follows_the_preference_order() {
     local h url
     start_links_stub
@@ -11792,6 +11825,7 @@ test_g16_no_writer_changes_anything_while_a_change_waits() {
         'act_set_download_access host.example 2222 root'
         'act_set_client_days 100'
         'act_set_link_hours 6'
+        'act_set_user_ending_days 7'
         'act_toggle_update_notice'
         'act_set_countries kz'
         'act_set_country_mode no'
@@ -11842,6 +11876,7 @@ test_g16_no_writer_changes_anything_while_a_change_waits() {
         'act_set_download_access host.example 2222 root'
         'act_set_client_days 100'
         'act_set_link_hours 6'
+        'act_set_user_ending_days 7'
         'act_toggle_update_notice'
         'act_block_address 1.2.3.4'
         'act_set_dns_upstream 9.9.9.9'

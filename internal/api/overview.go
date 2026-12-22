@@ -24,8 +24,8 @@ func init() {
 	handlers["overview.health"] = overviewHealth
 }
 
-// The times before an end at which darban status warns, and the user's of darban expiring: EXPIRY_WARN_DAYS
-// (lib/darban/paths.sh), counted in whole days as check_expiry does, and act_health's of the CRL.
+// The times before an end at which darban status warns: EXPIRY_WARN_DAYS (lib/darban/paths.sh), counted in whole days as
+// check_expiry does, and act_health's of the CRL. That of a user is the setting user_ending_days.
 const (
 	warnDays    = 30
 	warnCRLDays = 7
@@ -127,12 +127,17 @@ func overviewAttention(s *Service, c *Call) (Outcome, error) {
 	list, err := s.Jobs.List("", 0)
 	a.failed(v1.AttentionJobFailed, err)
 	a.jobs(list)
-	stale, err := settings.StaleLists(h.Geo, h.Settings.Config, a.now)
+	// The settings, read once, say which lists are in use and from when a user needs attention. Without them no list can be
+	// judged, and the users are still there, by the default: one that a longer time would show may be missing.
+	cfg, err := settings.Config(h.Settings.Config)
+	a.failed(v1.AttentionListStale, err)
+	a.failed(v1.AttentionUserExpiring, err)
+	stale, err := settings.StaleLists(h.Geo, cfg, a.now)
 	a.failed(v1.AttentionListStale, err)
 	for _, l := range stale {
 		a.add(rankList, l.Refreshed, v1.AttentionItem{Kind: v1.AttentionListStale, Object: l.ID, Time: l.Refreshed})
 	}
-	ends, unread, err := h.Users.EndingRead(c.Request, a.now, warnDays)
+	ends, unread, err := h.Users.EndingRead(c.Request, a.now, settings.UserEndingDays(cfg))
 	a.failed(v1.AttentionUserExpiring, err)
 	if unread > 0 {
 		a.failed(v1.AttentionUserExpiring, errors.New("a file of the users cannot be read"))

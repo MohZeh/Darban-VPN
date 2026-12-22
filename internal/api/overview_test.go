@@ -159,8 +159,31 @@ func TestEachKindOfAttention(t *testing.T) {
 	for name, make := range map[string]func(o *overview) []v1.AttentionItem{
 		"nothing": func(o *overview) []v1.AttentionItem { return nil },
 		"a user who expires soon": func(o *overview) []v1.AttentionItem {
-			ends := o.days(o.sara, 30*aDay)
-			o.days(o.omid, 30*aDay+time.Second)
+			ends := o.days(o.sara, 3*aDay)
+			o.days(o.omid, 3*aDay+time.Second)
+			return []v1.AttentionItem{{Kind: v1.AttentionUserExpiring, Object: o.sara, Name: "Sara", Time: ends}}
+		},
+		"a user within the time the owner set": func(o *overview) []v1.AttentionItem {
+			o.put("config", "USER_ENDING_DAYS=07\n")
+			ends := o.days(o.sara, 7*aDay)
+			o.days(o.omid, 7*aDay+time.Second)
+			return []v1.AttentionItem{{Kind: v1.AttentionUserExpiring, Object: o.sara, Name: "Sara", Time: ends}}
+		},
+		"a user outside the shorter time the owner set": func(o *overview) []v1.AttentionItem {
+			o.put("config", "USER_ENDING_DAYS=1\n")
+			o.days(o.sara, aDay+time.Second)
+			return nil
+		},
+		"a time the settings refuse is the default": func(o *overview) []v1.AttentionItem {
+			o.put("config", "USER_ENDING_DAYS=31\n")
+			ends := o.days(o.sara, 3*aDay)
+			o.days(o.omid, 3*aDay+time.Second)
+			return []v1.AttentionItem{{Kind: v1.AttentionUserExpiring, Object: o.sara, Name: "Sara", Time: ends}}
+		},
+		"an empty time is the default": func(o *overview) []v1.AttentionItem {
+			o.put("config", "USER_ENDING_DAYS=\n")
+			ends := o.days(o.sara, 3*aDay)
+			o.days(o.omid, 3*aDay+time.Second)
 			return []v1.AttentionItem{{Kind: v1.AttentionUserExpiring, Object: o.sara, Name: "Sara", Time: ends}}
 		},
 		"a user who has expired": func(o *overview) []v1.AttentionItem {
@@ -273,7 +296,7 @@ func TestTheOrderAndTheBoundOfAttention(t *testing.T) {
 	o.job("cert.get", o.fail)
 	o.cert("server.crt", 9*aDay, -aDay)
 	o.crl(2 * aDay)
-	o.put("config", "BLOCK_COUNTRIES=ir\n")
+	o.put("config", "BLOCK_COUNTRIES=ir\nUSER_ENDING_DAYS=30\n")
 	o.answer = waits(strings.Repeat("e", 32), o.now.Unix()+60)
 	o.days(o.sara, -aDay)
 	o.days(o.omid, -2*aDay)
@@ -313,7 +336,7 @@ func TestTheOrderAndTheBoundOfAttention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.days(u.ID, 20*aDay)
+	o.days(u.ID, 2*aDay)
 	var names []string
 	for _, item := range o.attention().Items {
 		names = append(names, item.Name)
@@ -371,6 +394,27 @@ func TestAttentionWithASourceThatCannotBeRead(t *testing.T) {
 				t.Errorf("a path is in the answer: %s", text)
 			}
 		})
+	}
+}
+
+// Without the settings file the default time holds: no user is hidden, and the answer says that more may be missing.
+func TestAttentionWithoutTheSettingsFile(t *testing.T) {
+	o := newOverview(t)
+	if err := os.Remove(o.path("config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(o.path("config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ends := o.days(o.sara, 3*aDay)
+	o.days(o.omid, 3*aDay+time.Second)
+	got := o.attention()
+	want := v1.AttentionItem{Kind: v1.AttentionUserExpiring, Object: o.sara, Name: "Sara", Time: ends}
+	if len(got.Items) != 1 || got.Items[0] != want {
+		t.Errorf("the items: %+v", got.Items)
+	}
+	if !slices.Equal(got.Unread, []string{v1.AttentionListStale, v1.AttentionUserExpiring}) {
+		t.Errorf("unread: %v", got.Unread)
 	}
 }
 

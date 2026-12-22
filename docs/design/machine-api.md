@@ -469,15 +469,17 @@ and take no CA lock. Each reads its sources once, and they share no read, since 
 | Verb | What one request reads | Processes |
 |---|---|---|
 | `overview.addresses` | `server.conf`, one `status 3` of OpenVPN, the index of the profiles and the file of each connected user | none |
-| `overview.attention` | the CA, the server's and the links' certificates, the CRL, the jobs, the lists' files of facts, every user | one `darban settings pending` |
+| `overview.attention` | the CA, the server's and the links' certificates, the CRL, the jobs, the settings file, the lists' files of facts, every user | one `darban settings pending` |
 | `overview.health` | what `darban status` reads | one `darban status --json`, as the verb `status` |
 
 - **An address is `free`, `connected` or `server`.** None is `assigned`: this tool gives no client a fixed address and keeps no
   file of the ones it gave, so an address belongs to a profile only while it is connected, and an old session says nothing
   of the next. On a server where the owner added `client-config-dir` or `ifconfig-pool-persist` by hand, `free` still means
   that no connection holds it. A state for fixed addresses can be added later: a state a program does not know is not free.
-- **The limits of attention** are those `darban status` and `darban expiring` have. 30 days for the CA, the server's certificate and
-  a user; 7 days for the CRL; more than 7 days without a refresh for the list of a country and 14 for one of names. The
+- **The limit of a user** is the setting `user_ending_days`, 1 to 30 days, 3 when it is not set. `darban expiring` and
+  `users.expiring` do not use it: they have their own number. When the settings file cannot be read, 3 is used, and `unread`
+  has `user_expiring`, since a longer time the owner set would show more users.
+- **The other limits of attention** are those `darban status` has. 30 days for the CA and the server's certificate; 7 days for the CRL; more than 7 days without a refresh for the list of a country and 14 for one of names. The
   certificate of the links is due when a third of its life is left, as certbot, acme.sh and `cert.get` count it: 30 days are the
   whole life of a short one. So it may be listed for some hours before the timer renews it. One made on this server is never
   listed, since the next link makes another.

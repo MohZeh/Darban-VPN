@@ -17,6 +17,9 @@ valid_client_days() { config_valid client_days "$1"; }
 valid_link_hours() { config_valid link_hours "$1"; }
 link_hours() { printf '%s' "${LINK_HOURS:-24}"; }
 hours_label() { if (( $1 == 1 )); then printf '1 hour'; else printf '%s hours' "$1"; fi; }
+valid_user_ending_days() { config_valid user_ending_days "$1"; }
+user_ending_days() { printf '%s' "${USER_ENDING_DAYS:-3}"; }
+days_label() { if (( $1 == 1 )); then printf '1 day'; else printf '%s days' "$1"; fi; }
 valid_existing_name() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$ && $1 != server ]]; }
 
 # ---------- action runner ----------
