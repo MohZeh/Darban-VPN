@@ -1,8 +1,11 @@
 package node
 
 import (
+	"errors"
 	"fmt"
+	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,6 +13,7 @@ import (
 
 	v1 "github.com/MohZeh/Darban-VPN/api/v1"
 	"github.com/MohZeh/Darban-VPN/internal/mgmt"
+	"github.com/MohZeh/Darban-VPN/internal/settings"
 )
 
 // OpenVPN is the engine of this server. It speaks to OpenVPN only through internal/mgmt: one connection at a time,
@@ -31,6 +35,84 @@ func (o *OpenVPN) timeout() time.Duration {
 
 // Transport is the transport of server.conf's proto line.
 func (o *OpenVPN) Transport() string { return confTransport(o.Conf) }
+
+// Nets is the one /24 of server.conf's server line, whose first address is OpenVPN's; none for any other form, as
+// darban_conf_net reads it. This tool gives no client a fixed address and keeps no file of the addresses it gave.
+func (o *OpenVPN) Nets() ([]Net, error) {
+	data, err := os.ReadFile(o.Conf)
+	if err != nil {
+		return nil, err
+	}
+	addr, err := netip.ParseAddr(settings.Server(string(data))["vpn_network"])
+	if err != nil || !addr.Is4() {
+		return nil, nil
+	}
+	prefix := netip.PrefixFrom(addr, 24).Masked()
+	return []Net{{Prefix: prefix, Server: prefix.Addr().Next()}}, nil
+}
+
+// one is the value of a directive that server.conf has exactly once, "" when it has none (darban_conf_single).
+func (o *OpenVPN) one(conf, key string) (string, error) {
+	value, found := "", false
+	for _, line := range strings.Split(conf, "\n") {
+		w := strings.Fields(line)
+		if len(w) == 0 || w[0] != key {
+			continue
+		}
+		if found || len(w) < 2 {
+			return "", fmt.Errorf("server.conf has %s more than once, or without a value", key)
+		}
+		value, found = w[1], true
+	}
+	return value, nil
+}
+
+// path is a path of server.conf: a relative one starts at its folder (darban_conf_path).
+func (o *OpenVPN) path(p string) string {
+	if filepath.IsAbs(p) {
+		return p
+	}
+	return filepath.Join(filepath.Dir(o.Conf), p)
+}
+
+// ServerCert is the certificate OpenVPN answers with, as PEM: the file of the cert line, or the text between <cert> and
+// </cert> (darban_server_cert_pem).
+func (o *OpenVPN) ServerCert() ([]byte, error) {
+	data, err := os.ReadFile(o.Conf)
+	if err != nil {
+		return nil, err
+	}
+	conf := string(data)
+	file, err := o.one(conf, "cert")
+	if err != nil {
+		return nil, err
+	}
+	if file != "" {
+		return os.ReadFile(o.path(file))
+	}
+	_, text, _ := strings.Cut(conf, "<cert>")
+	text, _, whole := strings.Cut(text, "</cert>")
+	if !whole {
+		return nil, errors.New("server.conf names no certificate")
+	}
+	return []byte(text), nil
+}
+
+// CRL is the file of the CRL OpenVPN reads.
+func (o *OpenVPN) CRL() (string, error) {
+	data, err := os.ReadFile(o.Conf)
+	if err != nil {
+		return "", err
+	}
+	file, err := o.one(string(data), "crl-verify")
+	if err != nil {
+		return "", err
+	}
+	if file == "" {
+		return "", errors.New("server.conf names no CRL")
+	}
+	return o.path(file), nil
+}
 
 // Conns asks "status 3".
 func (o *OpenVPN) Conns() ([]Conn, error) {

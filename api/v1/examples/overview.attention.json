@@ -18,16 +18,30 @@
     "result": {
       "items": [
         {
-          "kind": "user_expiring",
-          "object": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47",
-          "time": 1796256000
+          "kind": "certificate_ending",
+          "object": "server",
+          "time": 1797120000
+        },
+        {
+          "kind": "job_failed",
+          "object": "2c4e6a8b0d1f43e5a7c9b1d3f5e7a9c2",
+          "name": "backup.now",
+          "time": 1796079600
         },
         {
           "kind": "list_stale",
           "object": "abroad",
           "time": 1794787200
+        },
+        {
+          "kind": "user_expiring",
+          "object": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47",
+          "name": "Sara",
+          "time": 1796256000
         }
-      ]
+      ],
+      "more": 0,
+      "unread": []
     }
   }
 }

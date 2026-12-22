@@ -18,16 +18,24 @@ type Ending struct {
 // now+within days, the ones already over too, soonest first. A user whose duration waits for its first connection, or
 // has none, is not there. A store Migrate has not made has no user, and gives none. It writes nothing.
 func (s *Store) Ending(req identity.Request, now int64, within int) ([]Ending, error) {
+	out, _, err := s.EndingRead(req, now, within)
+	return out, err
+}
+
+// EndingRead is Ending, and how many users could not be read, whose end nobody can tell.
+func (s *Store) EndingRead(req identity.Request, now int64, within int) ([]Ending, int, error) {
 	var out []Ending
+	unread := 0
 	err := s.read(req, "users.list", func(d identity.Decision) error {
 		made, err := s.exists()
 		if err != nil || !made {
 			return err
 		}
-		all, _, err := s.all()
+		all, damaged, err := s.all()
 		if err != nil {
 			return err
 		}
+		unread = len(damaged)
 		limit := now + int64(within)*86400
 		for _, u := range all {
 			if !reaches(d, u) || u.Status != Active || u.Ends() == 0 {
@@ -45,5 +53,5 @@ func (s *Store) Ending(req identity.Request, now int64, within int) ([]Ending, e
 		})
 		return nil
 	})
-	return out, err
+	return out, unread, err
 }

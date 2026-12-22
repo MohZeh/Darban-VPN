@@ -126,6 +126,23 @@ act_set_link_hours() {
     audit "share lifetime changed: $LINK_HOURS hours"
     saved "shares expire after $(hours_label "$LINK_HOURS")" 'from the next share'
 }
+scr_set_user_ending_days() {
+    kv Current "$(days_label "$(user_ending_days)") before the end"
+    info 'From this many days before their time ends, a user is on the "needs attention" list of the programs that manage this server. Common values: 1, 3 (the default), 7 or 30.'
+    say
+    prompt_valid 'Days, 1 to 30 (Enter = cancel): ' valid_user_ending_days 'Enter a whole number of days from 1 to 30.' || return 0
+    act_set_user_ending_days "$REPLY"
+}
+act_set_user_ending_days() {
+    # act_set_user_ending_days <days, 1 to 30>: how long before their end overview.attention lists a user. Record:
+    # setting user_ending_days <days>.
+    valid_user_ending_days "$1" || { warn 'Enter a whole number of days from 1 to 30.'; return "$ACT_INVALID"; }
+    USER_ENDING_DAYS=$((10#$1))
+    save_setting 'Could not save the setting.' || return
+    record setting user_ending_days "$USER_ENDING_DAYS"
+    audit "users need attention before their end changed: $USER_ENDING_DAYS days"
+    saved "a user needs attention from $(days_label "$USER_ENDING_DAYS") before the end" 'at once'
+}
 scr_set_link_port() {
     kv Current "$(link_port_summary)"
     local free='' candidate

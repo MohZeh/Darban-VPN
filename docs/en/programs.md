@@ -180,6 +180,19 @@ name to act on, `code`, a number to search for, and `detail`, words for a person
 | `request_id_used` | That `request_id` was used for another request. | Use a new one. |
 | `core_unavailable` | The server is busy or restarting. | Wait a little and send it again. |
 
+### The server at a glance
+
+Three verbs give a dashboard what it shows first. They read only, and are about the whole server, so a service needs the
+scope `read` and `--reach all`; a person who signs in through a console may be a viewer.
+
+| Verb | What it gives |
+| --- | --- |
+| `overview.health` | The data for one sentence: `state` (`ok`, `warn` or `bad`), the `problems` as codes, each engine and whether it runs, how many clients are connected, and the free addresses. |
+| `overview.attention` | What needs a person, the most urgent first: a user whose days end soon or have ended (from 3 days before the end, or the number in **Settings › Users ending soon**), a setting that waits for its confirmation, the CRL or a certificate near its end, a job that failed, a list that is no longer refreshed. At most 100; `more` counts the rest, and `unread` names what could not be read. |
+| `overview.addresses` | The addresses of each VPN network: free, or connected with the user and the profile. |
+
+`overview.health` runs every check of `sudo darban status`, so ask it once a minute, not every second. The other two are light.
+
 ### `request_id` and `reference`
 
 Networks break. The program cannot always know if a request arrived. Two things make a retry safe:

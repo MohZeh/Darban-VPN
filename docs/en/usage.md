@@ -97,6 +97,8 @@ After changing either one, send the profiles again, because each profile holds t
 
 The same menu holds the sharing settings: `3` **Shares expire after**, for links and files kept on the server, `4` **Link port** and `5` **Link certificate**. `6` **Advanced** holds the VPN settings; see [Advanced settings](advanced.md#advanced-settings). `7` **Blocked destinations** keeps VPN clients from reaching the addresses of chosen countries, such as Iran, Russia or China, or addresses of your own, through this server, so those sites never see its address, and can send the sites of those countries outside the VPN, so they still open; see [Blocked destinations](advanced.md#blocked-destinations). `8` **DNS on this server** makes clients ask this server for names, with its own settings; see [DNS on this server](advanced.md#dns-on-this-server).
 
+`10` **Users ending soon** is for a web panel or a bot: from how many days before their time ends a user is shown there as needing attention, from `1` to `30`. The default is `3`. It changes nothing for the user, and applies at once.
+
 ## Update the tool
 
 Run the install command again, or use **9 Setup**, then `2` **Check for updates**:
@@ -176,7 +178,7 @@ Add `--json` to any of these, and to `list` and `status`, for one JSON document 
 | Command | `kind` | What it holds |
 |---|---|---|
 | `list --json` | `list` | `summary` (valid, revoked, expired, expiring soon), `clients` (ID, name, state, expiry, days left, last seen, connected, profile kept on the server, why it cannot be revoked), `hidden`, `pending` |
-| `status --json` | `status` | `ok`, `counts`, `checks` (group, level, text), and `vpn_network`: `cidr`, `pool_size` (253 for a /24), `connected` and `free`, which are `null` when the server cannot say who is connected; and `restore`, a restore that stopped half way: its `id`, its `state` (`open`: it can be finished or undone, `committed`: only finished, `undoing`: only undone) and when its backup was made (`created`), or `null` |
+| `status --json` | `status` | `ok`, `counts`, `checks` (group, level, text), and `vpn_network`: `cidr`, `pool_size` (253 for a /24), `connected` and `free`, which are `null` when the server cannot say who is connected; and `restore`, a restore that stopped half way: its `id`, its `state` (`open`: it can be finished or undone, `committed`: only finished, `undoing`: only undone) and when its backup was made (`created`), or `null`; and `engines`, each VPN engine and whether it runs (`engine`, `running`); and `link_service`: `idle` (no link is open), `running` or `failing` |
 | `expiring --json` | `expiring` | `days`, `certificates`, `users` |
 | `update list --json` | `result` | in `records`: `versions` (the version installed, what the last check of the releases found, and when), `release` (the newer version, if there is one) and `previous` (the version kept for going back, and whether it can read this server's data). GitHub is asked at most once an hour |
 | the commands that change something | `result` | `status` (`ok`, `partial`, `failed`), `exit`, `reason`, and `records` of what was done |

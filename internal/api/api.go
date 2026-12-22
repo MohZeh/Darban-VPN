@@ -178,7 +178,8 @@ var readOnly = map[string]bool{"hello": true, "whoami": true, "audit.list": true
 	"settings.get": true, "settings.pending": true, "dns.lists": true, "plans.list": true, "plans.get": true,
 	"backup.list": true, "backup.download_part": true,
 	"restore.preview": true, "update.list": true, "programs.list": true, "programs.get": true, "users.list": true,
-	"users.get": true, "persons.list": true, "persons.get": true, "account.sessions": true}
+	"users.get": true, "persons.list": true, "persons.get": true, "account.sessions": true,
+	"overview.addresses": true, "overview.attention": true, "overview.health": true}
 
 var (
 	requestIDForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)

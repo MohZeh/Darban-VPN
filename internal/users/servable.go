@@ -67,6 +67,22 @@ func (s *Store) Holder(profile string) (*User, error) {
 	return u, nil
 }
 
+// Holders is Holder for several profiles, with one read of the index: the user of each that has one. A profile whose user
+// cannot be read is left out, like one that no user holds.
+func (s *Store) Holders(profiles []string) (map[string]string, error) {
+	ix, _, err := s.loadIndex()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, p := range profiles {
+		if u, err := s.holder(ix, p); err == nil && u != nil {
+			out[p] = u.ID
+		}
+	}
+	return out, nil
+}
+
 // View is u as the verbs show it: without its removed profiles.
 func (u *User) View() UserView { return u.view() }
 

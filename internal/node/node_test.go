@@ -14,12 +14,14 @@ type fake struct {
 	conns []Conn
 	ended []string
 	err   error
+	nets  []Net
 }
 
 func (f *fake) Name() string { return "fake" }
 func (f *fake) Conns() ([]Conn, error) {
 	return append([]Conn(nil), f.conns...), f.err
 }
+func (f *fake) Nets() ([]Net, error) { return f.nets, nil }
 func (f *fake) End(id string) error {
 	for i, c := range f.conns {
 		if c.ID == id {

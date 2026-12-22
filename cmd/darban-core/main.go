@@ -106,7 +106,8 @@ Options:
   --users DIR            expiring: the users' folder, with --identity FILE, to list the time limits that end soon
   --json                 expiring: one JSON document, not text
 
-cli status reads the records of the diagnostics ("check GROUP LEVEL TEXT", "network CIDR CONNECTED|-") and writes
+cli status reads the records of the diagnostics ("check GROUP LEVEL TEXT", "network CIDR CONNECTED|-",
+"engine NAME yes|no", "links idle|running|failing") and writes
 darban status --json. cli result --command NAME --status ok|partial|failed --exit N [--reason WHY] reads the records
 of an action and writes its result as JSON. Both fail, and write nothing, on a record they do not know.
 
