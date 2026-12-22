@@ -1758,6 +1758,33 @@ refused "$LOG/api-download.ovpn" "$LOG/days-2.log" 'Failed running command (--cl
 disconnect
 darban user add-days "$dl_user" 30 >/dev/null
 connect "$LOG/api-download.ovpn" "$LOG/days-3.log" || { echo 'FAIL: the same profile does not connect with more days.'; tail -n 30 "$LOG/days-3.log"; exit 1; }
+# G22 (#132): the overview, while that client is connected. Its user has 29 days left, so they need attention.
+for verb in overview.addresses overview.attention overview.health; do
+    started=${EPOCHREALTIME/./}
+    out=$(api_send "{\"verb\":\"$verb\",\"session\":$api_session,\"params\":{}}")
+    printf '%s took %d ms\n' "$verb" "$(( (${EPOCHREALTIME/./} - started) / 1000 ))"
+    printf '%s\n' "$out" >"$LOG/api-$verb.json"
+    python3 -I - "$verb" "$dl_user" "$dl_cn" "$LOG/api-$verb.json" <<'EOF' || { echo "FAIL: $verb: $out"; exit 1; }
+import json, sys
+verb, user, profile, path = sys.argv[1:]
+answer = json.load(open(path))
+assert answer["status"] == "ok"
+r = answer["result"]
+if verb == "overview.addresses":
+    net, = r["networks"]
+    held = [a for a in net["addresses"] if a["state"] == "connected"]
+    # A session of an earlier test may not have timed out yet, so the free ones are counted from the map.
+    assert net["engine"] == "openvpn" and net["size"] == 253 and net["free"] == 253 - len(held)
+    assert [a for a in held if a.get("user") == user and a["profile"] == profile]
+elif verb == "overview.attention":
+    assert r["unread"] == [] and r["more"] == 0
+    assert [i for i in r["items"] if i["kind"] == "user_expiring" and i["object"] == user and i["name"] == "apidl"]
+else:
+    assert r["engines"] == [{"engine": "openvpn", "running": True}] and r["sessions"] >= 1
+    assert r["networks"][0]["free"] == 253 - r["sessions"] and r["link_service"] in ("idle", "running")
+EOF
+done
+echo 'PASS: the overview shows the connected client, what needs attention, and the health of the server.'
 disconnect
 echo 'PASS: the days begin at the first connection, their end disconnects and refuses the user, and more days let the same profile in.'
 # G24 (#134): a service that reaches only the users it made. It makes one, changes that one and no other, and is refused a

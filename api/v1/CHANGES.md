@@ -370,3 +370,20 @@ the contract only grows (README.md).
     `users.set_start`, `users.add_days`, `groups.add_days` and `users.addon` act on that at once, so they may be `partial`, with the
     values of `what` that `users.suspend` has: `connect`, `session` and `links`.
   - `profiles.add` for a user whose time is up is `user_expired` (DRB-USER-201). `users.set_start` takes no time after the year 9999.
+
+## 2026-12-22
+
+- The overview (G22, #132). `overview.addresses`, `overview.attention` and `overview.health` have a handler now. Their types
+  changed first, so that a second engine or a second network needs no change of a field:
+  - `Addresses` is `networks`, one entry (`NetworkAddresses`) for each VPN network: `engine`, `cidr`, `size`, `free` and
+    `addresses`. Before, `cidr`, `free` and `addresses` were those of one network. `free` is null, and `addresses` empty, when the
+    engine cannot say who is connected.
+  - The state `assigned` of an address is gone: nothing on the server knows of an address that a profile keeps while it is not
+    connected. `server`, the server's own address, is new.
+  - `Attention` has `more`, how many items are left out past 100, and `unread`, the kinds of which something could not be read.
+    An item has `name`, what a person calls the object, and `ended`.
+  - The kind `first_password` is gone: it was about a web panel, not the core. `user_volume` stays, and is not given yet: it
+    comes with the volume limit (G21).
+  - `Health` has `engines`, each with whether it runs, where it had `openvpn`; `networks`, the free addresses of each, where it had
+    `free_addresses`; `sessions`, null when it is not known; `link_service` as `idle`, `running`, `failing` or `unknown`, where it was true or
+    false, since the service runs only while a link is open; and `problems` as objects, `code` and `level`, where they were strings.

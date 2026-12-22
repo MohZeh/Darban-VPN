@@ -8863,6 +8863,7 @@ SH
     [[ $(json_at 'd["kind"]' <<<"$out") == status && $(json_at 'len(d["checks"]) == sum(d["counts"].values())' <<<"$out") == True ]]; rc_is 'status --json has each check once' 0 "$?"
     [[ $(json_at 'd["vpn_network"]["cidr"] + " " + str(d["vpn_network"]["pool_size"])' <<<"$out") == '10.8.0.0/24 253' ]]; rc_is 'and the VPN network, with its addresses' 0 "$?"
     [[ $(json_at 'd["vpn_network"]["free"] is None or d["vpn_network"]["free"] == 253 - d["vpn_network"]["connected"]' <<<"$out") == True ]]; rc_is 'and the free ones are what the connected leave' 0 "$?"
+    [[ $(json_at '" ".join(e["engine"] for e in d["engines"]) + " " + str(d["link_service"] in ("idle", "running", "failing"))' <<<"$out") == 'openvpn True' ]]; rc_is 'and each engine, and the link service' 0 "$?"
     # One path to the management interface: Diagnostics warns when it is a TCP port instead of a unix socket.
     cp "$SERVER_CONF" "$E/server.conf.keep"
     sed -i '/^management /d' "$SERVER_CONF"

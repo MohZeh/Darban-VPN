@@ -460,3 +460,32 @@ command (H1). The installer, its checksums and the way back are those of the men
   is never printed. It is **not** a share: it makes no link and writes no share record, leaves the file kept on the
   server as it is, and keeps no file with the key; the profile it gives has no share ID. It passes the same check as
   `shares.create` (H4). The content is in the result only: not in a log, the audit, an error or `requests.json`.
+
+## The overview (G22)
+
+What any dashboard shows at a glance, for the whole server: a service needs the reach `all`. The three verbs change nothing
+and take no CA lock. Each reads its sources once, and they share no read, since each is asked on its own.
+
+| Verb | What one request reads | Processes |
+|---|---|---|
+| `overview.addresses` | `server.conf`, one `status 3` of OpenVPN, the index of the profiles and the file of each connected user | none |
+| `overview.attention` | the CA, the server's and the links' certificates, the CRL, the jobs, the lists' files of facts, every user | one `darban settings pending` |
+| `overview.health` | what `darban status` reads | one `darban status --json`, as the verb `status` |
+
+- **An address is `free`, `connected` or `server`.** None is `assigned`: this tool gives no client a fixed address and keeps no
+  file of the ones it gave, so an address belongs to a profile only while it is connected, and an old session says nothing
+  of the next. On a server where the owner added `client-config-dir` or `ifconfig-pool-persist` by hand, `free` still means
+  that no connection holds it. A state for fixed addresses can be added later: a state a program does not know is not free.
+- **The limits of attention** are those `darban status` and `darban expiring` have. 30 days for the CA, the server's certificate and
+  a user; 7 days for the CRL; more than 7 days without a refresh for the list of a country and 14 for one of names. The
+  certificate of the links is due when a third of its life is left, as certbot, acme.sh and `cert.get` count it: 30 days are the
+  whole life of a short one. So it may be listed for some hours before the timer renews it. One made on this server is never
+  listed, since the next link makes another.
+- **A job** is listed when the last one of its kind that ended failed, was interrupted or did a part. The kinds before the dot
+  count as one: `restore.resume` settles a `restore.run` that failed.
+- **The order:** what has ended and stops every connection, a setting that waits, what ends soon, jobs, lists, then users: the
+  first to end first, and those whose time is up last. So the bound of 100 leaves out users only, and `more` counts them.
+- **A source that cannot be read** hides no other: `unread` has its kind, and the reason, which may hold a path, is not in the
+  answer.
+- **Health** has a code for each group of checks of `darban status` (`problemCodes`), never the text of a check. A test compares
+  the codes with the groups in `lib/darban/health.sh`.

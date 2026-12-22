@@ -55,7 +55,9 @@ const (
 	DefaultServerConf = "/etc/openvpn/server/server.conf"
 	DefaultDarban     = "/usr/local/sbin/darban"
 	// DefaultShares is the folder of the profile files kept on the server, whose records name their shares.
-	DefaultShares = "/root/openvpn-clients"
+	DefaultShares   = "/root/openvpn-clients"
+	DefaultCA       = "/root/pki/ca.crt"
+	DefaultLinkCert = "/etc/darban/link-cert.pem"
 	// DefaultJournal is there while a restore is unfinished.
 	DefaultJournal = "/var/lib/darban/restore.journal"
 )
@@ -75,6 +77,8 @@ type Host struct {
 	// Settings are the files settings.get reads (G17); Geo is the folder of the name lists.
 	Settings settings.Files
 	Geo      string
+	// CA is the certificate of this tool's CA, and LinkCert the one the link service answers with.
+	CA, LinkCert string
 	// Backups is the folder of the encrypted backups, and Uploads that of the one opened backup being uploaded for a
 	// restore (uploads.go).
 	Backups string
@@ -94,7 +98,8 @@ func LocalHost(usersDir, eventsDir, links, serverConf, darban string, id *identi
 		Events: &eventlog.Log{Dir: eventsDir},
 		Settings: settings.Files{Config: DefaultConfig, Address: DefaultAddress, ServerConf: serverConf,
 			Endpoints: DefaultEndpoints},
-		Geo:     DefaultGeo,
+		Geo: DefaultGeo,
+		CA:  DefaultCA, LinkCert: DefaultLinkCert,
 		Backups: DefaultBackups,
 		Uploads: DefaultUploads,
 		Journal: DefaultJournal,
@@ -282,19 +287,28 @@ func (h *Host) userAfter(c *Call, id string, partial []v1.Partial) (*v1.User, []
 		unread(partial, id, "it was done, but the user could not be read afterwards: the result holds only their ID")
 }
 
+// statusDoc is what darban status --json says: every check of the diagnostics, read once.
+func (h *Host) statusDoc() (clijson.StatusDoc, error) {
+	var doc clijson.StatusDoc
+	out, err := h.Darban("status", "--json")
+	if err != nil {
+		return doc, fmt.Errorf("%w: darban status: %v", ErrInternal, err)
+	}
+	if err := strictjson.Decode(bytes.TrimSpace(out), &doc); err != nil || doc.Kind != "status" {
+		return doc, fmt.Errorf("%w: darban status wrote no status document", ErrInternal)
+	}
+	return doc, nil
+}
+
 // status is the verb status: darban status --json, with the free addresses of the VPN network.
 func status(s *Service, c *Call) (Outcome, error) {
 	h, err := s.host()
 	if err != nil {
 		return Outcome{}, err
 	}
-	out, err := h.Darban("status", "--json")
+	doc, err := h.statusDoc()
 	if err != nil {
-		return Outcome{}, fmt.Errorf("%w: darban status: %v", ErrInternal, err)
-	}
-	var doc clijson.StatusDoc
-	if err := strictjson.Decode(bytes.TrimSpace(out), &doc); err != nil || doc.Kind != "status" {
-		return Outcome{}, fmt.Errorf("%w: darban status wrote no status document", ErrInternal)
+		return Outcome{}, err
 	}
 	r := v1.ServerStatus{Ok: doc.Ok, Counts: v1.StatusCounts(doc.Counts), Checks: []v1.StatusCheck{}}
 	for _, check := range doc.Checks {

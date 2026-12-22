@@ -20,14 +20,21 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
-// engine is OpenVPN in memory.
+// engine is OpenVPN in memory. What only server.conf says, its network, its certificate and its CRL, is read from conf as
+// OpenVPN's own engine reads it.
 type engine struct {
-	conns []node.Conn
-	ended []string
+	conns  []node.Conn
+	ended  []string
+	silent error // the engine cannot say who is connected
+	conf   string
 }
 
+func (e *engine) Nets() ([]node.Net, error)   { return (&node.OpenVPN{Conf: e.conf}).Nets() }
+func (e *engine) ServerCert() ([]byte, error) { return (&node.OpenVPN{Conf: e.conf}).ServerCert() }
+func (e *engine) CRL() (string, error)        { return (&node.OpenVPN{Conf: e.conf}).CRL() }
+
 func (e *engine) Name() string                { return v1.EngineOpenVPN }
-func (e *engine) Conns() ([]node.Conn, error) { return slices.Clone(e.conns), nil }
+func (e *engine) Conns() ([]node.Conn, error) { return slices.Clone(e.conns), e.silent }
 func (e *engine) End(id string) error {
 	for i, c := range e.conns {
 		if c.ID == id {

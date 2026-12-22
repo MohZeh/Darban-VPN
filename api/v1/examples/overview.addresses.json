@@ -16,24 +16,34 @@
     "request_id": "r-overview.addresses",
     "status": "ok",
     "result": {
-      "cidr": "10.8.0.0/24",
-      "free": 251,
-      "addresses": [
+      "networks": [
         {
-          "address": "10.8.0.14",
-          "state": "connected",
-          "user": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47",
-          "profile": "k7m2p9xq4tw8n3ra"
-        },
-        {
-          "address": "10.8.0.15",
-          "state": "assigned",
-          "user": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47",
-          "profile": "h3ve8zb5c2mq7xks"
-        },
-        {
-          "address": "10.8.0.16",
-          "state": "free"
+          "engine": "openvpn",
+          "cidr": "10.8.0.0/24",
+          "size": 253,
+          "free": 251,
+          "addresses": [
+            {
+              "address": "10.8.0.1",
+              "state": "server"
+            },
+            {
+              "address": "10.8.0.2",
+              "state": "connected",
+              "user": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47",
+              "profile": "k7m2p9xq4tw8n3ra"
+            },
+            {
+              "address": "10.8.0.3",
+              "state": "connected",
+              "user": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47",
+              "profile": "h3ve8zb5c2mq7xks"
+            },
+            {
+              "address": "10.8.0.4",
+              "state": "free"
+            }
+          ]
         }
       ]
     }

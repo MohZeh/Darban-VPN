@@ -285,6 +285,7 @@ SHARED=0
 # What the scp and sftp commands should fetch; another SSH user than root gets a private copy of the file.
 DOWNLOAD_FILE=''
 HEALTH_BAD=0 HEALTH_WARN=0 HEALTH_OK=0
+HEALTH_ENGINE=no HEALTH_LINKS=idle
 HEALTH_PROBLEMS=()
 HEALTH_GROUP=''
 # Revoked clients are history: scr_list hides them unless LIST_ALL is set, and counts them in LIST_HIDDEN.
