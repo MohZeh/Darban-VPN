@@ -15,7 +15,7 @@ var classes = map[string][]string{
 	// Owners and operators read the persons; root too.
 	"staff-read-root": {"persons.list", "persons.get"},
 	// Owners only.
-	"owner": {"persons.add", "persons.set_role", "persons.disable", "persons.remove", "backup.download",
+	"owner": {"persons.add", "persons.set_role", "persons.disable", "persons.enable", "persons.remove", "backup.download",
 		"backup.download_part", "backup.set_key",
 		"restore.upload_part", "restore.upload", "restore.preview", "restore.run", "restore.resume", "restore.rollback", "update.run",
 		"update.rollback"},
@@ -65,7 +65,7 @@ var marks = map[mark][]string{
 		"crl.fix", "usage.server", "overview.addresses", "overview.attention", "overview.health"},
 	markNone: {"auth.setup", "auth.login", "auth.logout", "account.sessions", "account.sessions_end", "account.password",
 		"account.totp_enroll", "account.totp_confirm", "account.totp_disable", "persons.list", "persons.get", "persons.add",
-		"persons.set_role", "persons.disable", "persons.remove", "persons.add_owner", "persons.reset_password",
+		"persons.set_role", "persons.disable", "persons.enable", "persons.remove", "persons.add_owner", "persons.reset_password",
 		"persons.reset_2fa", "programs.list", "programs.get", "programs.add", "programs.set_access", "programs.new_key",
 		"programs.disable", "programs.enable", "programs.remove", "users.assign", "groups.suspend", "groups.resume", "groups.add_days",
 		"groups.add_volume", "backup.set_key", "backup.download", "backup.download_part", "restore.upload_part",
@@ -240,7 +240,7 @@ func TestRulesOfTheTable(t *testing.T) {
 	}
 	sort.Strings(rechecked)
 	if got, want := strings.Join(rechecked, " "), "account.password account.totp_disable account.totp_enroll "+
-		"backup.set_key persons.add persons.remove programs.add programs.new_key programs.remove programs.set_access"; got != want {
+		"backup.set_key persons.add persons.enable persons.remove programs.add programs.new_key programs.remove programs.set_access"; got != want {
 		t.Errorf("the verbs that need the password again are %q, want %q", got, want)
 	}
 	if _, _, err := policy(Owner, "persons.set_role", ByPerson); err != nil {

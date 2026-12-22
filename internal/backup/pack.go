@@ -113,7 +113,7 @@ func collect(o PackOptions) ([]source, error) {
 	for _, n := range []string{"ca.crt", "server.crt", "server.key", "tls-crypt.key", "crl.pem", "server.conf"} {
 		try("server/"+n, filepath.Join(o.Server, n))
 	}
-	for _, n := range []string{"config", "domain"} {
+	for _, n := range []string{"config", "domain", "endpoints"} {
 		try("darban/"+n, filepath.Join(o.Config, n))
 	}
 	for _, n := range list(o.Ledger) {

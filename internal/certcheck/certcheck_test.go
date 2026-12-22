@@ -698,6 +698,12 @@ func TestOnlyACAThatMaySignCRLs(t *testing.T) {
 			t.Errorf("%s: %v", c.name, got)
 		}
 	}
+	// The same key, in a CA of another name: the signature is right, and the issuer is not.
+	renamed := *ca.cert
+	renamed.RawSubject = newCA(t, "OtherCA").cert.RawSubject
+	if list.signedBy(&renamed) {
+		t.Error("a CRL that names another issuer is taken as this CA's")
+	}
 	// The algorithm the signature names is not the one that was signed.
 	list.file.TBS.Algorithm.Algorithm = asn1.ObjectIdentifier{1, 2, 840, 10045, 4, 3, 3}
 	if list.signedBy(ca.cert) {

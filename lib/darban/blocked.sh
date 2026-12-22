@@ -443,6 +443,8 @@ blocked_health() {
         check bad "Settings block $(blocked_summary), but no list of them is loaded $S_ARROW sudo darban, then Settings > Blocked destinations > 5"
     elif (( want > 0 && live == 0 )); then
         check bad "Blocked destinations are not refused: the loaded list is empty $S_ARROW sudo systemctl restart darban-nat.service"
+    elif (( want > 0 )) && ! darban_live_blocked_has; then
+        check bad "Not every blocked destination is refused: the loaded list is not the one of this server $S_ARROW sudo systemctl restart darban-nat.service"
     else
         check ok "Blocked destinations are refused: $want $( (( want == 1 )) && printf range || printf ranges) ($(blocked_summary))"
     fi

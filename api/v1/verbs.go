@@ -82,6 +82,7 @@ var verbs = []Verb{
 	verb[PersonsAddParams, PersonAdded]("persons.add", AreaPers),
 	verb[PersonsSetRoleParams, Person]("persons.set_role", AreaPers),
 	verb[PersonRef, Person]("persons.disable", AreaPers),
+	verb[PersonRef, Person]("persons.enable", AreaPers),
 	verb[PersonRef, Removed]("persons.remove", AreaPers),
 	verb[PersonsAddOwnerParams, PersonAdded]("persons.add_owner", AreaPers),
 	verb[PersonsResetPasswordParams, Done]("persons.reset_password", AreaPers),

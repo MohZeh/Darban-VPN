@@ -67,7 +67,10 @@ Rules of the persons' verbs:
 - The last owner who is not disabled cannot be removed, disabled or demoted.
 - Disabling or removing a person, changing their role, and resetting their password or TOTP end their sessions,
   through the hook `internal/auth` fills in (docs/design/sign-in.md).
-- Through a console, adding or removing a person needs the password again, with the current code when TOTP is on: the
+- `persons.enable` gives a disabled person back what they had: the role, the password and the TOTP. Their sessions of before are
+  ended first, so none comes back, and when they cannot be ended the person stays disabled. Enabling a person who is not
+  disabled changes nothing.
+- Through a console, adding, enabling or removing a person needs the password again, with the current code when TOTP is on: the
   table marks those verbs `recheck`.
 
 No security rule relies on an ID being hard to guess: the check above decides, whatever the ID.

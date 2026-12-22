@@ -186,7 +186,7 @@ restore_stage_trees() {
     sync 2>/dev/null || true
 }
 restore_kept_path() {
-    # restore_kept_path <config|domain|identity|programs>: where that file of the backup's darban folder lives on this
+    # restore_kept_path <config|domain|endpoints|identity|programs>: where that file of the backup's darban folder lives on this
     # server.
     case $1 in
         identity) printf '%s' "$IDENTITY_FILE" ;;
@@ -272,7 +272,7 @@ restore_put_file() {
     install -D -m 600 "$1" "${2%/*}/.${2##*/}.restore" && mv -f -- "${2%/*}/.${2##*/}.restore" "$2"
 }
 restore_put_back() {
-    # restore_put_back <config|domain|identity> <path>: the file as it was before the restore, as its journal says.
+    # restore_put_back <config|domain|endpoints|identity|programs> <path>: the file as it was before the restore, as its journal says.
     case $(journal_value "saved_$1") in
         copy) if [[ -e $2.pre-restore ]]; then mv -f -- "$2.pre-restore" "$2" 2>/dev/null || true; fi ;;
         absent) rm -f -- "$2" 2>/dev/null || true ;;
@@ -286,9 +286,9 @@ restore_commit() {
     # Forward only: a resume from "starting" does not write an earlier state.
     if (( $(journal_state_rank "$(journal_value state)") < 3 )); then journal_write state=swapped || return 1; fi
     restore_point swapped
-    # The settings, the address, the identity directory and the programs of the backup replace this server's. A backup
+    # The settings, the address, the endpoints, the identity directory and the programs of the backup replace this server's. A backup
     # without one leaves this server's as it is: one made before the programs were in backups leaves them (#134).
-    for file in config domain identity programs; do
+    for file in config domain endpoints identity programs; do
         [[ -f $stage/files/darban/$file ]] || continue
         live=$(restore_kept_path "$file")
         if [[ -z $(journal_value "saved_$file") ]]; then
@@ -420,7 +420,7 @@ restore_cleanup() {
         if [[ -e $dest/$tree ]]; then rm -rf -- "$live.pre-restore"; fi
         rm -f -- "$live/.restore-$id"
     done
-    for file in config domain identity programs; do
+    for file in config domain endpoints identity programs; do
         [[ $(journal_value "kept_$file") != yes ]] || continue
         live=$(restore_kept_path "$file")
         if [[ $(journal_value "saved_$file") == copy && -e $live.pre-restore ]]; then
@@ -493,7 +493,7 @@ act_restore_rollback() {
     # as it was; "undone" only once each of them is checked. What could not be undone keeps the journal, in the state
     # "undoing", so nothing finishes the restore forward any more and the next rollback goes on. After the commit,
     # nothing to undo. Everything is decided from the journal read under the lock.
-    local id tree live stage pre file name from failed='' began=${1:-} other=1
+    local id tree live stage pre file name from failed='' began=${1:-} other=1 sessions_left=0
     if [[ ! -f $DARBAN_RESTORE_JOURNAL ]]; then
         info 'No restore is unfinished.'
         if [[ -n $began ]]; then return "$ACT_NOT_FOUND"; fi
@@ -546,16 +546,16 @@ act_restore_rollback() {
             critical_end; urgent "The restore could not be undone: look at $live, $live.pre-restore and $live.restore-$id. The journal stays."; return "$ACT_PARTIAL"
         fi
     done
-    for file in config domain identity programs; do
+    for file in config domain endpoints identity programs; do
         live=$(restore_kept_path "$file")
         if [[ $file == identity ]]; then
             restore_identity_locked restore_put_back "$file" "$live" || true
-            restore_end_sessions || true
+            restore_end_sessions || sessions_left=1
         elif [[ $file == programs ]]; then
             # The programs as they were, the sessions through a console ended, and their SSH keys written again.
             [[ -n $(journal_value saved_programs) ]] || continue
             restore_programs_locked restore_put_back "$file" "$live" || true
-            restore_end_sessions || true
+            restore_end_sessions || sessions_left=1
             restore_programs_keys || failed+="${failed:+, }the SSH keys of the programs in $(access_keys_file)"
         else
             restore_put_back "$file" "$live"
@@ -594,6 +594,8 @@ act_restore_rollback() {
     critical_end
     ca_unlock
     audit 'CA restore rolled back'
+    # No reason to leave the rollback open: each session is checked against the managers and programs that are back.
+    if (( sessions_left )); then warn "The sessions of the managers could not be ended, so whoever was signed in before may still be. To end them $S_ARROW sudo rm -f ${IDENTITY_FILE%/*}/sessions.json"; fi
     ok 'The restore was undone: the CA, the clients, the server files, the settings and OpenVPN are as they were before it.'
 }
 act_restore_resume() {

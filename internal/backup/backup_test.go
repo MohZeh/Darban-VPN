@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"os"
@@ -125,6 +126,59 @@ func fakeServer(t *testing.T) PackOptions {
 		t.Fatal(err)
 	}
 	return o
+}
+
+// The list of the server's endpoints, where there is one, comes out of a check as it went in. A server without it has a
+// backup without it, and one that no profile could be made from refuses the archive, and the backup.
+func TestTheEndpointsRoundTrip(t *testing.T) {
+	o := fakeServer(t)
+	good, _, _ := packed(t, o)
+	for _, m := range readTar(t, good) {
+		if m.hdr.Name == "darban/endpoints" {
+			t.Error("a server without endpoints has them in its backup")
+		}
+	}
+	const list = "# ways in\n1 direct vpn.example.com 1194 udp\n2 relay 203.0.113.9 8443 tcp\n"
+	write(t, filepath.Join(o.Config, "endpoints"), list)
+	good, _, _ = packed(t, o)
+	_, stage, err := check(t, good)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(stage, "darban", "endpoints")); err != nil || string(got) != list {
+		t.Errorf("the endpoints in the stage: %q, %v", got, err)
+	}
+	many := ""
+	for i := range 17 {
+		many += fmt.Sprintf("%d direct vpn.example.com 1194 udp\n", i+1)
+	}
+	for name, bad := range map[string]string{
+		"code":             "1 direct $(reboot) 1194 udp\n",
+		"no port":          "1 direct vpn.example.com 0 udp\n",
+		"no address":       "1 relay 1.2.3.999 1194 udp\n",
+		"an order twice":   "1 direct vpn.example.com 1194 udp\n01 relay a.example.com 1194 udp\n",
+		"nothing":          "# none\n",
+		"too many of them": many,
+	} {
+		broken := changed(t, good, false, func(ms []tarMember) []tarMember {
+			for i := range ms {
+				if ms[i].hdr.Name == "darban/endpoints" {
+					ms[i].data = []byte(bad)
+				}
+			}
+			return ms
+		})
+		if _, _, err := check(t, broken); err == nil || !strings.Contains(err.Error(), "darban/endpoints is not valid data") {
+			t.Errorf("%s: %v", name, err)
+		}
+		write(t, filepath.Join(o.Config, "endpoints"), bad)
+		dir := t.TempDir()
+		again := o
+		again.Out, again.Inner = filepath.Join(dir, "archive.tar"), filepath.Join(dir, "inner.json")
+		if err := Pack(again, &bytes.Buffer{}); err == nil {
+			t.Errorf("%s: a backup was made", name)
+		}
+	}
 }
 
 // packed is a backup of o, as archive.tar and inner.json in a new folder.

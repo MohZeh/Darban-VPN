@@ -239,6 +239,56 @@ func TestSessionsEndWithEachChange(t *testing.T) {
 	}
 }
 
+// failing is a session hook that cannot end a session.
+type failing struct{}
+
+func (failing) Revoke(string) error { return errors.New("no space left") }
+
+// persons.enable gives a disabled person back what they had, and no session of before. Twice is as once.
+func TestEnable(t *testing.T) {
+	s, r, ids := staffed(t)
+	owner := byPerson(ids[Owner])
+	if err := s.ResetPassword(root, ids[Viewer], "violet staple 4 river"); err != nil {
+		t.Fatal(err)
+	}
+	before := *mustLoad(s).find(ids[Viewer])
+	off, err := s.Disable(owner, ids[Viewer])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Sessions = failing{}
+	if _, err := s.Enable(owner, ids[Viewer]); err == nil || errors.Is(err, ErrSessions) {
+		t.Errorf("enabled while old sessions could not be ended: %v", err)
+	}
+	if !mustLoad(s).find(ids[Viewer]).Disabled {
+		t.Error("the person was enabled all the same")
+	}
+	s.Sessions, r.ids = r, nil
+	if _, err := s.At(off.Version-1).Enable(owner, ids[Viewer]); !errors.Is(err, ErrConflict) {
+		t.Errorf("enable at an old version: %v", err)
+	}
+	if len(r.ids) != 0 {
+		t.Errorf("a refused enable ended the sessions of %v", r.ids)
+	}
+	on, err := s.Enable(owner, ids[Viewer])
+	if err != nil || on.Disabled || on.Version != off.Version+1 {
+		t.Fatalf("enable: %+v, %v", on, err)
+	}
+	if !slices.Equal(r.ids, []string{ids[Viewer]}) {
+		t.Errorf("sessions ended for %v", r.ids)
+	}
+	after := *mustLoad(s).find(ids[Viewer])
+	if after.Password == nil || *after.Password != *before.Password || after.Role != before.Role {
+		t.Errorf("the person came back as %+v, was %+v", after, before)
+	}
+	if again, err := s.Enable(owner, ids[Viewer]); err != nil || again.Version != on.Version || len(r.ids) != 1 {
+		t.Errorf("enable again: %+v, %v, sessions ended %d times", again, err, len(r.ids))
+	}
+	if _, err := s.Enable(owner, origin); !errors.Is(err, ErrNotFound) {
+		t.Errorf("enable of nobody: %v", err)
+	}
+}
+
 func TestWhoami(t *testing.T) {
 	s, _, ids := staffed(t)
 	me, err := s.Whoami(byPerson(ids[Owner]))
@@ -303,6 +353,7 @@ func TestADamagedDirectoryStopsEverything(t *testing.T) {
 		"add":            func() error { _, _, err := s.Add(byPerson(ids[Owner]), NewPerson{Name: "x", Role: Viewer}); return err },
 		"set_role":       func() error { _, err := s.SetRole(byPerson(ids[Owner]), ids[Viewer], Operator); return err },
 		"disable":        func() error { _, err := s.Disable(byPerson(ids[Owner]), ids[Viewer]); return err },
+		"enable":         func() error { _, err := s.Enable(byPerson(ids[Owner]), ids[Viewer]); return err },
 		"remove":         func() error { return s.Remove(byPerson(ids[Owner]), ids[Viewer]) },
 		"add_owner":      func() error { _, _, err := s.AddOwner(root, "Second", "", true); return err },
 		"reset_password": func() error { return s.ResetPassword(root, ids[Viewer], "violet staple 4 river") },
@@ -408,7 +459,13 @@ func TestRecheck(t *testing.T) {
 	if _, err := s.Disable(session(ids[Owner]), ids[Viewer]); err != nil {
 		t.Errorf("disable needs only the session: %v", err)
 	}
-	if !NeedsRecheck("persons.add") || NeedsRecheck("persons.disable") || NeedsRecheck("nothing") {
+	if _, err := s.Enable(session(ids[Owner]), ids[Viewer]); !errors.Is(err, ErrRecheck) {
+		t.Errorf("enable without the password again: %v", err)
+	}
+	if _, err := s.Enable(session(ids[Operator]), ids[Viewer]); !errors.Is(err, ErrForbidden) {
+		t.Errorf("an operator enables: %v", err)
+	}
+	if !NeedsRecheck("persons.add") || !NeedsRecheck("persons.enable") || NeedsRecheck("persons.disable") || NeedsRecheck("nothing") {
 		t.Error("NeedsRecheck does not follow the table")
 	}
 	if err := s.Remove(byPerson(ids[Owner]), ids[Viewer]); err != nil {

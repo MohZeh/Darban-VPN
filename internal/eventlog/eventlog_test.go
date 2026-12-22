@@ -1,8 +1,10 @@
 package eventlog
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,5 +86,66 @@ func TestTheNumbersGoOnAfterTheLogTurns(t *testing.T) {
 	got, _, _ := l.Since(0, 0, nil)
 	if len(got) != 2 || got[0].Seq != 1 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// A damaged line stops the readers and the writer. Check names it and changes nothing; Repair keeps every event that can
+// be read, and the damaged file as it was, and the numbers go on.
+func TestADamagedLogIsNamedAndRepaired(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, File)
+	run := func(command string) (int, string, string) {
+		var out, errText bytes.Buffer
+		rc := Run([]string{command, "--dir", dir}, &out, &errText)
+		return rc, out.String(), errText.String()
+	}
+	l := &Log{Dir: dir}
+	for range 3 {
+		if _, err := l.Append(Connected, "", "p1", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(bytes.Clone(good), `{"seq":4,"ti`...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rc, _, errText := run("check"); rc != 0 {
+		t.Errorf("a last line cut short is no damage: %d, %s", rc, errText)
+	}
+	lines := bytes.SplitAfter(good, []byte{'\n'})
+	bad := append(append(bytes.Clone(lines[0]), "\x00\x00 half\n"...), lines[2]...)
+	if err := os.WriteFile(path, bad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rc, _, errText := run("check"); rc != 1 || !strings.Contains(errText, path) || !strings.Contains(errText, "line 2") {
+		t.Errorf("check of a damaged log: %d, %q", rc, errText)
+	}
+	if now, _ := os.ReadFile(path); !bytes.Equal(now, bad) {
+		t.Error("check changed the log")
+	}
+	if _, err := l.Append(Connected, "", "p1", ""); err == nil {
+		t.Error("an event was added to a damaged log")
+	}
+	if rc, out, errText := run("repair"); rc != 0 || !strings.Contains(out, "2 events are kept, and 1 lines") {
+		t.Errorf("repair: %d, %q, %q", rc, out, errText)
+	}
+	aside, _ := filepath.Glob(path + ".damaged-*")
+	if len(aside) != 1 {
+		t.Fatalf("the damaged file is kept as %v", aside)
+	}
+	if kept, _ := os.ReadFile(aside[0]); !bytes.Equal(kept, bad) {
+		t.Error("the damaged file is not kept as it was")
+	}
+	if e, err := l.Append(Connected, "", "p1", ""); err != nil || e.Seq != 4 {
+		t.Errorf("the next event after a repair: %+v, %v", e, err)
+	}
+	if rc, out, _ := run("repair"); rc != 0 || !strings.Contains(out, "Nothing was changed") {
+		t.Errorf("repair of a good log: %d, %q", rc, out)
+	}
+	if rc, _, _ := run("mend"); rc != 2 {
+		t.Errorf("an unknown command: %d", rc)
 	}
 }

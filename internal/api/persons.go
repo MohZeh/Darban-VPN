@@ -16,6 +16,7 @@ func init() {
 	handlers["persons.add"] = personsAdd
 	handlers["persons.set_role"] = personsSetRole
 	handlers["persons.disable"] = personsDisable
+	handlers["persons.enable"] = personsEnable
 	handlers["persons.remove"] = personsRemove
 	handlers["persons.add_owner"] = personsAddOwner
 	handlers["persons.reset_password"] = personsResetPassword
@@ -94,6 +95,13 @@ func personsSetRole(s *Service, c *Call) (Outcome, error) {
 func personsDisable(s *Service, c *Call) (Outcome, error) {
 	in := c.Params.(*v1.PersonRef)
 	p, err := s.Identity.At(in.IfVersion).Disable(c.Request, in.Person)
+	out := apiPerson(p)
+	return afterPerson(in.Person, &out, err, personSessions)
+}
+
+func personsEnable(s *Service, c *Call) (Outcome, error) {
+	in := c.Params.(*v1.PersonRef)
+	p, err := s.Identity.At(in.IfVersion).Enable(c.Request, in.Person)
 	out := apiPerson(p)
 	return afterPerson(in.Person, &out, err, personSessions)
 }

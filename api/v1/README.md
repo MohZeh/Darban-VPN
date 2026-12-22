@@ -38,7 +38,7 @@ One request is one JSON document (`Request`), and it gets one answer (`Response`
   Root over `sudo` sends neither. A request cannot name who asks: `actor` is an unknown key.
 - A program asks `hello` what it is, and which verbs it may use. [Programs and their keys](../../docs/design/program-access.md)
   has the kinds, the scopes and the reach.
-- `recheck` is the password again, with the current code when the person's TOTP is on, for the ten verbs that need
+- `recheck` is the password again, with the current code when the person's TOTP is on, for the eleven verbs that need
   it. No request has a field that says the password was checked; only the core decides that.
 - No request carries the state of the server as the caller sees it. The core reads it under its lock every time.
   `if_version` is only a precondition: the change is refused with `conflict` when the object changed.

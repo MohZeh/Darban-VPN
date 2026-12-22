@@ -714,7 +714,7 @@ act_user_suspend() {
         record partial connect "$user" 'the user is marked, but the list of the connections OpenVPN refuses could not be written: run the same command again'
         left=1
     elif [[ $verb == suspend ]] && ! engine_deny_ready; then
-        record partial connect "$user" 'the user is suspended, but the connection events are not on in OpenVPN, so a new connection is not refused: turn them on in Settings, then run the same command again'
+        record partial connect "$user" "the user is suspended, but the connection events are not on in OpenVPN, so a new connection is not refused$(events_off_fix)"
         left=1
     fi
     if [[ $verb == suspend ]]; then
@@ -873,7 +873,7 @@ act_batch() {
         if ! denied_sync; then
             p='the list of the connections OpenVPN refuses could not be written: run the same command again'
         elif [[ $verb == suspend ]] && ! engine_deny_ready; then
-            p='the connection events are not on in OpenVPN, so a new connection is not refused: turn them on in Settings, then run the same command again'
+            p="the connection events are not on in OpenVPN, so a new connection is not refused$(events_off_fix)"
         fi
         if [[ -n $p ]]; then
             for id in "${changed[@]}"; do

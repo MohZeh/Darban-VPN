@@ -664,6 +664,14 @@ darban_live_blocked_count() {
     awk '/elements = \{/ {on = 1} on {s = s " " $0} on && /\}/ {on = 0}
         END {sub(/.*elements = \{/, "", s); sub(/\}.*/, "", s); print (s ~ /[0-9]/) ? split(s, parts, ",") : 0}' <<<"$listed"
 }
+# darban_live_blocked_has: the live set refuses the first, the middle and the last range of the file. nft joins ranges that
+# touch, so the two numbers may differ; an address of each range is asked for instead.
+darban_live_blocked_has() {
+    local range
+    while IFS= read -r range; do
+        nft get element ip darban blocked "{ ${range%/*} }" >/dev/null 2>&1 || return 1
+    done < <(darban_blocked_elements | awk -F ', ' 'NF {print $1; print $(int((NF + 1) / 2)); print $NF}' | sort -u)
+}
 darban_live_mss_ok() {
     # Both directions through the server, and both directions of connections to the server itself.
     local rules mss clamp

@@ -90,9 +90,9 @@ the same check of step 9 itself, for the person they name, under the attempts of
 
 ### The password again
 
-The ten verbs marked `recheck` in the table (`account.password`, `account.totp_enroll`, `account.totp_disable`,
-`persons.add`, `persons.remove`, `backup.set_key`, `programs.add`, `programs.set_access`, `programs.new_key`,
-`programs.remove`) pass step 9 through a console only with `Request.Rechecked`. Only `internal/auth` sets it, after it
+The eleven verbs marked `recheck` in the table (`account.password`, `account.totp_enroll`, `account.totp_disable`,
+`persons.add`, `persons.enable`, `persons.remove`, `backup.set_key`, `programs.add`, `programs.set_access`,
+`programs.new_key`, `programs.remove`) pass step 9 through a console only with `Request.Rechecked`. Only `internal/auth` sets it, after it
 checked the password, and the current code when the person's TOTP is on, sent in the request's `recheck`. No JSON sets
 it: the field has no JSON name, and a body that names it is refused as an unknown key. A `recheck` sent with any other
 verb is `bad_request`, and one sent by a service is `program_not_allowed`, so the core never hashes a password for
@@ -104,7 +104,7 @@ is taken once, and would count a wrong password as two attempts. So `account.pas
 That value holds which credentials were checked, in a field no other package can set. Without it nothing is changed, and
 when the credentials are no longer those, as after a reset by root in between, the answer is `session_expired`.
 
-Step 8 comes before the request ID, so a retry of one of the ten verbs is checked as any request. With TOTP on it needs a new
+Step 8 comes before the request ID, so a retry of one of the eleven verbs is checked as any request. With TOTP on it needs a new
 code, and after `account.password` it needs the new password.
 
 ### Costly work after admission (B4-10)

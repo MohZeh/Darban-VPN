@@ -592,12 +592,34 @@ sweep() {
     fi
     # A renewal of the link certificate that was put off, when the change of settings it waited for ended without it.
     if [[ -e $LINK_REFRESH_DUE ]] && ! change_waiting && ca_lock 2>/dev/null; then link_refresh_finish || true; ca_unlock; fi
+    sweep_link_cert
     # What finished restores replaced, once its time is over.
     if compgen -G "$PKI_BACKUP_DIR/pre-restore-*" >/dev/null && ca_lock 2>/dev/null; then pre_restore_prune || true; ca_unlock; fi
     restore_sweep
     sweep_queue
 }
+sweep_link_cert() {
+    # A certificate taken from another tool, or from the owner's files, has no hook that says when it is renewed there. While
+    # a link is open it is looked at here, so an open link does not end with the old one. One that is half written, or
+    # cannot serve links, is left for the next check, without a word. While a change of settings waits, so is a good one.
+    local cert='' key=''
+    compgen -G "$LINK_DIR/*.meta" >/dev/null && [[ $(link_cert_source) == copied && -r $LINK_CERT_SOURCE ]] || return 0
+    { IFS= read -r cert; IFS= read -r key; } <"$LINK_CERT_SOURCE" || return 0
+    [[ -s $cert && -s $key ]] || return 0
+    if cmp -s -- "$cert" "$LINK_CERT" && cmp -s -- "$key" "$LINK_KEY"; then return 0; fi
+    if change_waiting || [[ $(cert_state "$cert" "$key" "$(domain)") != good ]]; then return 0; fi
+    ca_lock 2>/dev/null || return 0
+    # Asked again under the lock: a change may have begun to wait.
+    if ! change_waiting; then reload_links_locked || true; fi
+    ca_unlock
+}
 events_turn_on() { printf '%s\n' "sudo bash -c 'curl -fsSL https://github.com/$DARBAN_REPO/releases/download/v$DARBAN_VERSION/get.sh | bash -s -- --version v$DARBAN_VERSION'"; }
+events_off_fix() {
+    # What follows "is not refused" while the connection events are off: the command of Diagnostics, or why they cannot be on.
+    local reason
+    if reason=$(events_blocker); then printf ', and they cannot be turned on here: %s' "$reason"
+    else printf '. To turn them on: %s, then run the same command again' "$(events_turn_on)"; fi
+}
 users_ca_health() {
     # Where the users are not what the CA says: nothing is changed here.
     local out kind id how name missing=0 revoked=0 foreign='' unsure=''
@@ -732,6 +754,15 @@ events_health() {
         fi
     fi
     if (( HEALTH_BAD + HEALTH_WARN == before )); then check ok 'Connection events are seen: a link ends at the first connection'; fi
+}
+eventlog_health() {
+    # The log of events.since: a damaged line stops both its readers and its writer, and nothing else says so. Nothing is
+    # changed here; the repair is the owner's, and keeps the damaged file.
+    local why rc=0
+    [[ -d $EVENTLOG_DIR ]] || return 0
+    why=$("$DARBAN_CORE" eventlog check --dir "$EVENTLOG_DIR" 2>&1 >/dev/null) || rc=$?
+    (( rc == 1 )) || return 0
+    check warn "The log of events cannot be read, so new events are not written and programs do not get them: $(safe_text "${why#ERROR: }"). To repair it, keeping the damaged file beside it $S_ARROW sudo $DARBAN_CORE eventlog repair --dir $EVENTLOG_DIR"
 }
 ledger_health() {
     # Records that cannot be read: each stops what wants it, and is left as it is, so only the owner can end it. A

@@ -1,6 +1,7 @@
 package certcheck
 
 import (
+	"bytes"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -75,11 +76,15 @@ var signatureAlgorithms = map[string]x509.SignatureAlgorithm{
 	"1.3.101.112":           x509.PureEd25519,
 }
 
-// signedBy is whether the CA certificate signed the CRL: it may sign CRLs, and its key verifies the signature. A
+// signedBy is whether the CA certificate signed the CRL: the CRL names it as its issuer, it may sign CRLs, and its key
+// verifies the signature. A CA made again with the same key and another name is another issuer, to OpenVPN too. A
 // signature algorithm this does not know is not verified.
 func (l *crlData) signedBy(ca *x509.Certificate) bool {
 	algorithm, known := signatureAlgorithms[l.file.Algorithm.Algorithm.String()]
 	if !known || l.file.Algorithm.Algorithm.String() != l.file.TBS.Algorithm.Algorithm.String() {
+		return false
+	}
+	if !bytes.Equal(l.file.TBS.Issuer.FullBytes, ca.RawSubject) {
 		return false
 	}
 	if ca.Version == 3 && !ca.BasicConstraintsValid || ca.BasicConstraintsValid && !ca.IsCA {

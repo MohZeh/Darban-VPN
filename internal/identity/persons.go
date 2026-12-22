@@ -209,6 +209,43 @@ func (s *Store) Disable(req Request, id string) (View, error) {
 	return out, err
 }
 
+// Enable is the verb persons.enable: a disabled person may act again, with the password and the TOTP they had. The sessions
+// from before they were disabled are ended first, so none comes back; when they cannot be, the person stays disabled.
+// Enabling a person who is not disabled changes nothing, and ends nothing.
+func (s *Store) Enable(req Request, id string) (View, error) {
+	disabled := false
+	err := s.read(req, "persons.enable", func(dir *directory, _ Decision) error {
+		p, err := s.person(dir, id)
+		if err == nil {
+			disabled = p.Disabled
+		}
+		return err
+	})
+	if err != nil {
+		return View{}, err
+	}
+	// Outside the directory's lock, as every end of sessions: a disabled person opens none meanwhile.
+	if disabled && s.Sessions != nil {
+		if err := s.Sessions.Revoke(id); err != nil {
+			return View{}, fmt.Errorf("the person stays disabled: their old sessions could not be ended: %w", err)
+		}
+	}
+	var out View
+	err = s.write(req, "persons.enable", func(dir *directory, _ Decision) error {
+		p, err := s.person(dir, id)
+		if err != nil {
+			return err
+		}
+		if p.Disabled {
+			p.Disabled = false
+			changed(p)
+		}
+		out = p.view()
+		return nil
+	})
+	return out, err
+}
+
 // Remove is the verb persons.remove. The last owner is never removed.
 func (s *Store) Remove(req Request, id string) error {
 	err := s.write(req, "persons.remove", func(dir *directory, _ Decision) error {

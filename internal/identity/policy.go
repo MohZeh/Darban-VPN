@@ -220,6 +220,7 @@ var table = []verb{
 	v("persons.add", "G19a", ScopeAdmin, "owner", "recheck"),
 	v("persons.set_role", "G19a", ScopeAdmin, "owner"),
 	v("persons.disable", "G19a", ScopeAdmin, "owner"),
+	v("persons.enable", "G19a", ScopeAdmin, "owner", "recheck"),
 	v("persons.remove", "G19a", ScopeAdmin, "owner", "recheck"),
 	v("persons.add_owner", "G19a", ScopeAdmin, "", "root"),
 	v("persons.reset_password", "G19a", ScopeAdmin, "", "root"),
@@ -283,7 +284,7 @@ var built = map[string]bool{
 	"status": true, "events.since": true, "sessions.list": true, "sessions.end": true, "shares.create": true,
 	"shares.list": true, "shares.end": true,
 	"whoami": true, "persons.list": true, "persons.get": true, "persons.add": true, "persons.set_role": true,
-	"persons.disable": true, "persons.remove": true, "persons.add_owner": true, "persons.reset_password": true,
+	"persons.disable": true, "persons.enable": true, "persons.remove": true, "persons.add_owner": true, "persons.reset_password": true,
 	"persons.reset_2fa": true,
 	// G19b.
 	"auth.setup": true, "auth.login": true, "auth.logout": true, "account.sessions": true, "account.sessions_end": true,
