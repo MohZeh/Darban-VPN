@@ -1760,18 +1760,22 @@ darban user add-days "$dl_user" 30 >/dev/null
 connect "$LOG/api-download.ovpn" "$LOG/days-3.log" || { echo 'FAIL: the same profile does not connect with more days.'; tail -n 30 "$LOG/days-3.log"; exit 1; }
 # G22 (#132): the overview, while that client is connected. Its user has 29 days left: they need attention only once the owner
 # sets user_ending_days to 30, through the interface, and no more when it is 3 again.
-ending_days() {
-    # ending_days <days>: sets user_ending_days, and says whether the user of the client is in overview.attention then.
-    local out
-    out=$(api_send "{\"verb\":\"settings.set\",\"session\":$api_session,\"params\":{\"changes\":[{\"key\":\"user_ending_days\",\"value\":\"$1\"}]}}")
-    [[ $(api_field status <<<"$out") == ok ]] && grep -qx "USER_ENDING_DAYS=$1" /etc/darban/config || { echo "FAIL: settings.set user_ending_days $1: $out" >&2; return 1; }
+in_attention() {
+    # in_attention: "listed" when the user of the client is in overview.attention, else "absent".
     api_send "{\"verb\":\"overview.attention\",\"session\":$api_session,\"params\":{}}" | python3 -I -c '
 import json, sys
 r = json.load(sys.stdin)["result"]
 assert r["unread"] == []
 print("listed" if any(i["kind"] == "user_expiring" and i["object"] == sys.argv[1] for i in r["items"]) else "absent")' "$dl_user"
 }
-[[ $(ending_days 3) == absent ]] || { echo 'FAIL: a user with 29 days left needs attention from 3 days before the end.'; exit 1; }
+ending_days() {
+    # ending_days <days>: sets user_ending_days to another value than it has, then in_attention.
+    local out
+    out=$(api_send "{\"verb\":\"settings.set\",\"session\":$api_session,\"params\":{\"changes\":[{\"key\":\"user_ending_days\",\"value\":\"$1\"}]}}")
+    [[ $(api_field status <<<"$out") == ok ]] && grep -qx "USER_ENDING_DAYS=$1" /etc/darban/config || { echo "FAIL: settings.set user_ending_days $1: $out" >&2; return 1; }
+    in_attention
+}
+[[ $(in_attention) == absent ]] || { echo 'FAIL: a user with 29 days left needs attention from 3 days before the end.'; exit 1; }
 [[ $(ending_days 30) == listed ]] || { echo 'FAIL: a user with 29 days left is missing with user_ending_days 30.'; exit 1; }
 for verb in overview.addresses overview.attention overview.health; do
     started=${EPOCHREALTIME/./}
