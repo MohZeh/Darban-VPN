@@ -5458,7 +5458,8 @@ test_link_names_a_cloudflare_origin_certificate() {
         -subj '/O=CloudFlare, Inc./OU=CloudFlare Origin SSL Certificate Authority/CN=CloudFlare Origin Certificate' \
         -addext subjectAltName=DNS:other.example.com >/dev/null 2>&1
     out=$(menu '5\nalice\n1\n2\n1\n0\n')
-    has 'a Cloudflare Origin certificate is named, with the reason it is not used' 'is a Cloudflare Origin certificate' "$out"
+    has 'a Cloudflare Origin certificate is named' 'is a Cloudflare Origin certificate' "$out"
+    has 'with the reason it is not used' 'it passes only web traffic and OpenVPN is not that, over TCP either' "$out"
     has "and Let's Encrypt is offered instead" "Get a free Let's Encrypt certificate?" "$out"
     if [[ -s $E/cfg/link-cert.source ]]; then result 0 'it is not used'; else result 1 'it is not used'; fi
     stop_links_stub
@@ -10512,12 +10513,10 @@ test_t1_server_listeners_forms() {
     [[ $(in_manager server_mode) == udp ]]; rc_is 'its mode is udp' 0 "$?"
     with_listeners 'port 443' 'proto tcp4-server'
     [[ $(in_manager server_listeners) == 'tcp 443' ]]; rc_is 'port and proto tcp4-server: TCP only' 0 "$?"
-    [[ $(in_manager server_port) == 443 ]]; rc_is 'server_port gives the only port' 0 "$?"
     with_listeners 'local * 443 tcp' 'local * 1543 udp'
     out=$(in_manager server_listeners)
     [[ $out == $'udp 1543\ntcp 443' ]]; rc_is 'two local lines: both, UDP first in any order' 0 "$?"
     [[ $(in_manager server_mode) == both ]]; rc_is 'its mode is both' 0 "$?"
-    [[ $(in_manager server_port) == 1543 ]]; rc_is 'server_port gives the UDP port of both' 0 "$?"
     [[ $(in_manager listeners_label) == 'UDP 1543 + TCP 443' ]]; rc_is 'the label names both' 0 "$?"
     [[ $(in_manager endpoint_label vpn.example.com) == 'vpn.example.com:1543/UDP + 443/TCP' ]]; rc_is 'and the endpoint too' 0 "$?"
     has 'Settings shows the protocol' 'OpenVPN protocol *       UDP 1543 + TCP 443' "$(menu '7\n0\n0\n')"

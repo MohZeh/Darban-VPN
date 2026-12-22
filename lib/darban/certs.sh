@@ -956,12 +956,6 @@ cert_covers() {
     darban_cert_facts "$1" "${where[@]}" && [[ $DCF_HOST == yes ]]
 }
 cert_key_matches() { [[ $(darban_cert_key_state "$1" "$2" 2>/dev/null) == match ]]; }
-cert_publicly_trusted() {
-    # The first certificate in the file, checked against the system's trusted authorities with the rest of
-    # the file as its chain: what a browser would accept from this file.
-    darban_cert_facts "$1" --roots "$SYSTEM_CA_FILE" && [[ $DCF_TRUST == yes ]]
-}
-cert_is_cloudflare_origin() { darban_cert_facts "$1" && [[ ${DCF_ISSUER,,} == *'cloudflare origin'* ]]; }
 cert_end_date() { darban_cert_facts "$1" && printf '%s\n' "$DCF_END_DATE"; }
 cert_start_date() { darban_cert_facts "$1" && printf '%s\n' "$DCF_START_DATE"; }
 existing_cert_pairs() {
@@ -1014,7 +1008,7 @@ cert_problem() {
             else
                 printf 'The certificate in %s ends in less than %s hours, sooner than a link may last.\n' "$1" "$(( $4 / 3600 ))"
             fi ;;
-        cloudflare) printf '%s\n' "The certificate in $1 is a Cloudflare Origin certificate. Browsers trust it only through Cloudflare's proxy, and the VPN address cannot go through that proxy, because OpenVPN uses UDP. The browser would still warn." ;;
+        cloudflare) printf '%s\n' "The certificate in $1 is a Cloudflare Origin certificate. Browsers trust it only through Cloudflare's proxy, and the VPN address cannot go through that proxy, because it passes only web traffic and OpenVPN is not that, over TCP either. The browser would still warn." ;;
         not_server) printf 'The certificate in %s is not made for a server, only to identify a client, so browsers would refuse it.\n' "$1" ;;
         not_trusted) printf 'Browsers would not trust the certificate in %s: it is self-signed, or its file lacks the intermediate certificates.\n' "$1" ;;
         *) printf '%s is not a PEM certificate.\n' "$1" ;;

@@ -24,9 +24,6 @@ client_effective_rows() {
         $2!="V" && !($1 in valid) {row[$1]=$0}
         END {for (i=1; i<=n; i++) print row[order[i]]}' | sort -t $'\t' -k1,1
 }
-client_index_count() {
-    DARBAN_TARGET=$1 awk -F '\t' 'NF>=6 {cn=$6; sub(/^.*\/CN=/,"",cn); sub(/\/.*/,"",cn); if($6 ~ /\/CN=/ && cn==ENVIRON["DARBAN_TARGET"]) n++} END {print n+0}' "$DARBAN_PKI/index.txt"
-}
 client_index_lookup() {
     # "state<TAB>serial" for a name. Revoked and expired history of a reissued name does not make it
     # ambiguous: only more than one VALID record does, and then the output is just "AMBIGUOUS".
@@ -177,7 +174,6 @@ profile_path() {
 }
 # Predicates deciding which clients each picker offers.
 can_reexport() { client_valid "$1"; }
-can_delete_export() { profile_path "$1" >/dev/null; }
 show_blocked() {
     # show_blocked "<name>: <reason>"...: certificates this action cannot use, and why.
     local line

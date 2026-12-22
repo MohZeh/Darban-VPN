@@ -179,7 +179,6 @@ delivery_valid_port() { [[ $1 =~ ^[0-9]{1,5}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65
 delivery_valid_user() { [[ $1 =~ ^[^[:cntrl:]:]{1,200}$ ]]; }
 delivery_valid_secret() { [[ $1 =~ ^[^[:cntrl:]]{1,200}$ ]]; }
 delivery_valid_address() { [[ $1 =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,}$ ]]; }
-delivery_valid_remote() { [[ $1 =~ ^[A-Za-z0-9_.-]{1,64}:[A-Za-z0-9_./-]{0,200}$ ]]; }
 delivery_valid_folder() { [[ $1 =~ ^[A-Za-z0-9_./-]{1,200}$ && $1 != *..* ]]; }
 delivery_valid_path() { [[ $1 =~ ^/[A-Za-z0-9_./-]{1,200}$ ]]; }
 delivery_state() {

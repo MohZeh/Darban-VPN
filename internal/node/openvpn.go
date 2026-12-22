@@ -17,7 +17,7 @@ import (
 )
 
 // OpenVPN is the engine of this server. It speaks to OpenVPN only through internal/mgmt: one connection at a time,
-// under the one lock the menu, the five-minute check and the link service share.
+// under the one lock the menu, the five-minute check and the machine interface share.
 type OpenVPN struct {
 	Conf    string
 	Timeout time.Duration
