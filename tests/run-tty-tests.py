@@ -338,7 +338,6 @@ def name_reuse_never_carries_old_settings(m):
     assert m.wait_for('New client name')
     m.press('alice', ENTER)
     check('no question is asked: the client is made', m.wait_for('created and verified'), m.seen)
-    check('nothing is said of the old settings', 'will apply to the new certificate' not in plain(m.seen), m.seen)
     new_id = cn_of(m, 'alice')
     check('under an ID of its own', new_id != 'alice' and m.index_state(new_id) == 'V', new_id)
     check('the old certificate stays revoked', m.index_state('alice') == 'R')

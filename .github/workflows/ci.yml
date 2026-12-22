@@ -327,10 +327,11 @@ jobs:
 
   # Three checks of about a minute each, on one runner, so a run waits less for runners: the real-terminal tests,
   # which change nothing on the machine, then the setup on a public address, the path the acceptance run skips
-  # because it uses 127.0.0.1, which ends with Remove everything; then, on the machine it left, the way from rc.10
-  # and back. That that machine has no PKI or server left is checked first, so it is a clean start for rc.10 too.
+  # because it uses 127.0.0.1, which ends with Remove everything; then, on the machine it left, the update from the
+  # releases before this code, and the way back. That that machine has no PKI or server left is checked first, so it is
+  # a clean start for them too.
   short:
-    name: Terminal, public address and rc.10 (Ubuntu ${{ matrix.ubuntu }})
+    name: Terminal, public address and upgrades (Ubuntu ${{ matrix.ubuntu }})
     needs: scope
     if: needs.scope.outputs.slow == 'true'
     strategy:
@@ -361,9 +362,9 @@ jobs:
         run: sudo GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bash tests/public-setup-ci.sh --i-know
       - name: Remove everything left no PKI or server
         run: sudo test ! -e /root/pki && test ! -e /etc/openvpn/server/server.conf
-      - name: rc.10 from its release, the update to this code, Restore previous version, and back
-        run: sudo bash tests/rc10-upgrade-ci.sh --i-know
-      # On the machine rc.10 left: acme.sh without snap, against Pebble, then Remove everything. A pull request runs it
+      - name: rc.10 and v1.0.1 from their releases, the update to this code, Restore previous version, and back
+        run: sudo bash tests/upgrade-ci.sh --i-know
+      # On the machine that test left: acme.sh without snap, against Pebble, then Remove everything. A pull request runs it
       # on 24.04 only; weekly, by hand, or with the label scale, on both.
       - name: acme.sh without snap, Pebble, and Remove everything
         if: matrix.ubuntu == '24.04' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'scale')
@@ -637,7 +638,7 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           TREE: ${{ needs.scope.outputs.tree }}
         run: |
-          echo "Scope: $SCOPE, Lint: $LINT, Test: $TEST, Acceptance: $ACCEPTANCE, terminal, public address and rc.10: $SHORT, restore: $RESTORE, scale: $SCALE, tunnels: $TUNNELS, mutation testing: $MUTATION (due: $MUTATION_DUE), arm64: $ARM, reboot: $REBOOT, code changed: $CODE, reboot and arm64 only: $VM_ONLY, scale only: $SCALE_ONLY, tunnels only: $TUNNELS_ONLY"
+          echo "Scope: $SCOPE, Lint: $LINT, Test: $TEST, Acceptance: $ACCEPTANCE, terminal, public address and upgrades: $SHORT, restore: $RESTORE, scale: $SCALE, tunnels: $TUNNELS, mutation testing: $MUTATION (due: $MUTATION_DUE), arm64: $ARM, reboot: $REBOOT, code changed: $CODE, reboot and arm64 only: $VM_ONLY, scale only: $SCALE_ONLY, tunnels only: $TUNNELS_ONLY"
           echo "Tree $TREE" >> "$GITHUB_STEP_SUMMARY"
           # Without Scope nobody decided what had to run, so nothing below could tell a skipped test from one not needed.
           test "$SCOPE" = success

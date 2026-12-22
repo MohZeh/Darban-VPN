@@ -125,7 +125,7 @@ same screens and texts as before; its refusal is now a failure there too, and re
      job, since nothing the job does after the files are replaced takes the CA lock: `act_update_install` does not take it
      (`install.sh` takes the lock itself, in its own process, at the new generation), and `job_run` ends with
      `darban-core job finish` or `fail`, which take only the job's own lock. A test replaces the generation and the binary
-     in the middle of a job and reads `done` afterwards, and the lock-order test says the runner never mentions `ca_lock`.
+     in the middle of a job and reads `done` afterwards, and `scripts/check-modules.py` says the runner never mentions `ca_lock`.
    - `update.rollback` replaces the same files with older ones. It takes the CA lock before it does, in
      `act_restore_previous`, and nothing after it does. It goes back only to a version that reads this server's data format,
      and is refused while a restore is unfinished, since an older version may not know the journal.
@@ -135,7 +135,7 @@ same screens and texts as before; its refusal is now a failure there too, and re
      The text of an interrupted restore job says to look at the status, which names the unfinished restore.
    - What a killed restore leaves is deleted by `darban sweep` (`restore_sweep`): its stage, which holds the CA key, after
      a day, under the CA lock, and only while there is no journal and no restore job that is queued or running.
-6. **The order of the locks is one, written below, and is checked by `test_locks_nest_in_one_order_and_never_twice`.**
+6. **The order of the locks is one, written below, and is checked by `scripts/check-modules.py`.**
 
 ## The order of the locks
 

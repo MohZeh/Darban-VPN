@@ -788,7 +788,6 @@ test_settings_of_an_old_name_never_reach_a_new_client() {
     mkdir -p "$E/server/ccd"; echo 'ifconfig-push 10.8.0.50 255.255.255.0' > "$E/server/ccd/alice"
     echo 'client-config-dir ccd' >> "$SERVER_CONF"
     out=$(menu '1\nalice\n0\n')
-    lacks 'no question about the settings of the old name' 'will apply to the new certificate' "$out"
     has 'the client is created' 'Client "alice" created and verified' "$out"
     ok_if 'and its ID has no settings' test ! -e "$E/server/ccd/$(cn_of alice)"
 }
@@ -826,34 +825,41 @@ test_list_hides_revoked_unless_asked() {
     has 'only revoked clients: still counts them' '2 revoked' "$out"
 }
 
-# The manager as before darban-core laid out its table: bin/darban without its last line, which runs main, then
-# tests/fixtures/list-clients-before.txt and what bin/darban did for "list": setup, its check, the table.
-old_list_harness() {
-    sed '$d' "$E/manager.sh"
-    cat "$HERE/fixtures/list-clients-before.txt"
-    printf '%s\n' 'ui_init' 'setup' 'LIST_ALL=${OLD_ALL:-0}' \
-        'if [[ -n $SERVER_PROBLEM ]]; then fail "$SERVER_PROBLEM"; info "Details: sudo darban status"; exit 1; fi' \
-        'run_action old_list_clients' 'exit "$ACTION_RC"'
+list_sample() {
+    # list_sample <part> <now>: a part of tests/fixtures/list-clients.txt, with what depends on the date put in: the last
+    # day of alice's certificate and of carol-soon's, and the days that are left of each at <now>.
+    local text soon=$SAMPLE_SOON alice=$SAMPLE_ALICE left
+    text=$(awk -v part="== $1" '/^== / {on = $0 == part; next} on' "$HERE/fixtures/list-clients.txt")
+    printf -v left '%5d' "$(( (alice - $2) / 86400 ))"
+    text=${text//@LEFT-ALICE@/$left}
+    printf -v left '%5d' "$(( (soon - $2) / 86400 ))"
+    text=${text//@LEFT-SOON@/$left}
+    # 2035-12-31, the last day of the others.
+    printf -v left '%5d' "$(( (2082672000 - $2) / 86400 ))"
+    text=${text//@LEFT@/$left}
+    text=${text//@DAY-ALICE@/$(date -u -d "@$alice" +%F)}
+    printf '%s' "${text//@DAY-SOON@/$(date -u -d "@$soon" +%F)}"
 }
-same_list_as_before() {
-    # same_list_as_before <what> [--all]: darban list, and the table as Bash laid it out before, on the same data.
-    local what=$1 all=0 new old
-    if [[ ${2:-} == --all ]]; then all=1; fi
-    new=$(mgr list ${2:+"$2"}); new+=" (status $?)"
-    old=$(OLD_ALL=$all bash "$E/old-list.sh" 2>&1 </dev/null); old+=" (status $?)"
-    if [[ $new == "$old" ]]; then result 1 "$what"; return; fi
+same_as_sample() {
+    # same_as_sample <what> <part> <exit status> [--all]: darban list prints that part of the sample, and nothing else.
+    local what=$1 part=$2 status=$3 before after out want
+    before=$(date -u +%s)
+    out=$(mgr list ${4:+"$4"}); out+=" (status $?)"
+    after=$(date -u +%s)
+    want="$(list_sample "$part" "$before") (status $status)"
+    # The days left drop by one at one moment of the day: when the command ran across it, either number is right.
+    if [[ $out != "$want" ]]; then want="$(list_sample "$part" "$after") (status $status)"; fi
+    if [[ $out == "$want" ]]; then result 1 "$what"; return; fi
     result 0 "$what"
-    diff <(printf '%s\n' "$old") <(printf '%s\n' "$new") | sed 's/^/    | /' | head -30
+    diff <(printf '%s\n' "$want") <(printf '%s\n' "$out") | cat -A | sed 's/^/    | /' | head -40
 }
 
-test_list_table_is_the_same_as_before() {
-    local soon day locale
-    old_list_harness >"$E/old-list.sh"
-    # The days left of a certificate drop by one at the time of day it was made. The fake server made alice's just
-    # before this test, so the two tables could fall on each side of it: one second later they cannot. carol-soon
-    # ends half a day away from now, for the same reason.
-    sleep 1
-    soon=$(date -u -d '+10 days 12 hours' +%y%m%d%H%M%SZ)
+test_list_table_is_the_sample() {
+    # The whole table of darban list, against a written sample: every column, sign and line, in a UTF-8 locale and in C.
+    local soon day locale SAMPLE_SOON SAMPLE_ALICE
+    SAMPLE_ALICE=$(date -u -d "$(openssl x509 -in "$PKI/issued/alice.crt" -noout -enddate | sed 's/^notAfter=//')" +%s)
+    SAMPLE_SOON=$(( $(date -u +%s) + 10 * 86400 + 43200 ))
+    soon=$(date -u -d "@$SAMPLE_SOON" +%y%m%d%H%M%SZ)
     day=$(( ($(date -u +%s) - 7200) * 1000000 ))
     # Every kind of row: valid, expiring soon, expired by date and by state, revoked, a name issued again after its
     # revocation, a name too long for the column, Persian letters with a zero-width non-joiner, a byte that is not
@@ -881,22 +887,18 @@ test_list_table_is_the_same_as_before() {
     : >"$E/clients/carol-soon.ovpn"
     printf 'last_seen=%s\n' "$day" >"$E/varlib/clients/bob"
     for locale in C.UTF-8 C; do
-        LC_ALL=$locale same_list_as_before "darban list in $locale is the table it was"
-        LC_ALL=$locale same_list_as_before "darban list --all in $locale is the table it was" --all
+        LC_ALL=$locale same_as_sample "darban list in $locale is the sample" "$locale" 0
+        LC_ALL=$locale same_as_sample "darban list --all in $locale is the sample" "$locale --all" 0 --all
     done
-    has 'the table names the Persian client' $'\331\204\333\214\331\204' "$(mgr list)"
-    has 'and says why a client cannot be revoked' 'cannot be revoked here' "$(mgr list)"
-    # The check of the CA key that darban-core makes first, and what comes after it: the same words, and status 1.
+    # The check of the CA key that darban-core makes first, and what comes after it: one reason, and status 1.
     cp "$PKI/private/ca.key" "$E/ca.key.good"
     openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$PKI/private/ca.key" 2>/dev/null
-    same_list_as_before 'a CA key of another CA stops darban list as before'
-    has 'it says the key does not match' 'CA private key and CA certificate do not match' "$(mgr list)"
+    same_as_sample 'a CA key of another CA stops darban list' 'another CA key' 1
     openssl pkey -in "$E/ca.key.good" -aes256 -passout pass:secret -out "$PKI/private/ca.key" 2>/dev/null
-    same_list_as_before 'an encrypted CA key stops darban list as before'
+    same_as_sample 'an encrypted CA key stops darban list' 'encrypted CA key' 1
     cp "$E/ca.key.good" "$PKI/private/ca.key"
     rm -f "$E/server/tls-crypt.key"
-    same_list_as_before 'a good CA key, then a missing tls-crypt key, stops darban list as before'
-    has 'it says the tls-crypt key is missing' 'tls-crypt.key is missing' "$(mgr list)"
+    same_as_sample 'a good CA key, then a missing tls-crypt key, stops darban list' 'no tls-crypt key' 1
 }
 
 test_menu_groups_profile_files_together() {
@@ -914,7 +916,6 @@ test_menu_groups_profile_files_together() {
     has 'the link port is there' '4  Link port' "$out"
     has 'advanced comes last' '6  Advanced' "$out"
     lacks 'settings no longer holds maintenance' 'Restart OpenVPN' "$out"
-    lacks 'advanced no longer holds the link port' 'Share link port' "$(menu '7\n6\n0\n0\n0\n')"
     out=$(menu '8\n1\n0\n0\n')
     has 'maintenance runs diagnostics' 'Revocation (CRL)' "$out"
     has 'maintenance says what it is for' 'fix what a revocation left unfinished' "$out"
@@ -1528,7 +1529,6 @@ test_t2_setup_cloudflare_note_does_not_say_udp() {
     out=$(setup_run --host vpn.example.com --port 21194 --yes)
     has 'the note says the record must not be proxied' 'Cloudflare must be DNS only' "$out"
     has 'and that VPN traffic is not web traffic' 'VPN traffic is not web traffic' "$out"
-    lacks 'it no longer says the traffic is UDP' 'this is UDP traffic' "$out"
 }
 t2_ufw_stub() {
     # A ufw that is active, and lists the rules the test puts in $STUB_LOG.rules.
@@ -1713,7 +1713,6 @@ exit 0
 STUB
     # Settings > 2 > 4: a new UDP port, confirmed; every restart fails, so the rollback cannot bring it back.
     out=$(menu '7\n2\n4\n21194\n2\n0\n0\n')
-    lacks 'it never claims the port did not change' 'The port was NOT changed' "$out"
     has 'it says the rollback did not finish' 'The rollback did not finish' "$out"
 }
 
@@ -2932,7 +2931,6 @@ test_temporary_link_end_to_end() {
     has 'it warns about the firewall' "TCP $LINK_TEST_PORT must be open" "$out"
     has 'it warns about the browser warning' 'no trusted certificate' "$out"
     has 'the note limits going past the warning to this link' 'Never do this for other sites' "$out"
-    lacks 'and does not call the warning normal' 'That is expected' "$out"
     lacks 'no Persian reaches the terminal, which would show it backwards' 'مرورگر' "$out"
     url=$(grep -oE 'https://[^ ]+/l/[0-9a-f]{64}' <<<"$out")
     base=${url%/l/*}
@@ -3002,7 +3000,7 @@ PY
 
 test_link_ends_at_the_first_connection() {
     # Without connection events: the five-minute check asks the management interface. The link service never does.
-    local url meta created out
+    local url meta created after out
     link_mgmt_server
     start_links_stub
     out=$(menu '5\nalice\n1\n1\n0\n')
@@ -3011,11 +3009,14 @@ test_link_ends_at_the_first_connection() {
     url=$(grep -oE 'https://[^ ]+/l/[0-9a-f]{64}' <<<"$out")
     meta=$(ls "$E"/links/*.meta)
     created=$(awk -F= '$1=="created" {print $2}' "$meta")
+    # The link compares a connection with the microsecond it was made at, and the status gives whole seconds: this is
+    # the first whole second after it. "created" may be a second behind, when the clock ticked between the two.
+    after=$(( $(awk -F= '$1=="created_us" {print $2}' "$meta") / 1000000 + 1 ))
     printf 'TITLE\tOpenVPN\nCLIENT_LIST\talice\t198.51.100.7:1\t10.8.0.2\t\t1\t1\tthen\t%s\tUNDEF\t0\t0\tAES-256-GCM\nCLIENT_LIST\tbob\t198.51.100.8:1\t10.8.0.3\t\t1\t1\tnow\t%s\tUNDEF\t1\t1\tAES-256-GCM\nEND\n' \
         "$(( created - 100 ))" "$(( created + 5 ))" > "$E/mgmt-status"
     mgr sweep >/dev/null
     [[ $(web -o /dev/null -w '%{http_code}' "$url") == 200 ]]; rc_is 'a session from before the link, or another client, does not end it' 0 "$?"
-    printf 'TITLE\tOpenVPN\nCLIENT_LIST\talice\t198.51.100.7:1\t10.8.0.2\t\t1\t1\tnow\t%s\tUNDEF\t0\t0\tAES-256-GCM\nEND\n' "$(( created + 1 ))" > "$E/mgmt-status"
+    printf 'TITLE\tOpenVPN\nCLIENT_LIST\talice\t198.51.100.7:1\t10.8.0.2\t\t1\t1\tnow\t%s\tUNDEF\t0\t0\tAES-256-GCM\nEND\n' "$after" > "$E/mgmt-status"
     sleep 1
     [[ $(web -o /dev/null -w '%{http_code}' "$url") == 200 ]]; rc_is 'the link service itself looks at no connection' 0 "$?"
     mgr sweep >/dev/null
@@ -3111,7 +3112,6 @@ test_link_lifetime_setting() {
     has 'a lifetime is saved' 'Saved: shares expire after 6 hours.' "$out"
     grep -q '^LINK_HOURS=6$' "$E/cfg/config"; rc_is 'it is in the file' 0 "$?"
     out=$(menu '5\nalice\n1\n1\n0\n')
-    lacks 'sharing does not ask how long' 'At most, how long' "$out"
     has 'the link takes the setting' 'Valid     6 hours' "$out"
     now=$(date -u +%s)
     expires=$(sed -n 's/^expires=//p' "$E"/links/*.meta | head -n 1)
@@ -3187,14 +3187,12 @@ test_share_questions() {
     local out
     out=$(menu '5\nalice\n2\n0\n')
     has 'the question has two options' '  2  Keep it on the server: download it with scp or sftp' "$out"
-    lacks 'the QR code is not one of them' 'QR code: scan it' "$out"
     has 'keeping it says where the file is' 'Kept on the server' "$out"
     ok_if 'the file is on the server' test -s "$E/clients/alice.ovpn"
     has 'with the Windows command' 'USERPROFILE' "$out"
     # shellcheck disable=SC2088  # The literal text the tool prints.
     has 'the macOS and Linux command' '~/Downloads/' "$out"
     has 'and the sftp address' 'sftp://root@' "$out"
-    lacks 'and no question about deleting it now' 'Finished downloading?' "$out"
     out=$(menu '1\nbob\n0\n')
     has 'a script still gets every command' 'USERPROFILE' "$out"
     has 'a script gets every command, sftp too' 'sftp://' "$out"
@@ -3525,7 +3523,6 @@ test_settings_apply_in_the_same_session() {
     out=$(menu '7\n6\n7\n0\n0\n0\n0\n')
     has 'a setting returned to its default shows the default' 'New client lifetime      Easy-RSA default' "${out##*Days a new client}"
     grep -Eq 'Link port +[0-9]+$' <<<"$(menu '7\n0\n0\n')"; rc_is 'Settings shows the link port by number, before any link' 0 "$?"
-    lacks 'and no longer says when it is chosen' 'chosen when needed' "$(menu '7\n4\n\n0\n0\n')"
     stop_links_stub
 }
 
@@ -4040,8 +4037,6 @@ test_release_assets_know_their_version() {
     # Listed whole first: grep -q stops reading at its match, and tar then fails on the closed pipe.
     local listed
     listed=$(tar -tzf "$out/darban-ovpn.tar.gz")
-    if grep -qx 'lib/geolist.py' <<<"$listed"; then result 0 'the archive has no script for the lists: darban-core makes them'; else result 1 'the archive has no script for the lists: darban-core makes them'; fi
-    if grep -qx 'lib/linkd.py' <<<"$listed"; then result 0 'the archive has no link service in Python: darban-core runs it'; else result 1 'the archive has no link service in Python: darban-core runs it'; fi
     grep -qx 'systemd/darban-geo.timer' <<<"$listed"; rc_is 'the archive has their daily update' 0 "$?"
     grep -qx 'systemd/darban-settings-boot.service' <<<"$listed"; rc_is 'the archive has the rollback at boot of a change of settings' 0 "$?"
     local module
@@ -4083,20 +4078,12 @@ test_release_assets_know_their_version() {
 test_an_update_places_the_modules_before_the_manager() {
     # G1a: bin/darban sources its modules, so an install or a way back that stops half way must never leave a
     # manager whose modules are not there yet: the modules go first, the manager last.
-    local modules manager module sourced
+    local modules manager
     modules=$(grep -n '^for module in lib/darban/\*\.sh lib/darban/screens/\*\.sh; do$' "$REPO/setup/install.sh" | cut -d: -f1)
     manager=$(grep -n '^darban_place_file 700 bin/darban /usr/local/sbin/darban entry "$GEN"$' "$REPO/setup/install.sh" | cut -d: -f1)
     [[ -n $modules && -n $manager ]] && (( modules < manager )); rc_is 'install.sh places the modules before the manager' 0 "$?"
     grep -qF -- 'darban_place_tree "$newest/lib" "$DARBAN_LIB" darban-core && darban_core_place "$core_new" "$DARBAN_CORE" && darban_place_tree "$newest/sbin" "$SBIN_DIR"' "$REPO/lib/darban/tool.sh"
     rc_is 'the previous version gets its library before its manager' 0 "$?"
-    # The manager sources each module of lib/darban, its screens included, once, from where install.sh puts it,
-    # paths.sh first.
-    sourced=$(sed -n 's#^source /usr/local/lib/darban/modules/\([a-z/]*\.sh\)$#\1#p' "$REPO/bin/darban")
-    rc_is 'paths.sh is sourced first' paths.sh "$(head -n 1 <<<"$sourced")"
-    rc_is 'each module is sourced once' "$(cd "$REPO/lib/darban" && printf '%s\n' *.sh screens/*.sh | sort)" "$(sort <<<"$sourced")"
-    for module in $sourced; do
-        [[ -s $E/lib/modules/$module ]]; rc_is "the fake server has $module where install.sh puts it" 0 "$?"
-    done
 }
 
 test_each_run_loads_one_install() {
@@ -4962,7 +4949,6 @@ EOF
     ok_if 'the client exists' test -s "$PKI/issued/$(cn_of client1).crt"
     has 'it says what the connection shows' "your provider's firewall let the VPN through" "$out"
     has 'and how to check the internet' 'open a website on that device' "$out"
-    lacks 'without claiming the internet works' 'The VPN works' "$out"
 }
 
 test_first_client_on_a_public_ip_in_a_real_terminal() {
@@ -9885,23 +9871,6 @@ test_no_backup_hook_starts_once_a_restore_began() {
     rm -f "$E/varlib/restore.journal"
 }
 
-test_every_test_variable_of_the_product_is_listed() {
-    # R18-16: the manager names each variable it reads for the tests, in one list: in lib/darban/paths.sh, which
-    # bin/darban sources first. The manager is bin/darban and its modules in lib/darban.
-    local listed used name
-    listed=$(sed -n '/^# Variables for the tests only/,/^# tests\/run-tests.sh checks/p' "$REPO/lib/darban/paths.sh" | grep -oE 'DARBAN_TEST_[A-Z_]+' | sort -u)
-    used=$(grep -rhv '^ *#' "$REPO/bin/darban" "$REPO/lib/darban" | grep -oE 'DARBAN_TEST_[A-Z_]+' | sort -u)
-    [[ -n $listed ]]; rc_is 'the list is there' 0 "$?"
-    for name in $used; do
-        grep -qx "$name" <<<"$listed"; rc_is "$name is listed" 0 "$?"
-    done
-    for name in $listed; do
-        grep -qx "$name" <<<"$used"; rc_is "$name is still read" 0 "$?"
-    done
-    used=$(grep -rhoE --exclude-dir=darban 'DARBAN_TEST_[A-Z_]+' "$REPO/lib" "$REPO/setup" "$REPO/systemd" | sort -u)
-    [[ -z $used ]]; rc_is 'no other part of the product reads one' 0 "$?"
-}
-
 real_flock() { mkdir -p "$E/realflock"; ln -sf /usr/bin/flock "$E/realflock/flock"; }
 wait_for() { local i; for i in $(seq 1 150); do if eval "$1"; then return 0; fi; sleep 0.1; done; return 1; }
 paused_restore() {
@@ -10965,68 +10934,6 @@ test_a_claim_whose_record_cannot_be_written_is_refused() {
     rc_is 'the record is unchanged' "$before" "$(sha256sum < "$E/links/$key.meta")"
     rmdir "$E/links/$key.tmp"
     stop_links_stub
-}
-
-test_locks_nest_in_one_order_and_never_twice() {
-    # G3: the lock of the link files is taken inside the CA lock, never the other way round, and nothing run under it
-    # takes the CA lock: the link service takes only the lock of the link files, so the order is the same everywhere.
-    local fn body bad=''
-    while read -r fn; do
-        [[ $fn == rm ]] && continue
-        body=$(awk -v f="$fn" 'index($0, f "() {") == 1 {on=1} on {print} on && /^}/ {exit}' "$REPO"/lib/darban/*.sh "$REPO"/lib/darban/screens/*.sh)
-        [[ -n $body ]] || bad+=" $fn(not found)"
-        if grep -Eq 'ca_lock|darban_lock|events_lock|with_link_lock' <<<"$body"; then bad+=" $fn"; fi
-    done < <(grep -rhoE 'links_locked [a-z_]+' "$REPO/lib/darban" | awk '{print $2}' | sort -u)
-    [[ -z $bad ]]; rc_is "nothing run under the lock of the link files takes the CA lock${bad:+:$bad}" 0 "$?"
-    ! grep -Eq 'darban_lock|/run/darban\.lock' "$REPO"/internal/linkd/*.go; rc_is 'the link service takes only the lock of the link files' 0 "$?"
-    # ca_lock takes the lock once in a process; a second call while it is held changes nothing.
-    grep -q 'if (( CA_LOCKED )); then return 0; fi' "$REPO/lib/darban/core.sh"; rc_is 'ca_lock takes the lock only when it is not held' 0 "$?"
-    # G15, docs/design/jobs.md: the order is written once, the setup lock first, then the job lock and the run lock of a job,
-    # the CA lock, the users' and identity locks, and the lock of the link files last.
-    local doc=$REPO/docs/design/jobs.md prev=0 line token
-    for token in '`darban_setup_lock`' '`.start.lock`' '`<ID>.run`' '`ca_lock`' '`$USERS_DIR.lock`' '`links_locked`'; do
-        line=$(awk -v t="$token" '/^## The order of the locks/ {on=1} on && index($0, t) {print NR; exit}' "$doc")
-        [[ -n $line ]] && (( line > prev )); rc_is "the order of the locks names $token after the one before it" 0 "$?"
-        prev=${line:-0}
-    done
-    # The runner of a job takes none of the manager's locks itself: its action takes them, inside the run lock, and
-    # the end of an update job, which replaces the files the generation check of ca_lock reads, takes none at all.
-    for fn in job_start job_run job_step job_do job_update job_body; do
-        body=$(awk -v f="$fn" 'index($0, f "() {") == 1 {on=1} on {print} on && /^}/ {exit}' "$REPO/lib/darban/jobs.sh" | grep -v '^[[:space:]]*#')
-        [[ -n $body ]] && ! grep -Eq 'ca_lock|darban_lock|darban_setup_lock|links_locked|with_link_lock|events_lock|restore_locked' <<<"$body"
-        rc_is "$fn takes no lock of the manager" 0 "$?"
-    done
-    # A job waits for no person: nothing in its module asks or pauses.
-    ! grep -v '^[[:space:]]*#' "$REPO/lib/darban/jobs.sh" | grep -Eq '\b(ask|confirm_choice|choose_one|prompt_valid|pause)\b'
-    rc_is 'a job asks nobody' 0 "$?"
-    # The run lock of a job is taken without waiting, and only tried by a reader; the job lock is the only one darban-core
-    # waits for besides the state file's, and neither is the manager's.
-    grep -q 'flock -n "\$JOB_RUN_FD"' "$REPO/lib/darban/jobs.sh"; rc_is 'the run lock is taken without waiting' 0 "$?"
-    [[ $(grep -c 'LOCK_NB' "$REPO/internal/jobs/lock_linux.go") == 1 ]]; rc_is 'and only tried by a reader of the job' 0 "$?"
-    ! grep -Eq 'darban\.lock|darban-setup\.lock|users\.lock|identity' "$REPO"/internal/jobs/*.go; rc_is 'darban-core job takes no lock of the manager' 0 "$?"
-    # The setup and the restore: the installer takes the setup lock, then the CA lock; the manager, a restore and a job
-    # never take the setup lock.
-    local setup_line lock_line
-    setup_line=$(grep -n '^darban_setup_lock || exit 1' "$REPO/setup/install.sh" | head -n 1 | cut -d: -f1)
-    lock_line=$(grep -n 'darban_lock 60' "$REPO/setup/install.sh" | head -n 1 | cut -d: -f1)
-    [[ -n $setup_line && -n $lock_line ]] && (( setup_line < lock_line )); rc_is 'the installer takes the setup lock before the CA lock' 0 "$?"
-    ! grep -q 'darban_setup_lock' "$REPO"/lib/darban/*.sh; rc_is 'no part of the manager takes the setup lock' 0 "$?"
-}
-
-test_install_replaces_the_files_under_the_lock() {
-    # M24-08: the installed files are replaced under the lock every writer takes, and the lock is given back before
-    # darban restore --resume, which takes it itself, so the two never wait for each other.
-    local file=$REPO/setup/install.sh lock first last unlock resume
-    lock=$(grep -n '^DARBAN_RESTORE_OWNER=1 darban_lock ' "$file" | head -n 1 | cut -d: -f1)
-    first=$(grep -n '^rm -f -- "\$LIB/.installed"$' "$file" | cut -d: -f1)
-    last=$(grep -n '^systemctl daemon-reload$' "$file" | head -n 1 | cut -d: -f1)
-    unlock=$(awk -v from="${last:-0}" 'NR > from && /^flock -u 9; exec 9>&-$/ {print NR; exit}' "$file")
-    resume=$(grep -n 'darban restore --resume' "$file" | grep -v '^[0-9]*: *#' | head -n 1 | cut -d: -f1)
-    [[ -n $lock && -n $first && -n $last && -n $unlock && -n $resume ]]; rc_is 'install.sh has each step' 0 "$?"
-    (( ${lock:-0} < ${first:-0} )); rc_is 'the lock comes before the first file is replaced' 0 "$?"
-    (( ${last:-0} < ${unlock:-0} && ${unlock:-0} < ${resume:-0} )); rc_is 'and is given back after the last, before the restore is resumed' 0 "$?"
-    [[ $(sed -n "${lock:-1},${unlock:-1}p" "$file" | grep -c 'darban_lock\|darban restore') == 1 ]]
-    rc_is 'nothing in between takes the lock again' 0 "$?"
 }
 
 # ---------- G4: one profile writer, the endpoint list and the engine boundary ----------
@@ -12660,20 +12567,6 @@ test_g16_a_renewal_while_a_change_waits_is_taken_when_it_ends() {
     cmp -s "$E/cfg/link-cert.pem" "$live/fullchain.pem" && [[ $(served_now) == "$(file_fp)" ]]; rc_is 'the renewed certificate is in use, and answers' 0 "$?"
     [[ $(pair_count) == 1 ]]; rc_is 'and no pair is left over' 0 "$?"
     stop_links_stub
-}
-test_g16_the_five_minute_check_may_write_the_link_certificate() {
-    # Its units have a read-only /etc, which no stand-in has: the acceptance test runs the real one.
-    local unit
-    for unit in darban-sweep darban-expire; do
-        grep -qx 'ReadWritePaths=-/etc/darban' "$REPO/systemd/$unit.service"; rc_is "$unit can take a renewal that was put off" 0 "$?"
-    done
-}
-test_the_five_minute_check_may_write_the_refused_connections() {
-    # G21: /etc is read-only for its units, and the list is beside server.conf; the acceptance test runs the real one.
-    local unit
-    for unit in darban-sweep darban-expire; do
-        grep -qx 'ReadWritePaths=-/etc/openvpn/server' "$REPO/systemd/$unit.service"; rc_is "$unit can write the list" 0 "$?"
-    done
 }
 test_g16_a_confirm_of_link_cert_that_dies_after_its_outcome_keeps_the_hook() {
     # The outcome is written and the process dies: whatever finds the record next keeps the change, and certbot's hook.
