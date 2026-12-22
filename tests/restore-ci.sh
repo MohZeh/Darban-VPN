@@ -211,8 +211,14 @@ echo 'PASS: an archive changed to run a program is refused, and nothing changes.
 
 # T53 and T33: the server is lost. A new one, with a new CA, gets the backup back, anchored by a profile from a
 # device. Its revocations since cannot be known, and the restore says so.
+# The restores above left what they replaced, which goes too; the encrypted backups stay.
+compgen -G "$BACKUPS/pre-restore-*" >/dev/null
 bash /usr/local/lib/darban/remove-server.sh --yes >"$LOG/remove.log" 2>&1
 [[ ! -e /root/pki ]]
+if [[ -e /var/lib/darban ]]; then echo 'FAIL: the removal left data of the tool:'; ls -lA /var/lib/darban; exit 1; fi
+if compgen -G "$BACKUPS/pre-restore-*" >/dev/null; then echo 'FAIL: the removal left the CA a restore had replaced.'; exit 1; fi
+compgen -G "$BACKUPS/*.tar.age" >/dev/null
+echo 'PASS: Remove everything takes the data of the tool and the replaced CA, and leaves the encrypted backups.'
 bash setup/server-setup.sh --yes --host 127.0.0.1 --port 1194 >"$LOG/setup2.log" 2>&1
 bash setup/install.sh >"$LOG/install2.log" 2>&1
 [[ $(fingerprint) != "$fp" ]]
@@ -220,7 +226,8 @@ bash setup/install.sh >"$LOG/install2.log" 2>&1
 if connect "$LOG/a1.ovpn" "$LOG/before-restore.log"; then echo 'FAIL: a profile of the old CA connected to the new one.'; exit 1; fi
 disconnect
 host=$(hostname -s | tr -cd 'A-Za-z0-9.-')
-install -D -m 600 /dev/null /var/lib/darban/clients/stranger-record
+[[ -d /var/lib/darban/clients ]] || install -d -m 700 /var/lib/darban/clients
+install -m 600 /dev/null /var/lib/darban/clients/stranger-record
 printf '%s\n' "${host:-server}" | darban restore "$LOG/backup.tar" --ca-from "$LOG/a1.ovpn" 2>&1 | tee "$LOG/restore.log"
 grep 'Revocations and certificates issued after' "$LOG/restore.log" >/dev/null
 grep 'then deleted' "$LOG/restore.log" >/dev/null

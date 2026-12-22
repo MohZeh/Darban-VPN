@@ -262,7 +262,8 @@ whole files.
 Restore previous version refuses as well (`change_held_version`), before it asks and again under the CA lock: an older
 version may have no `darban settings`, and then neither the timer nor the boot unit could roll the change back. So does
 the uninstall of the tool, for the same reason, in the menu and in `setup/uninstall.sh` itself; the removal of everything
-does not wait, since the server it would roll back goes too. The menu
+does not wait, since the server it would roll back goes too: it stops the timer of the change, and deletes the change
+with the rest of `/var/lib/darban`. The menu
 itself shows the plan of a change before it asks, and applies it as before: the person who answers is at the terminal.
 
 ## The locks

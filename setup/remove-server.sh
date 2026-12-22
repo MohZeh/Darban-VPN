@@ -23,11 +23,18 @@ LOCK_FILE=/run/darban.lock
 UNIT=openvpn-server@server.service
 MARKER=$CONFIG_DIR/.server-setup-started
 CERT_LOG=/var/lib/darban/link-certificates.log
-# Connection events: the script OpenVPN ran, and when each client was last seen.
+# What the tool keeps of this server: the users and their limits, the names of the clients, when each was seen, the
+# managers and the programs with their keys, the jobs, the events, and a change of settings that waits.
+STATE_DIR=/var/lib/darban
+# The marks that the groups of programs and of the link service are this tool's, each a GID.
+API_MARK=$STATE_DIR/api-group
+LINK_MARK=$STATE_DIR/link-group
+# The encrypted backups of the CA, which stay, and beside them what a restore replaced, which is not encrypted.
+PKI_BACKUPS=/var/backups/darban-pki
+# The opened backup a program uploads for a restore.
+RESTORE_UPLOADS=/run/darban-restore
+# The script OpenVPN ran for connection events.
 EVENT_SCRIPT=/usr/local/libexec/darban-ovpn-event
-LEDGER_DIR=/var/lib/darban/clients
-# The users and their profiles, whose certificates go with the CA.
-USERS_DIR=/var/lib/darban/users
 # acme.sh, which the tool installs only on a server without snap, with all it got, and the timer that renews it.
 ACME_HOME=/var/lib/darban-acme
 ACME_UNITS=/etc/systemd/system
@@ -37,6 +44,8 @@ FAILED=()
 KEPT=()
 KEPT_FILES=''
 TO_PURGE=()
+HOME_COPIES_KEPT=()
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 try() { "$@" || FAILED+=("$*"); }
 recorded() { awk -v kind="$1" '$1==kind && $2 ~ /^[a-z0-9][a-z0-9+.:-]+$/ {print $2}' "$MARKER" | sort -u; }
 base_names() { sed 's/:.*//' | sort -u; }
@@ -80,6 +89,33 @@ remove_kept_certbot() {
     done
     apt_exact remove "${keep[@]}" >&2
 }
+home_copies_remove() {
+    # home_copies_remove: the copies of profiles this tool made in the homes of SSH users, by the records beside the
+    # profiles, with the check of the tool itself (home_copy_drop, lib/darban/shares.sh): a copy goes only while it is the
+    # very file the tool made, never through a link. Prints the path of each one that stays.
+    [[ -r $here/modules/core.sh && -r $here/modules/shares.sh ]] || return 0
+    (
+        # shellcheck source=lib/darban/core.sh
+        source "$here/modules/core.sh"
+        # shellcheck source=lib/darban/shares.sh
+        source "$here/modules/shares.sh"
+        audit() { logger -t darban -p authpriv.notice -- "$*" 2>/dev/null || true; }
+        HC_DONE='' HC_KEPT=''
+        while IFS= read -r entry; do
+            home_copy_read "$entry" || continue
+            home_copy_drop "$entry" 'everything was removed' >/dev/null || true
+            if [[ -e $HC_PATH || -L $HC_PATH ]]; then printf '%s\n' "$HC_PATH"; fi
+        done < <(home_copy_entries)
+    )
+}
+state_remove() {
+    # state_remove: everything in $STATE_DIR but the marks of the accounts, which uninstall.sh reads and deletes, and the
+    # record of the certificates issued when the certificate is kept.
+    local -a keep=('!' -name "${API_MARK##*/}" '!' -name "${LINK_MARK##*/}")
+    [[ -d $STATE_DIR && ! -L $STATE_DIR ]] || return 0
+    if (( KEEP_CERT )); then keep+=('!' -name "${CERT_LOG##*/}"); fi
+    find "$STATE_DIR" -mindepth 1 -maxdepth 1 "${keep[@]}" -exec rm -rf -- {} +
+}
 
 ALLOW=0 BACKUP=0 KERNEL=0 KEEP_CERT=0
 case "$#:${1:-}" in
@@ -109,15 +145,32 @@ fi
 # The CA lock: inherited from the menu, or taken here, so the daily CRL job cannot run in the middle.
 if ! { true >&9; } 2>/dev/null; then exec 9>>"$LOCK_FILE"; fi
 flock -w 60 9 || { echo 'Another Darban operation is running. Try again in a minute.' >&2; exit 1; }
+# As the menu refuses: the restore holds the only copy of what it moved, and only the tool can finish it.
+if [[ -e $STATE_DIR/restore.journal ]]; then
+    echo 'A restore is unfinished, so nothing was removed. Finish it: sudo darban restore --resume, or undo it: sudo darban restore --rollback' >&2
+    exit 1
+fi
+# Said before anything goes: what is behind a link belongs to a place this script does not know.
+if [[ -L $STATE_DIR ]]; then
+    printf '%s is a link, so nothing was removed. Put its folder there instead of the link, then run this again.\n' "$STATE_DIR" >&2
+    exit 1
+fi
 
 backup_file=''
 if (( BACKUP )); then
     backup_file=$BACKUP_DIR/darban-backup-$(date -u +%Y%m%dT%H%M%S).tar.gz
     paths=()
-    for path in "$PKI" "$SERVER_DIR" "$OUT_DIR" "$CONFIG_DIR"; do
+    for path in "$PKI" "$SERVER_DIR" "$OUT_DIR" "$CONFIG_DIR" "$STATE_DIR"; do
         if [[ -e $path ]]; then paths+=("$path"); fi
     done
-    tar -czPf "$backup_file" -- "${paths[@]}" || { echo 'The backup failed, so nothing was removed.' >&2; rm -f -- "$backup_file"; exit 1; }
+    # A program may write in $STATE_DIR meanwhile, and tar then fails: it is tried again. The folders of a restore or a
+    # drill that stopped are no part of this server.
+    backed_up=0
+    for attempt in 1 2 3; do
+        if tar --exclude="$STATE_DIR/.restore-stage.*" --exclude="$STATE_DIR/.drill.*" -czPf "$backup_file" -- "${paths[@]}"; then backed_up=1; break; fi
+        if (( attempt < 3 )); then sleep 1; fi
+    done
+    (( backed_up )) || { echo 'The backup failed, so nothing was removed.' >&2; rm -f -- "$backup_file"; exit 1; }
     chmod 600 "$backup_file"
     printf 'Backup written: %s\n' "$backup_file"
 fi
@@ -152,6 +205,12 @@ echo 'Stopping OpenVPN and NAT...'
 systemctl stop darban-expire.timer >/dev/null 2>&1 || true
 # And the timer of a change of settings that waits: it would put files back into what is being removed.
 systemctl stop 'darban-settings-rollback-*.timer' >/dev/null 2>&1 || true
+# Then everything else of this tool that writes in $STATE_DIR: what starts the others first.
+for unit in darban-api.socket darban-events.path darban-sweep.timer darban-crl.timer darban-geo.timer 'darban-api@*.service' 'darban-job-*.service' \
+    'darban-settings-rollback-*.service' darban-events.service darban-sweep.service darban-expire.service darban-crl.service darban-geo.service \
+    darban-backup.service darban-links.service; do
+    systemctl stop "$unit" >/dev/null 2>&1 || true
+done
 systemctl disable --now "$UNIT" >/dev/null 2>&1 || true
 systemctl disable --now darban-nat.service >/dev/null 2>&1 || true
 modprobe -r ovpn >/dev/null 2>&1 || true
@@ -270,6 +329,12 @@ fi
 for name in "${client_names[@]}"; do
     if [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._@+-]*$ ]]; then try rm -f -- "$OUT_DIR/$name.ovpn" "$OUT_DIR/$name.share"; fi
 done
+# The copies in the homes of SSH users first: their records go with the folder.
+mapfile -t HOME_COPIES_KEPT < <(home_copies_remove)
+if (( ${#HOME_COPIES_KEPT[@]} > 0 )); then
+    echo 'Kept: copies of profiles that changed after this tool made them, or could not be deleted. Each holds a private key; delete them if you do not need them:'
+    printf '  %s\n' "${HOME_COPIES_KEPT[@]}"
+fi
 try rm -f -- "$OUT_DIR"/.profile.* "$OUT_DIR"/.share.* "$OUT_DIR"/.homecopy.* "$OUT_DIR"/.homecopy-new.*
 if [[ -d $OUT_DIR ]] && ! rmdir -- "$OUT_DIR" 2>/dev/null; then
     KEPT_FILES+="${KEPT_FILES:+ and in }$OUT_DIR"
@@ -277,9 +342,16 @@ fi
 try rm -rf -- "$PKI"
 # server.conf, which named it, is gone, and OpenVPN with it.
 try rm -f -- "$EVENT_SCRIPT" /usr/local/libexec/darban-backup-send
-try rm -rf -- "$LEDGER_DIR"
-try rm -rf -- "$USERS_DIR" "$USERS_DIR.lock" "${USERS_DIR%/*}/users-ended"
-rmdir -- "${LEDGER_DIR%/*}" 2>/dev/null || true
+try state_remove
+try rm -rf -- "$RESTORE_UPLOADS"
+# What a restore replaced holds a CA key in the clear, and so does the folder of a backup that stopped half way. The
+# encrypted backups beside them stay.
+old_ca=0
+for path in "$PKI_BACKUPS"/pre-restore-* "$PKI_BACKUPS"/.new.*; do
+    [[ -d $path && ! -L $path ]] || continue
+    if [[ ${path##*/} == pre-restore-* ]]; then old_ca=1; fi
+    try rm -rf -- "$path"
+done
 
 if (( ${#FAILED[@]} > 0 )); then
     echo 'Some steps failed; the tool and its record were kept so this can be run again:' >&2
@@ -288,13 +360,22 @@ if (( ${#FAILED[@]} > 0 )); then
     exit 1
 fi
 
-here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$here/uninstall.sh" --yes --everything >/dev/null || { echo 'Could not remove the tool itself; run uninstall.sh --yes.' >&2; exit 1; }
 rm -rf -- "$CONFIG_DIR" "$TOOL_BACKUPS"
 rm -f -- "$SETUP_LOG"
+# uninstall.sh deletes the mark of each group it removed. One stays only for a group it could not remove, which a new
+# install then still knows as its own.
+for mark in "$API_MARK" "$LINK_MARK"; do
+    [[ -f $mark ]] || continue
+    group=darban-${mark##*/}
+    if [[ $(getent group "${group%-group}" 2>/dev/null | cut -d: -f3) != "$(<"$mark")" ]]; then rm -f -- "$mark"; fi
+done
+rmdir -- "$STATE_DIR" 2>/dev/null || true
+rmdir -- "$PKI_BACKUPS" 2>/dev/null || true
 
 echo
-echo 'OpenVPN, the CA, client profiles, NAT and this tool were removed.'
+echo 'OpenVPN, the CA, the users, client profiles, NAT and this tool were removed.'
+if (( old_ca )); then echo 'Deleted too: the copy of the CA that a restore had replaced, which was not encrypted.'; fi
 if [[ -n $backup_file ]]; then
     printf 'The backup holds the CA private key and is not encrypted. Move it off the server and keep it encrypted, or delete it: %s\n' "$backup_file"
 fi
@@ -302,8 +383,8 @@ if (( ${#added_kernel[@]} > 0 && ! KERNEL )); then
     printf 'The Virtual HWE kernel was kept. It is safe to leave installed.\n'
 fi
 # Encrypted for the owner's key, and the one way back to this CA.
-if [[ -d /var/backups/darban-pki ]]; then
-    printf 'Kept: the encrypted backups of the CA in /var/backups/darban-pki. Delete them once you have a copy elsewhere, or no longer need this CA.\n'
+if [[ -d $PKI_BACKUPS ]]; then
+    printf 'Kept: the encrypted backups of the CA in %s. Delete them once you have a copy elsewhere, or no longer need this CA.\n' "$PKI_BACKUPS"
 fi
 if (( ${#KEPT[@]} > 0 )); then
     echo 'Kept because other software depends on them:'

@@ -15,6 +15,13 @@ CERT_NAME=darban-ovpn-links
 # The script OpenVPN runs for connection events; it stays, with its lines in server.conf.
 EVENT_SCRIPT=/usr/local/libexec/darban-ovpn-event
 PENDING_CHANGE=/var/lib/darban/settings/pending
+# What stays: the users, managers and programs; the backups of the CA; the profiles; and acme.sh, where the tool got it.
+STATE_DIR=/var/lib/darban
+PKI_BACKUPS=/var/backups/darban-pki
+OUT_DIR=/root/openvpn-clients
+ACME_HOME=/var/lib/darban-acme
+# The opened backup a program uploads for a restore, which goes.
+RESTORE_UPLOADS=/run/darban-restore
 
 [[ ${1:-} == --yes ]] || { echo 'This removes the Darban OVPN tool. To confirm: uninstall.sh --yes' >&2; exit 2; }
 [[ $EUID == 0 ]] || { echo 'Run with sudo/root.' >&2; exit 1; }
@@ -81,6 +88,13 @@ if declare -F darban_link_account_remove >/dev/null; then
     darban_link_account_remove || echo 'WARNING: the account or the group darban-link could not be removed. See: getent passwd darban-link; getent group darban-link' >&2
 fi
 systemctl daemon-reload >/dev/null 2>&1 || true
+# The folders of a restore, a drill or a backup that stopped hold a CA key in the clear, and only this tool would delete
+# them later. An unfinished restore still needs its own, for a new install to finish it.
+if [[ ! -e $STATE_DIR/restore.journal ]]; then
+    find "$STATE_DIR" -mindepth 1 -maxdepth 1 -type d '(' -name '.restore-stage.*' -o -name '.drill.*' ')' -exec rm -rf -- {} + 2>/dev/null || true
+    find "$PKI_BACKUPS" -mindepth 1 -maxdepth 1 -type d -name '.new.*' -exec rm -rf -- {} + 2>/dev/null || true
+    rm -rf -- "$RESTORE_UPLOADS"
+fi
 rm -f -- "$SBIN/darban" "$SBIN/darban-crl-maintain" /usr/local/libexec/darban-backup-send
 rm -rf -- "$LIB"
 
@@ -88,12 +102,44 @@ cat <<'EOF'
 Darban OVPN was removed.
 
 Kept: OpenVPN, /root/pki, the CRL and server.conf.
-Kept, delete these yourself if unwanted:
-  /root/openvpn-clients                (profiles that contain private keys)
-  /etc/darban             (hostname and download settings)
-  /var/backups/darban     (older copies of the tool)
-  /var/backups/darban-pki (encrypted backups of the CA)
 EOF
+if [[ -e $CONFIG_DIR/nat.nft ]]; then
+    printf '\nKept, and the VPN needs it. Do not delete it while the VPN is in use:\n'
+    printf '  %s   (the rules that give clients internet, and the settings)\n' "$CONFIG_DIR"
+else
+    printf '\nKept, for a new install of the tool:\n'
+    printf '  %s   (the settings)\n' "$CONFIG_DIR"
+fi
+if [[ -d $STATE_DIR ]]; then
+    printf '\nKept, so a new install of the tool finds them again. Delete it only if you will not install the tool again:\n'
+    printf '  %s   (the users and their limits, the managers and the programs)\n' "$STATE_DIR"
+fi
+cat <<'EOF'
+
+Kept, delete these yourself if unwanted:
+  /root/openvpn-clients   (profiles that contain private keys)
+  /var/backups/darban     (older copies of the tool)
+  /var/backups/darban-pki (backups of the CA; the .age files are encrypted)
+EOF
+if [[ -e $STATE_DIR/restore.journal ]]; then
+    printf '\nA restore is unfinished. Install the tool again, then finish it: sudo darban restore --resume\n\n'
+fi
+for path in "$PKI_BACKUPS"/pre-restore-*; do
+    [[ -d $path ]] || continue
+    printf '  %s   (the CA a restore replaced, NOT encrypted; nothing deletes it by itself any more)\n' "$path"
+done
+# By the records of the copies this tool made in the homes of SSH users.
+for entry in "$OUT_DIR"/.homecopy.*; do
+    [[ -f $entry && ! -L $entry ]] || continue
+    path=$(sed -n 's/^path=//p' "$entry") || path=''
+    if [[ -n $path && ( -e $path || -L $path ) ]]; then
+        printf '  %s   (a copy of a profile, with a private key; nothing deletes it by itself any more)\n' "$path"
+    fi
+done
+if [[ -d $ACME_HOME ]]; then
+    printf '  %s   (acme.sh and the certificate it got for the links; its timer still renews it)\n' "$ACME_HOME"
+    printf '    To stop the timer: sudo systemctl disable --now darban-acme.timer\n'
+fi
 for name in "${kept_certs[@]}"; do
     printf '  %s/live/%s   (the links'"'"' Let'"'"'s Encrypt certificate; certbot still renews it)\n' "$LE_DIR" "$name"
     printf '    To delete it: sudo certbot delete --cert-name %s\n' "$name"

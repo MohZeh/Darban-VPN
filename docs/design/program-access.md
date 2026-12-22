@@ -282,7 +282,8 @@ group, when its GID is the one in `/var/lib/darban/api-group`; the account, when
 
 An install or an update keeps the state as it was: the units are written again and never enabled or disabled. Going back to
 a version without the units closes the access, since that version cannot serve it. `darban uninstall` and the removal of
-the server remove everything.
+the server remove everything in the table. The programs themselves, with the hash of each key, are data in `/var/lib/darban`:
+an uninstall keeps them for a new install, and the removal of the server deletes them with that folder.
 
 ### The socket
 
