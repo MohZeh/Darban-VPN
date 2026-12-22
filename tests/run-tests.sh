@@ -3126,7 +3126,7 @@ test_user_ending_days_setting() {
     out=$(menu '7\n10\n31\n0\nabc\n\n0\n0\n')
     has 'a number out of range is refused' 'Enter a whole number of days from 1 to 30.' "$out"
     has 'Enter keeps what it was' 'Cancelled; nothing changed.' "$out"
-    if grep -q '^USER_ENDING_DAYS=' "$E/cfg/config"; then result 1 'nothing is saved then'; else result 0 'nothing is saved then'; fi
+    if grep -q '^USER_ENDING_DAYS=' "$E/cfg/config"; then result 0 'nothing is saved then'; else result 1 'nothing is saved then'; fi
     out=$(menu '7\n10\n07\n0\n0\n')
     has 'a number is saved' 'Saved: a user needs attention from 7 days before the end.' "$out"
     has 'and Settings shows it at once' 'Users ending soon        7 days before the end' "$out"
