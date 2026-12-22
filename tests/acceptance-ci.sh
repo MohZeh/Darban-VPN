@@ -1342,6 +1342,9 @@ families=$(systemctl show -p RestrictAddressFamilies --value darban-links.servic
 [[ $families == *AF_INET* && $families != *AF_UNIX* ]] || { echo "FAIL: the link service may open: $families"; exit 1; }
 echo "PASS: the link service sees the link key and its files, and none of $hidden paths it has no use for, and opens no unix socket."
 [[ $(systemctl show -p SystemCallFilter --value darban-links.service) == *read* ]] || { echo 'FAIL: the link service has no system call filter.'; exit 1; }
+memory=$(systemctl show -p MemoryMax --value darban-links.service)
+[[ $memory == 201326592 && $(cat "/sys/fs/cgroup$(systemctl show -p ControlGroup --value darban-links.service)/memory.max") == "$memory" ]] \
+    || { echo "FAIL: the running link service has no memory limit of 192 MiB: $memory"; exit 1; }
 # A number to compare from one run to the next, not a gate: lower means less exposed.
 exposure=$(systemd-analyze security darban-links.service 2>/dev/null | sed -n 's/.*Overall exposure level for [^:]*: *//p' || true)
 echo "systemd-analyze security, darban-links.service: ${exposure:-not reported}"

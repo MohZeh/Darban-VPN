@@ -17,23 +17,25 @@ var langRE = regexp.MustCompile(`^` + blank + `*([A-Za-z]{1,8})(?:-[A-Za-z0-9]{1
 
 // latin1 is a header value as text: each byte is the character of that number.
 func latin1(b string) string {
-	runes := make([]rune, len(b))
+	var text strings.Builder
+	text.Grow(len(b))
 	for i := 0; i < len(b); i++ {
-		runes[i] = rune(b[i])
+		text.WriteRune(rune(b[i]))
 	}
-	return string(runes)
+	return text.String()
 }
 
 // language is Persian when the language the device prefers most is Persian, English otherwise. q=0 means "not
 // this one".
 func language(header string) string {
 	best, bestQ := "en", 0.0
-	parts := strings.Split(latin1(header), ",")
+	// The first 20 count; the rest, if any, stays in one piece and is dropped.
+	parts := strings.SplitN(header, ",", 21)
 	if len(parts) > 20 {
 		parts = parts[:20]
 	}
 	for _, part := range parts {
-		match := langRE.FindStringSubmatch(part)
+		match := langRE.FindStringSubmatch(latin1(part))
 		if match == nil {
 			continue
 		}

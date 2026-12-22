@@ -26,7 +26,7 @@ The link service (what lib/linkd.py was), run by darban-links.service:
   linkd --dir DIR --cert FILE --key FILE --host HOST --port N [--idle-exit SECONDS]
         [--bind 0.0.0.0|127.0.0.1] [--port-share-dir DIR] [--interval SECONDS] [--cert-check SECONDS]
         [--deadline SECONDS]
-Each request must arrive whole, headers and body, within --deadline seconds of its connection (default 20). One
-address keeps at most 8 connections open; with port-share, at most 16 connections wait for OpenVPN to name their
-address.
+Each request must arrive whole, headers and body, within --deadline seconds of its connection (default 20). Its
+request line and headers may take 16 KiB together. One address keeps at most 8 connections open, and all of them 256; with
+port-share, at most 16 connections wait for OpenVPN to name their address.
 `

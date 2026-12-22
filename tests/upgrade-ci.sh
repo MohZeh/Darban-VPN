@@ -234,6 +234,7 @@ grep 'Listening on UDP 1194' "$LOG/rel-status.log" >/dev/null
 account
 [[ $(link_code "$url") == 200 ]] || { echo "FAIL: a link of $REL does not open after the update."; exit 1; }
 [[ $(stat -c %U "/proc/$(systemctl show -p MainPID --value darban-links.service)") == darban-link ]]
+[[ $(systemctl show -p MemoryMax --value darban-links.service) == 201326592 ]] || { echo 'FAIL: the update left the unit of the link service without its memory limit.'; exit 1; }
 connect "$LOG/rel2.ovpn" "$LOG/rel2.log"
 gone_within "$url" 30
 disconnect
