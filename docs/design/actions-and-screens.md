@@ -70,14 +70,14 @@ process that asks, so a menu left open across an update changes nothing.
 
 ## Commands without the menu
 
-`darban user`, `darban profile` and `darban expiring` (`lib/darban/cli.sh`, G7) are a second kind of caller of the same
-actions: they read the command line, find the user or the profile, call the action, and say what its records say.
-Nothing in them asks, and none writes JSON. The rules, which N30-13 of the external review made explicit:
+`darban user`, `batch`, `profile`, `expiring`, `backup`, `crl`, `update list` and `programs` (`lib/darban/cli.sh`, G7) are a
+second kind of caller of the same actions: they read the command line, find the user or the profile, call the action,
+and say what its records say. Nothing in them asks, and none writes JSON. The rules, which N30-13 of the external review made explicit:
 
 - **Success is exit status 0, and nothing else is.** A command ends with 0 done, 1 failed, 2 usage (decided before
   anything is read or changed), or 3 done in part. The status of an action decides: 0 is 0, `ACT_PARTIAL` is 3, every
-  other failure is 1, with the reason (`invalid`, `conflict`, `not_found`, `unavailable`, `insufficient_credit`,
-  `agent_cap_reached`, `error`) in the JSON. A
+  other failure is 1, with the reason (`invalid`, `conflict`, `not_found`, `unavailable`, `user_limit_reached`,
+  `reference_used`, `error`) in the JSON. A
   half-done result also writes a record of kind `partial` (`what`, `id`, `detail`), which the text and the JSON both
   show; an action that returns `ACT_PARTIAL` writes one, and `cli_report` adds a general one when it did not.
 - **An action checks all its preconditions again under the lock.** The menu may check them first, to say so before it

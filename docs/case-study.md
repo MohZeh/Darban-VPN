@@ -13,17 +13,21 @@ Running an OpenVPN server looks simple until something goes wrong. The tutorials
 
 The goal for Darban was a tool that one person can use safely on a small VPS, with the failure cases designed first.
 
-## Decision 1: one-time links that survive link previews
+## Decision 1: short-lived links that survive link previews
 
 **The trap.** The obvious design is a link that deletes the file on its first request. But messengers fetch links to build previews. The link would be used up by the app before the person ever saw it, and the first real user would see "already used", which should mean a stolen profile.
 
-**The design.** A `GET` only ever returns a page. Using the link takes a deliberate `POST` from a button, which preview bots do not send. That creates a second, short-lived address with a small download allowance, because the first attempt to open an app may fail.
+**The first design** took a deliberate `POST` from a button, which preview bots do not send, and then allowed a few downloads. A person who pressed the button and failed to open the app could still use the link up.
+
+**The design now.** Neither the page nor a download uses the link up. It ends when the server sees the first connection with that profile after the link was made, or when its time is up. The first connection is the only sign that the profile arrived where it should, so a preview, a second try or a wrong browser costs nothing. The page has a plain download and no form, and a `POST` is refused.
+
+The page also has no button that opens the app: in tests on Android, OpenVPN Connect opened from such a button but did not import the profile. Opening the downloaded file works.
 
 **The supporting choices.**
 - The link service finds a link by a hash of its token and never keeps the token. The tool keeps the whole address, readable by root only, so it can show it again. Tokens are kept out of logs.
 - The profile copy lives in `/run`, so it disappears on reboot.
-- A used, expired and unknown link all return the same answer.
-- The service runs only while a link exists.
+- An ended, expired and unknown link all return the same answer.
+- The service runs only while a link exists, except when it shares OpenVPN's TCP port and must always answer there.
 
 **The trade-off.** A bare IP address used to mean a self-signed certificate and a browser warning. Let's Encrypt now issues short-lived certificates for public IP addresses, so the tool offers a trusted certificate for an IP address or a hostname. It asks first, because this installs certbot and needs TCP port 80 for a moment. A self-signed certificate stays the fallback: it encrypts the link but does not prove whose server it is, so the tool says so, suggests a password on the key, and shows the fingerprint.
 
@@ -72,5 +76,4 @@ The last column is checked by hand on a real VPS before each stable release.
 ## What is still open
 
 - IPv6 is not tunneled. The server is IPv4 only, so a client with its own IPv6 uses it directly.
-- Direct import into OpenVPN Connect from a link is documented for Access Server, and is being tested here.
 - Certificates other than the CRL are not renewed automatically.

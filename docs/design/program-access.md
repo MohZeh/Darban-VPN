@@ -82,6 +82,8 @@ until someone decides, and a test lists every verb with its mark.
 | `whole` | Only the reach `all`. | `status`, `jobs.*`, `settings.*`, `cert.get`, `dns.*`, `geo.refresh`, `plans.create`, `plans.update`, `plans.remove`, `audit.*`, `backup.now`, `backup.list`, `update.*`, `crl.fix`, `usage.server`, `overview.*` |
 | none | Never. | `auth.*`, `account.*`, `persons.*`, `programs.*`, `groups.*`, `users.assign`, `backup.set_key`, `backup.download`, `backup.download_part`, `restore.*` |
 
+`users.renew`, `usage.user` and `usage.server` have their mark but are not built, so they are refused as `not_available`.
+
 With the reach `own`:
 
 - A user belongs to the service that made it, or that the owner gave it to, with its profiles, links, connections, events and

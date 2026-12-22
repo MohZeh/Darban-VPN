@@ -155,11 +155,13 @@ sudo darban profile revoke PROFILE --yes [--user USER]
 sudo darban profile remove PROFILE --yes [--user USER]
 sudo darban profile share PROFILE [--protocol auto|udp|tcp] [--user USER]
 sudo darban profile download PROFILE [--protocol auto|udp|tcp] [--user USER] --json
+sudo darban profile link PROFILE [--protocol auto|udp|tcp] [--lifetime SECONDS] [--user USER]
+sudo darban profile end-link LINK
 sudo darban expiring [--days N]
 ```
 
 - **Choosing a user or a profile.** Give an ID, as menu 2 shows it. A user can also be given by name, found as menu 2 searches; a profile by name only together with `--user`, among that user's profiles. A name that two users, or two profiles, have is an error, never a guess: nothing is changed, and the command lists the IDs.
-- **Limits.** `user create` takes a plan, or the limits themselves (bytes, days, volume reset, when the days start); a value given with a plan wins over the plan's. `add-days` and `add-volume` add to what the user has when the command runs, never to what you last saw. A user with no limit has nothing to add to, and the command refuses.
+- **Limits.** `user create` takes a plan, or the limits themselves (bytes, days, volume reset, when the days start); a value given with a plan wins over the plan's. `add-days` and `add-volume` add to what the user has when the command runs, never to what you last saw. A user with no limit has nothing to add to, and the command refuses. **The volume is only stored and shown for now:** nothing counts what a user moves yet, so a user who passes it stays connected.
 - **Days.** `user set-days` sets the number of days, 0 for no time limit, and `user set-start` when they begin: at the `first` connection from now on, when the user was `created`, on a date such as `2027-01-31` (UTC), or at a time in seconds since 1970. Each says when the days end now. They, `add-days` and an add-on with days act at once: whoever has time again connects, and whoever has none left is refused and disconnected. If a step after the change fails, the exit status is 3 and the result says what is left; the five-minute check finishes it. `--if-version` changes the user only when nobody changed it since you read that version.
 - **First profile and caller.** `--profile-name` names the user's first profile. `--caller` is for the machine interface: who asked (`root`, the default, `person:ID` or `program:ID`), checked again under the lock.
 - **Doing it once.** `--reference` takes a text of your own, 1 to 64 letters, digits and `. _ : -`. The same command again with it changes nothing and succeeds, also months later, so a script that does not know whether its command ran can just run it again. Any other command with that text is refused. Each user keeps the last 1,000.
@@ -169,7 +171,8 @@ sudo darban expiring [--days N]
 - **A certificate signed, and its issue unfinished.** If issuing fails after the CA signed, the result is partial, never failed: the certificate is valid, and its user is not made. Revoke it from menu 4 if it is not wanted.
 - **Nothing is asked.** `revoke` and `remove` are permanent, so they need `--yes`. Without it nothing is changed and the exit status is 2. A profile that is still valid is revoked first by `remove`.
 - **Names.** A name with a line break or any other control character is refused, and no file is made. A name never goes into the profile as a directive of OpenVPN.
-- **`profile share`** keeps the profile on the server, with the copy for the SSH user, and prints the commands that fetch it, as menu 5 does. Temporary links stay in the menu.
+- **`profile share`** keeps the profile on the server, with the copy for the SSH user, and prints the commands that fetch it, as menu 5 does.
+- **`profile link`** makes a temporary link, as menu 5 does, and prints its ID and address. It asks nothing, so the link port and a certificate must be there already: make the first link from the menu. **`profile end-link`** ends an open link by that ID.
 - **`profile download`** is for the machine interface: the whole profile, private key included, in the JSON document only, so it needs `--json`. It keeps nothing on the server and makes no share; to get a file, use `profile share`.
 - **`expiring`** lists the valid certificates that end within `--days` days (30 by default, as the warning of `list`), and the users whose time limit, counted from its start, ends within that time or has ended.
 
@@ -183,7 +186,7 @@ Add `--json` to any of these, and to `list` and `status`, for one JSON document 
 | `update list --json` | `result` | in `records`: `versions` (the version installed, what the last check of the releases found, and when), `release` (the newer version, if there is one) and `previous` (the version kept for going back, and whether it can read this server's data). GitHub is asked at most once an hour |
 | the commands that change something | `result` | `status` (`ok`, `partial`, `failed`), `exit`, `reason`, and `records` of what was done |
 
-**Exit status.** `0` it did what was asked. `1` it failed: nothing was changed, or it could not finish; the reason is printed (`reason` in JSON: `invalid`, `conflict`, `not_found`, `unavailable`, `insufficient_credit`, `agent_cap_reached` or `error`). `2` a mistake in the command, such as a missing argument or no `--yes`: nothing was read and nothing was changed. `3` it is done in part: for example the certificate of a new user is issued, but the user was not made. The record of kind `partial` says what is left, and the text says it too; the exit status is never 0 then. `status` keeps its own: `1` when a check is bad, in text and in JSON.
+**Exit status.** `0` it did what was asked. `1` it failed: nothing was changed, or it could not finish; the reason is printed (`reason` in JSON: `invalid`, `conflict`, `not_found`, `unavailable`, `user_limit_reached`, `reference_used` or `error`). `2` a mistake in the command, such as a missing argument or no `--yes`: nothing was read and nothing was changed. `3` it is done in part: for example the certificate of a new user is issued, but the user was not made. The record of kind `partial` says what is left, and the text says it too; the exit status is never 0 then. `status` keeps its own: `1` when a check is bad, in text and in JSON.
 
 ## Long-running jobs
 

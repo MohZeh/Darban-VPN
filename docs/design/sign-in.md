@@ -3,8 +3,8 @@
 A console, such as a web panel, never decides who is signed in. It passes on what the person typed and the address of its own
 connection, and the core decides, so a console that was taken over can skip none of the checks. The code is
 `internal/auth`; the persons, their passwords and their TOTP live in the identity directory
-(docs/design/identity-directory.md). The machine interface (G8) will call these verbs; until then root reaches them
-with `darban-core auth`.
+(docs/design/identity-directory.md). The machine interface answers these verbs
+([machine-api.md](machine-api.md)), and root reaches them with `darban-core auth` too.
 
 ## Channels and addresses
 

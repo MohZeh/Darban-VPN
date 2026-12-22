@@ -36,7 +36,7 @@ A firewall that can run inside Ubuntu. It is usually off. If it is on, the tool 
 
 ## UDP and TCP
 
-Two ways of sending data over a network, each with its own ports. This VPN uses UDP, and temporary links use TCP.
+Two ways of sending data over a network, each with its own ports. The VPN uses UDP unless you choose TCP, or both, in **Settings › OpenVPN protocol**. Temporary links use TCP.
 
 ## Full tunnel and split tunnel
 

@@ -20,7 +20,7 @@ The one-line command runs `curl` inside `sudo` on purpose. In the form `curl ...
 
 `get.sh` downloads the release and checks it against `SHA256SUMS`. If they do not match, it runs nothing. The checksum comes from the same release, so it catches a damaged download, not a compromised account.
 
-If you doubt a release, GitHub can check it with its own attestation: `gh release verify v1.0.1 --repo MohZeh/Darban-VPN`, and for a file you downloaded, `gh release verify-asset v1.0.0 get.sh --repo MohZeh/Darban-VPN`. The installer does not run these checks.
+If you doubt a release, GitHub can check it with its own attestation: `gh release verify v1.0.1 --repo MohZeh/Darban-VPN`, and for a file you downloaded, `gh release verify-asset v1.0.1 get.sh --repo MohZeh/Darban-VPN`. The installer does not run these checks.
 
 From v1.1, a release also has signed build provenance for each file, which says that this repository's release workflow built it from the tagged commit. For a file you downloaded: `gh attestation verify darban-ovpn-amd64.tar.gz --repo MohZeh/Darban-VPN`.
 
@@ -86,7 +86,7 @@ The address comes from the network interface. Behind NAT, it is looked up with `
 
 If `/etc/openvpn/server/server.conf` exists, the server setup is skipped, and the installer does not change your OpenVPN configuration or restart it. It expects:
 
-- OpenVPN 2.7 with `udp4` and exactly one `tls-crypt` directive using `/etc/openvpn/server/tls-crypt.key`
+- OpenVPN 2.7 over IPv4, with the listener lines of [UDP, TCP or both](#udp-tcp-or-both), and exactly one `tls-crypt` directive using `/etc/openvpn/server/tls-crypt.key`
 - Easy-RSA 3 at `/usr/share/easy-rsa/easyrsa`, with its PKI in `/root/pki` and a CA key without a passphrase
 - The server certificate recorded in the PKI's `index.txt`
 - `crl-verify /etc/openvpn/server/crl.pem` with a valid CRL
@@ -111,7 +111,7 @@ With connection events, OpenVPN tells this tool when a client connects and when 
 - **The timer for kept files.** `darban-expire.timer` runs the same check when the next file kept on the server is due, so a file goes at its time within a few seconds as a rule. The tool sets it again after each file it makes or deletes. It does not survive a reboot, and if it cannot be set the five-minute check deletes the file, at most five minutes late; **Diagnostics** then warn.
 - **Which share.** When a profile names its share, OpenVPN passes the name to the script, and a connection ends only that share; another copy of the same client leaves it. Profiles do not name it yet: whether every OpenVPN Connect imports such a profile is still being tested. `SHARE_ID_IN_PROFILE=yes` in `/etc/darban/config` turns it on, for that test only. The name can only narrow what a connection ends; it never lets anyone in.
 
-The lines are written only into a `server.conf` this tool's setup made, and only when each check passes: no other `client-connect` or `client-disconnect` script, `script-security` not set to 0 or 1, the script runs as `nobody`, OpenVPN's unit does not limit `LimitNPROC` to 64 or less, and the queue is mounted. Otherwise the install says why, nothing changes, and links end as before: when their time is up, or when the link service sees the connection. After fixing the cause, turn them on with:
+The lines are written only into a `server.conf` this tool's setup made, and only when each check passes: no other `client-connect` or `client-disconnect` script, `script-security` not set to 0 or 1, the script runs as `nobody`, OpenVPN's unit does not limit `LimitNPROC` to 64 or less, and the queue is mounted. Otherwise the install says why, nothing changes, and links end as before: when their time is up, or when the five-minute check sees the connection. After fixing the cause, turn them on with:
 
 ```bash
 sudo darban enable-events
@@ -301,7 +301,7 @@ Only the CRL renews automatically. The menu warns 30 days before the CA or serve
 
 **Maintenance › Back up the CA now** makes an encrypted backup of the CA. With it, a lost server comes back with its CA, every client and its blocklist, and the profiles already on devices keep working.
 
-**What it holds:** the CA and its private key, the index of the CA, every client certificate and key, the CRL, the server certificate, key and `tls-crypt.key`, `server.conf`, the settings of this tool and when each client was last seen. It never holds profiles, the NAT file, the backup settings or any program.
+**What it holds:** the CA and its private key, the index of the CA, every client certificate and key, the CRL, the server certificate, key and `tls-crypt.key`, `server.conf`, the settings of this tool, when each client was last seen, the users with their limits and plans, the persons who manage the server, and the [programs](programs.md#backups) with a hash of each key. It never holds the profile files, the NAT file, the backup settings, the key of a program or any software.
 
 **Encrypted for a key only you have.** The backup is encrypted with [age](https://age-encryption.org). On your own computer, make a key once:
 
