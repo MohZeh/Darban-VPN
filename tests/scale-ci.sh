@@ -249,6 +249,7 @@ compare() {
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$key" "$what" "$(seconds "$best_base")" "$(seconds "$best_new")" "$shown" "${#new_runs[@]}" "$result" >>"$COMPARE_TSV"
     CMP_BY[$CUR]+="| $what | $(seconds "$best_base") | $(seconds "$best_new") | $shown | ${#new_runs[@]} | $result |"$'\n'
     echo "COMPARE: $what: base $(seconds "$best_base") s, new $(seconds "$best_new") s, new/base $shown: $result"
+    echo "  each run, in ms: base$(printf ' %d' "${base_runs[@]/%???/}"), new$(printf ' %d' "${new_runs[@]/%???/}")"
 }
 prepare_events() {
     # The worker of each run finds the same work: $CONNECTED events waiting, and nothing left from the run before.
@@ -513,7 +514,9 @@ if want menu; then
         "python3 tests/time-to-text.py $LIMIT 'Choose [0-9]' '0\r' -- bash $BASE_DIR/darban"
     # Each run starts with the same files kept on the server: every menu draw reads each kept profile against the
     # index, so a run that finds one more than the run before it, as each new run does after the base's, is slower for
-    # that alone. The profiles of the runs before are put aside, and counted from there.
+    # that alone. The profiles of the runs before are put aside, and counted from there. The menu also reads every user
+    # when the CA changed since it last did, as each run leaves it. The five-minute check does that first, or only the
+    # first run, always the base's, would open its menu without it.
     mkdir -p "$WORK/kept-cmp"
     # The files of a run of the base are named scale-cmp-<run>; those of this change by a random ID, whose record
     # carries the name (#110).
@@ -526,6 +529,7 @@ if want menu; then
     }
     prepare_create() {
         cmp_files | sort -u | xargs -r mv -t "$WORK/kept-cmp" --
+        darban sweep >/dev/null
     }
     compare create 'create one client, from opening the menu to leaving it' prepare_create \
         "printf '1\nscale-cmp-@RUN@\n0\n' | darban" "printf '1\nscale-cmp-@RUN@\n0\n' | bash $BASE_DIR/darban"
