@@ -82,9 +82,6 @@ func TestTheVolumeOfAUser(t *testing.T) {
 	}
 
 	// A profile that is revoked and hidden keeps its bytes, and a new one starts none.
-	if _, err := m.store.RemoveProfile(root, m.user, m.two); err == nil {
-		t.Fatal("an active profile is hidden")
-	}
 	if _, err := m.store.RevokeProfile(root, m.user, m.two); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +297,7 @@ func TestUsageThatCannotBeRead(t *testing.T) {
 		t.Errorf("unread: %+v", l)
 	}
 	list := m.files + "/denied"
-	writeFile(t, list, m.one+"\n")
+	writeFile(t, list, listFirst+"\n"+m.one+"\n")
 	if l, err := m.store.Limits(Refusals{List: list}); err != nil || !slices.Equal(l.Denied, []string{m.one}) {
 		t.Errorf("one who was refused: %+v, %v", l, err)
 	}

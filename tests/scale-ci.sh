@@ -422,6 +422,40 @@ if want commands; then
     echo "PASS: the list shows $CLIENTS valid and $revoked revoked clients, and the diagnostics pass."
     compare list 'darban list' '' 'darban list' "bash $BASE_DIR/darban list"
     compare status 'darban status' '' 'darban status' "bash $BASE_DIR/darban status"
+    # G21: the five-minute check with a volume limit on every user, and the usage of the connected ones to write. The OpenVPN here
+    # has no clients, so what it would say of them is counted by the command the check runs, right before it.
+    darban sweep >/dev/null
+    volumes() {
+        # volumes <bytes>: the volume of every user, in the store itself.
+        python3 - /var/lib/darban/users "$1" <<'EOF'
+import glob, json, os, sys
+users = [p for p in glob.glob(sys.argv[1] + "/*.json") if len(os.path.basename(p)) == 37]
+for path in users:
+    user = json.load(open(path))
+    user["volume"] = int(sys.argv[2])
+    with open(path, "w") as out:
+        json.dump(user, out)
+print("users:", len(users), "volume:", sys.argv[2])
+EOF
+    }
+    volumes 1000000000000000
+    cat >"$WORK/count-and-sweep.sh" <<'EOF'
+# count-and-sweep.sh <connections> <how many> <start of the sessions> <darban-core>: more bytes at each run, so each run writes.
+moved=$(( $(date +%s%N) / 1000 - $3 * 1000000 ))
+head -n "$2" "$1" | awk -v start="$3" -v moved="$moved" '{print "open", $1, start, 0, moved}' \
+    | "$4" users count --dir /var/lib/darban/users --identity /var/lib/darban/identity.json || exit 1
+darban sweep
+EOF
+    session=$(date +%s)
+    measure sweep "darban sweep with a volume limit on every user, after counting $CONNECTED sessions" 3 \
+        "bash $WORK/count-and-sweep.sh $SHARED/connections $CONNECTED $session $CORE"
+    counted=$(find /var/lib/darban/usage -name '*.json' | wc -l)
+    [[ $counted == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the usage of $counted users was written, not of $CONNECTED."; exit 1; }
+    took=$(awk -F '\t' '$1 == "sweep" {print $3}' "$TSV")
+    if [[ $took =~ ^[0-9]+\.[0-9]{3}$ ]] && (( 10#${took/./} < 1000 )); then goal='met'; else goal='**not met**'; fi
+    NOTE_BY[commands]+=" Goal of G21, the five-minute check with $CLIENTS limited users and $CONNECTED connected in less than 1.000 s: $goal ($took s)."
+    echo "GOAL: the five-minute check with $CLIENTS limited users and $CONNECTED connected in less than 1.000 s: $goal ($took s)"
+    volumes 0
 fi
 
 # ---------- the CRL part ----------

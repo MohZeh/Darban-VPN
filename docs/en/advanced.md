@@ -119,7 +119,7 @@ sudo darban enable-events
 
 **Diagnostics** show the group **Connection events**: the queue, its path unit and the five-minute check, events waiting more than 10 minutes, lines set aside, and the process limits of OpenVPN. Darban shows the faults it can see. If one connection's event is lost silently, that link stays open until it expires.
 
-**Trust boundary.** The queue takes what OpenVPN's user, `nobody`, writes. Any other program that runs as `nobody` on this server can write there too. It can end a client's temporary link early, make the table of certificates show a wrong `LAST SEEN`, or fill the queue, so that links end only when their time is up. It cannot open a link, let a client in, or touch a file outside the queue. So run no other service as `nobody` on a VPN server.
+**Trust boundary.** The queue takes what OpenVPN's user, `nobody`, writes. Any other program that runs as `nobody` on this server can write there too. It can end a client's temporary link early, make the table of certificates show a wrong `LAST SEEN`, or fill the queue, so that links end only when their time is up. It can also report the end of a session that moved more than it did, and so use up a user's volume. Darban does not count what cannot be true: a session that began after now or before its profile was made, or more bytes than a connection can move in that time. Below that it cannot tell. It cannot open a link, let a client in, or touch a file outside the queue. So run no other service as `nobody` on a VPN server.
 
 **Uninstall this tool only** stops the timer for kept files first, then removes the units and the queue, and keeps the script and its lines, so OpenVPN needs no restart and every client still connects; the script then records nothing. The summary shows the command that removes them, in this order: the lines, a restart of OpenVPN, then the script. **Remove everything** removes all of it.
 
@@ -303,7 +303,7 @@ Only the CRL renews automatically. The menu warns 30 days before the CA or serve
 
 **Maintenance › Back up the CA now** makes an encrypted backup of the CA. With it, a lost server comes back with its CA, every client and its blocklist, and the profiles already on devices keep working.
 
-**What it holds:** the CA and its private key, the index of the CA, every client certificate and key, the CRL, the server certificate, key and `tls-crypt.key`, `server.conf`, the settings of this tool, the list of the server's endpoints when there is one, when each client was last seen, the users with their limits and plans, the persons who manage the server, and the [programs](programs.md#backups) with a hash of each key. It never holds the profile files, the NAT file, the backup settings, the key of a program or any software.
+**What it holds:** the CA and its private key, the index of the CA, every client certificate and key, the CRL, the server certificate, key and `tls-crypt.key`, `server.conf`, the settings of this tool, the list of the server's endpoints when there is one, when each client was last seen, the users with their limits, their plans and what they have used, the persons who manage the server, and the [programs](programs.md#backups) with a hash of each key. It never holds the profile files, the NAT file, the backup settings, the key of a program or any software.
 
 **Encrypted for a key only you have.** The backup is encrypted with [age](https://age-encryption.org). On your own computer, make a key once:
 
@@ -382,7 +382,7 @@ sudo darban restore --acknowledge
 
 <a id="users-after-a-restore"></a>
 
-**Users after a restore.** The users of this server stay, and those of the backup come back. Then the list is put right by the restored CA. A user of this server whose certificate came from another CA can no longer connect: the restore says how many such profiles there are, **Diagnostics** name them, and the menu marks them `unlisted`. They are never removed by themselves. Remove the ones you do not want in **2 Users and profiles**, or with `sudo darban profile remove ID --yes`. When the tool cannot tell which CA a certificate came from, it says that the profile may still connect; once you remove it, OpenVPN refuses it. That needs [connection events](#connection-events).
+**Users after a restore.** The users of this server stay, with their own usage, and those of the backup come back, with the usage the backup has. Then the list is put right by the restored CA. A user of this server whose certificate came from another CA can no longer connect: the restore says how many such profiles there are, **Diagnostics** name them, and the menu marks them `unlisted`. They are never removed by themselves. Remove the ones you do not want in **2 Users and profiles**, or with `sudo darban profile remove ID --yes`. When the tool cannot tell which CA a certificate came from, it says that the profile may still connect; once you remove it, OpenVPN refuses it. That needs [connection events](#connection-events).
 
 A profile you revoked after the backup may be valid again in the restored CA. When the users of this server still know that it was revoked, the restore and **Diagnostics** name it. Nothing is revoked by itself: revoke it again in `4` **Revoke client**, or with `sudo darban profile revoke ID --yes`.
 
@@ -404,7 +404,7 @@ What the restore replaced is kept, readable only by root and **not encrypted**, 
 
 ### The copy Remove everything offers
 
-The backup that **Remove everything** offers is a `.tar.gz` file in `/root`, readable only by root. It holds the CA with its private key, the OpenVPN server files, the profiles, the settings, and the data of the tool in `/var/lib/darban`: the users and their limits, the names of the clients, the managers and the programs. It is **not encrypted**. Move it off the server, and keep it encrypted. When it cannot be made completely, nothing is removed.
+The backup that **Remove everything** offers is a `.tar.gz` file in `/root`, readable only by root. It holds the CA with its private key, the OpenVPN server files, the profiles, the settings, and the data of the tool in `/var/lib/darban`: the users, their limits and what they have used, the names of the clients, the managers and the programs. It is **not encrypted**. Move it off the server, and keep it encrypted. When it cannot be made completely, nothing is removed.
 
 **It is a copy to look things up in, not one the tool restores.** `sudo darban restore` takes only the backups of [**Back up the CA now**](#backup). To be able to bring this server back, make one of those first and keep it, with its key, off the server. To take a file out of the `.tar.gz`, open it in a folder of its own, which changes nothing else on the server:
 

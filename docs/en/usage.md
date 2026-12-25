@@ -38,6 +38,7 @@ Press `2` **Users and profiles**. It lists the users, 20 to a page. Type a user'
 - revoke a profile (permanent). It stays listed, as revoked.
 - remove a profile. It is revoked first, then hidden from the lists. A profile marked `unlisted` is one whose certificate this CA does not have, for example after [a restore](advanced.md#users-after-a-restore); removing it hides it, and it cannot connect from then on.
 - change the days: how long the user may connect ([below](#give-a-user-a-number-of-days)).
+- change the volume: how much the user may download and upload ([below](#give-a-user-a-volume)).
 
 Type `c` in the list to see the certificates. The table shows who is valid, when each certificate expires, and when each device was last seen: `now`, `12 min ago`, or `never`, which means not since [connection events](advanced.md#connection-events) were turned on. The end of a session counts when the server closes it, which can be up to about two minutes after the device went away. Revoked clients are hidden, and the tool offers to show them. `sudo darban list` prints the same table.
 
@@ -60,6 +61,29 @@ When the days end:
 To let the person in again, give more days: `+30`, or `f` to begin anew. The same profile on the same device connects at once; no new file is needed. If the days ended long ago, adding a few may not be enough: the tool says when the new end is. Suspending a user does not stop the days: they go on counting.
 
 `sudo darban status` warns when this server cannot refuse or disconnect such a user, and how to fix it: refusing needs [connection events](advanced.md#connection-events), which a normal install has.
+
+## Give a user a volume
+
+For example, 50 GB that starts again every 30 days:
+
+1. Open the user in `2` **Users and profiles**, and press `8` **Change the volume**.
+2. Type `50`. That is 50 GB for all devices of the user together. The tool says how much is left.
+3. Press `8` again, and type `r`. The count then starts again every 30 days, from the day the user's days began, or from the day the user was made when they have no days.
+
+In the same place, `+10` adds 10 GB, `0` is no volume limit, and `n` never starts the count again.
+
+**What is counted:** everything the user's devices download and upload through the VPN, together, as OpenVPN counts it. A GB is 1,000,000,000 bytes.
+
+- Everybody's usage is counted, with a limit or without. The page of a user shows it as **Usage**, and the list says what is left.
+- The first limit of a user who had none counts from that moment. Later changes keep the count.
+- Revoking or removing a profile does not lower the usage.
+- **After an update from a version that did not count,** each user's usage begins at the update, from 0. A volume a user already had acts from then on.
+
+When the volume is used up, the user is refused and disconnected as when [the days end](#give-a-user-a-number-of-days), and nothing is revoked. With more volume the same profiles connect at once. After a reset they connect within five minutes.
+
+**How exact it is:** the tool looks every five minutes, so a user can pass the limit by what their devices move in that time: about 3.8 GB at 100 Mbit/s without a pause. The count itself misses nothing of that: it is in the usage. If the server stops suddenly, up to five minutes of it can be lost.
+
+`sudo darban status` warns when something stands in the way of the limit, and names a usage file that cannot be read, with what to do.
 
 ## Send a profile again
 
@@ -142,6 +166,8 @@ sudo darban user set-days USER DAYS [--if-version N] [--caller CALLER]
 sudo darban user set-start USER first|created|DATE|SECONDS [--if-version N] [--caller CALLER]
 sudo darban user add-days USER DAYS [--reference TEXT] [--caller CALLER]
 sudo darban user add-volume USER BYTES [--reference TEXT] [--caller CALLER]
+sudo darban user set-volume USER BYTES [--if-version N] [--caller CALLER]
+sudo darban user set-reset USER never|30d [--if-version N] [--caller CALLER]
 sudo darban user addon USER PLAN [--reference TEXT] [--caller CALLER]
 sudo darban user suspend USER
 sudo darban user resume USER
@@ -161,7 +187,8 @@ sudo darban expiring [--days N]
 ```
 
 - **Choosing a user or a profile.** Give an ID, as menu 2 shows it. A user can also be given by name, found as menu 2 searches; a profile by name only together with `--user`, among that user's profiles. A name that two users, or two profiles, have is an error, never a guess: nothing is changed, and the command lists the IDs.
-- **Limits.** `user create` takes a plan, or the limits themselves (bytes, days, volume reset, when the days start); a value given with a plan wins over the plan's. `add-days` and `add-volume` add to what the user has when the command runs, never to what you last saw. A user with no limit has nothing to add to, and the command refuses. **The volume is only stored and shown for now:** nothing counts what a user moves yet, so a user who passes it stays connected.
+- **Limits.** `user create` takes a plan, or the limits themselves (bytes, days, volume reset, when the days start); a value given with a plan wins over the plan's. `add-days` and `add-volume` add to what the user has when the command runs, never to what you last saw. A user with no limit has nothing to add to, and the command refuses.
+- **Volume.** `user set-volume` sets the bytes all profiles of the user may download and upload together, 0 for no volume limit, and `user set-reset` whether the count starts again every 30 days. The first limit of a user who had none counts from then on. They, `add-volume` and an add-on with bytes act at once, as a change of the days does: whoever has volume again connects, and whoever has none left is refused and disconnected. See [Give a user a volume](#give-a-user-a-volume).
 - **Days.** `user set-days` sets the number of days, 0 for no time limit, and `user set-start` when they begin: at the `first` connection from now on, when the user was `created`, on a date such as `2027-01-31` (UTC), or at a time in seconds since 1970. Each says when the days end now. They, `add-days` and an add-on with days act at once: whoever has time again connects, and whoever has none left is refused and disconnected. If a step after the change fails, the exit status is 3 and the result says what is left; the five-minute check finishes it. `--if-version` changes the user only when nobody changed it since you read that version.
 - **First profile and caller.** `--profile-name` names the user's first profile. `--caller` is for the machine interface: who asked (`root`, the default, `person:ID` or `program:ID`), checked again under the lock.
 - **Doing it once.** `--reference` takes a text of your own, 1 to 64 letters, digits and `. _ : -`. The same command again with it changes nothing and succeeds, also months later, so a script that does not know whether its command ran can just run it again. Any other command with that text is refused. Each user keeps the last 1,000.

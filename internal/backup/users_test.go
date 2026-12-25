@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/internal/usage"
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
@@ -143,5 +145,82 @@ func TestTheUsersRoundTrip(t *testing.T) {
 	}
 	if err := readManifest(inner, &m); err != nil || m.Stores == nil || m.Stores.Users != 0 {
 		t.Errorf("its manifest: %+v, %v", m.Stores, err)
+	}
+}
+
+// #131: what each user has used is in the backup, beside the users, and no change of it alone is worth another automatic backup. A file
+// that cannot be read is left out, and stops no backup.
+func TestTheUsageRoundTrip(t *testing.T) {
+	o := fakeServer(t)
+	live := usersOf(t, &o)
+	o.Usage = live.UsageDir()
+	root := identity.Request{Channel: identity.Root}
+	page, err := live.List(root, users.Query{Page: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alice, bob users.UserView
+	for _, u := range page.Users {
+		if u.Profiles[0].ID == "alice" {
+			alice = u
+		} else {
+			bob = u
+		}
+	}
+	count := func(bytes uint64) {
+		t.Helper()
+		out, err := live.Count("11111111-2222-3333-4444-555555555555", []users.Traffic{{Profile: "alice", Start: time.Now().Unix() + 1, Bytes: bytes, Open: true}})
+		if err != nil || out[0] != (users.Counted{}) {
+			t.Fatalf("count: %+v, %v", out, err)
+		}
+	}
+	member := "usage/" + alice.ID + ".json"
+	contents := func(o PackOptions) (string, Inner) {
+		t.Helper()
+		archive, inner, _ := packed(t, o)
+		var m Inner
+		if err := readManifest(inner, &m); err != nil {
+			t.Fatal(err)
+		}
+		return archive, m
+	}
+	_, none := contents(o)
+	if none.Stores.Usage != 0 {
+		t.Errorf("before anything is counted: %+v", none.Stores)
+	}
+	count(700)
+	write(t, filepath.Join(o.Usage, bob.ID+".json"), "{")
+	archive, first := contents(o)
+	if first.Stores.Usage != usage.FormatVersion || first.Content != none.Content {
+		t.Errorf("with usage: %+v, content %s and %s", first.Stores, first.Content, none.Content)
+	}
+	for name := range first.Members {
+		if strings.HasPrefix(name, "usage/") && name != member {
+			t.Errorf("%s is in the backup", name)
+		}
+	}
+	_, stage, err := check(t, archive)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if r, err := usage.Read(filepath.Join(stage, "usage"), alice.ID); err != nil || r == nil || r.Used() != 700 {
+		t.Errorf("the usage in the stage: %+v, %v", r, err)
+	}
+	damaged := changed(t, archive, false, func(ms []tarMember) []tarMember {
+		for i := range ms {
+			if ms[i].hdr.Name == member {
+				ms[i].data = []byte("{}")
+			}
+		}
+		return ms
+	})
+	if _, _, err := check(t, damaged); err == nil || !strings.Contains(err.Error(), member+" is not valid data") {
+		t.Errorf("usage that is not valid: %v", err)
+	}
+	without := changed(t, archive, false, func(ms []tarMember) []tarMember {
+		return slices.DeleteFunc(ms, func(m tarMember) bool { return m.hdr.Name == member })
+	})
+	if _, _, err := check(t, without); err == nil || !strings.Contains(err.Error(), "do not agree on the usage of the users") {
+		t.Errorf("a manifest naming usage the archive lacks: %v", err)
 	}
 }

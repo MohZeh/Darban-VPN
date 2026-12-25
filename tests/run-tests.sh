@@ -8846,6 +8846,243 @@ test_a_change_of_the_days_acts_at_once() {
     menu '2\nKian\n1\n7\n0\n1\n\n\n0\n' >/dev/null
     has '0 is no limit' $'\tnever\t0\t' "$(users_of get --id "$user")"
 }
+used_of() { users_of get --id "$user" | awk -F '\t' '$1 == "usage" {print $3, $5}'; }
+sessions_moved() {
+    # sessions_moved <profile> <start> <received> <sent>...: as sessions_open, with what each connected client moved so far.
+    { printf 'TITLE\tOpenVPN\n'
+      while (( $# )); do
+          printf 'CLIENT_LIST\t%s\t198.51.100.7:1\t10.8.0.2\t\t%s\t%s\tnow\t%s\tUNDEF\t0\t0\tAES-256-GCM\n' "$1" "$3" "$4" "$2"
+          shift 4
+      done
+      printf "SUCCESS: common name '@asked@' found, 1 client(s) killed\nEND\n"; } > "$E/mgmt-reply"
+}
+test_what_the_sessions_move_is_counted() {
+    # G21: the usage of a user is what OpenVPN says of all their profiles: the open sessions at each five-minute check, and the last
+    # numbers of a session with its event, once, however often either comes.
+    local id user second began start=0 file
+    time_here Kian --volume 100000
+    mgr profile add "$user" Tablet >/dev/null
+    second=$(users_of get --id "$user" | awk -F '\t' '$1 == "profile" && $5 == "Tablet" {print $2}')
+    file=$E/varlib/usage/$user.json
+    rc_is 'nothing is used at first' '0 open' "$(used_of)"
+    mgmt_stub
+    start=$(date -u +%s)
+    sessions_moved "$id" "$start" 100 200 "$second" "$start" 0 200
+    mgr sweep >/dev/null 2>&1
+    rc_is 'the check counts both profiles, download and upload' '500 open' "$(used_of)"
+    touch -d '2001-01-01' "$file"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'the same numbers count once' '500 open' "$(used_of)"
+    [[ $(stat -c %Y "$file") == "$(date -d 2001-01-01 +%s)" ]]; rc_is 'and nothing is written' 0 "$?"
+    has 'the menu says what is left' ', 99.5 KB left' "$(menu '2\n\n0\n')"
+
+    # The end of a session, twice; and one whose usage cannot be written now waits.
+    event disconnect "$id" bytes_received=150 bytes_sent=300 time_duration=5 time_unix="$start"
+    event disconnect "$id" bytes_received=150 bytes_sent=300 time_duration=5 time_unix="$start"
+    DARBAN_TEST_FAIL=usage_count mgr events >/dev/null 2>&1
+    rc_is 'a usage that cannot be written counts nothing' '500 open' "$(used_of)"
+    ok_if 'and the events wait' test -n "$(queue_left)"
+    mgr events >/dev/null 2>&1
+    rc_is 'the next run counts the last numbers, once' '650 open' "$(used_of)"
+    ok_if 'and the queue is empty' test -z "$(queue_left)"
+    sessions_moved "$second" "$start" 0 200
+
+    # What cannot be true, or does not say its start, holds nothing up and counts nothing.
+    began=$(grep -c 'whose usage was not counted' "$STUB_LOG" || true)
+    event disconnect "$id" bytes_received=1 bytes_sent=1 time_duration=5 time_unix="$(( start + 9000 ))"
+    event disconnect "$id" bytes_received=1 bytes_sent=1 time_duration=5 time_unix=1700000000
+    event disconnect "$id" bytes_received=999999999999999 bytes_sent=1 time_duration=5 time_unix="$start"
+    event disconnect "$id" bytes_received=7 bytes_sent=7 time_duration=5
+    mgr events >/dev/null 2>&1
+    ok_if 'the queue is empty again' test -z "$(queue_left)"
+    rc_is 'an event that cannot be true is not counted' '650 open' "$(used_of)"
+    [[ $(grep -c 'whose usage was not counted' "$STUB_LOG") == $(( began + 1 )) ]]; rc_is 'and the audit log says so in one line' 0 "$?"
+
+    # OpenVPN that cannot be asked stops nothing.
+    sed -i '/^management /d' "$SERVER_CONF"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'without its answer nothing is lost' '650 open' "$(used_of)"
+    has 'and status says so' '1 user(s) have a volume limit, and what an open connection moves is counted only when it ends' "$(mgr status)"
+}
+test_a_user_whose_volume_is_used_up_is_refused() {
+    # G21: once the profiles of a user have moved the volume together, the five-minute check refuses them all, ends their sessions and
+    # links, and revokes nothing; a user with more volume connects again.
+    local out id user second key start count
+    time_here Kian --volume 1000
+    mgr profile add "$user" Tablet >/dev/null
+    second=$(users_of get --id "$user" | awk -F '\t' '$1 == "profile" && $5 == "Tablet" {print $2}')
+    mgmt_stub
+    start=$(date -u +%s)
+    sessions_moved "$id" "$start" 0 600 "$second" "$start" 0 399
+    key=$(plant_link "$second")
+    mgr sweep >/dev/null 2>&1
+    rc_is 'with a byte left a profile connects' yes "$(connects "$id")"
+    if grep -q 'session disconnected' "$STUB_LOG"; then result 0 'and no session is ended'; else result 1 'and no session is ended'; fi
+    sessions_moved "$id" "$start" 0 600 "$second" "$start" 1 399
+    mgr sweep >/dev/null 2>&1
+    rc_is 'with none left it is used up' '1000 used_up' "$(used_of)"
+    rc_is 'a profile is refused' no "$(connects "$id")"
+    rc_is 'and the other one' no "$(connects "$second")"
+    rc_is 'somebody else connects' yes "$(connects somebody)"
+    grep -q "session disconnected: $id" "$STUB_LOG" && grep -q "session disconnected: $second" "$STUB_LOG"; rc_is 'the open sessions of both are ended' 0 "$?"
+    ok_if 'their link is gone' test ! -e "$E/links/$key.meta"
+    rc_is 'nothing is revoked' V "$(state_row "$id")"
+    has 'the menu says it' ', volume used up' "$(menu '2\n\n0\n')"
+    has 'and status names whoever is still connected' 'Connected although their volume is used up' "$(mgr status)"
+    mgr sweep >/dev/null 2>&1
+    [[ $(grep -c "user's volume used up: $user, all 1.0 KB of it" "$STUB_LOG") == 1 ]]; rc_is 'the audit log says it once' 0 "$?"
+
+    # No new profile and no link, before a certificate is issued.
+    count=$(wc -l <"$PKI/index.txt")
+    out=$(mgr profile add "$user" Watch); rc_is 'they get no new profile' 1 "$?"
+    has 'and it says why' 'volume is used up' "$out"
+    [[ $(wc -l <"$PKI/index.txt") == "$count" ]]; rc_is 'and no certificate is issued' 0 "$?"
+
+    # A suspension and the volume are two things.
+    has 'a resume says the volume is used up' 'The volume of this user is used up' "$(mgr user resume "$user")"
+    mgr user suspend "$user" >/dev/null
+    mgr user add-volume "$user" 5000 >/dev/null
+    rc_is 'more volume does not let a suspended user in' no "$(connects "$id")"
+    mgr user resume "$user" >/dev/null
+    rc_is 'with both, they connect' yes "$(connects "$id")"
+
+    # The reset: 30 days after the start the count is 0 again, and the check lets them in.
+    users_of set-volume --id "$user" --bytes 900 >/dev/null
+    users_of set-start --id "$user" --start "$start" >/dev/null
+    users_of set-reset --id "$user" --reset 30d >/dev/null
+    mgr sweep >/dev/null 2>&1
+    rc_is 'used up, with a reset' no "$(connects "$id")"
+    python3 - "$E/varlib/usage/$user.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+r = json.load(open(p))
+r["began"] -= 31 * 86400
+r["resets"] -= 31 * 86400
+json.dump(r, open(p, "w"))
+PY
+    mgr sweep >/dev/null 2>&1
+    rc_is 'after the reset nothing is used' '0 open' "$(used_of)"
+    rc_is 'and they connect' yes "$(connects "$id")"
+
+    # A file that cannot be read: said with what to do, and nothing of it is guessed. Deleted, the count starts at 0.
+    printf '{' > "$E/varlib/usage/$user.json"
+    mgr sweep >/dev/null 2>&1; rc_is 'the check goes on' 0 "$?"
+    has 'status names the file' "What a user has used cannot be read: $E/varlib/usage/$user.json" "$(mgr status)"
+    has 'and says how to start at 0' 'delete it: the count of this user then starts at 0' "$(mgr status)"
+    has 'the menu says it' 'usage not readable' "$(menu '2\n\n0\n')"
+    rm -f "$E/varlib/usage/$user.json"
+    rc_is 'without the file nothing is used' '0 open' "$(used_of)"
+
+    lacks 'with the events on, status has nothing to say of them' 'have a volume limit' "$(mgr status)"
+    sed -i '/^client-connect /d; /^client-disconnect /d' "$SERVER_CONF"
+    has 'with the events off it does' '1 user(s) have a volume limit, and OpenVPN does not refuse them once it is used up' "$(mgr status)"
+}
+test_a_change_of_the_volume_acts_at_once() {
+    # G21: each way to change the volume of a user decides at once who may connect, after what the open sessions moved is counted.
+    local out rc id user plan way start
+    time_here Kian --volume 900
+    mgmt_stub
+    start=$(date -u +%s)
+    sessions_moved "$id" "$start" 500 500
+    plan=$(users_of plan-create --name More --kind addon --bytes 500 --days 0 | awk -F '\t' 'NR == 1 {print $2}')
+    for way in "user add-volume $user 5000" "user set-volume $user 9000" "batch add-volume --volume 5000 $user" "user addon $user $plan" "user set-volume $user 0"; do
+        users_of set-volume --id "$user" --bytes 900 >/dev/null
+        mgr sweep >/dev/null 2>&1
+        rc_is 'the volume of the user is used up' '1000 used_up' "$(used_of)"
+        rc_is 'and they are refused' no "$(connects "$id")"
+        # shellcheck disable=SC2086 # the words of one command
+        out=$(mgr $way); rc_is "darban ${way%% "$user"*} succeeds" 0 "$?"
+        rc_is 'and the same profile connects at once' yes "$(connects "$id")"
+    done
+    has 'no limit is said' 'This user has no volume limit' "$out"
+
+    # A first limit counts from now, with the session open.
+    out=$(mgr user set-volume "$user" 700)
+    has 'a first limit says that the count starts now' 'The user had no volume limit before, so the count starts now.' "$out"
+    rc_is 'nothing is used' '0 open' "$(used_of)"
+    sessions_moved "$id" "$start" 500 900
+    : > "$STUB_LOG"
+    out=$(mgr user set-volume "$user" 300); rc_is 'less than what is used by now' 0 "$?"
+    has 'is said' 'The volume of this user is used up (400 B of 300 B)' "$out"
+    rc_is 'and the user is refused at once' no "$(connects "$id")"
+    grep -q "session disconnected: $id" "$STUB_LOG"; rc_is 'and their session is ended' 0 "$?"
+    grep -q "volume of user $user changed: set-volume 300" "$STUB_LOG"; rc_is 'the audit log says the change' 0 "$?"
+    has 'a reset says when the count starts again' 'The count starts again at' "$(mgr user set-reset "$user" 30d)"
+    out=$(cli_stdout user set-volume "$user" 9000 --json)
+    has 'the JSON has the volume' '"what":"volume"' "$(tr -d ' \n' <<<"$out")"
+
+    # A step after the change that fails is partial, and the check finishes it.
+    out=$(DARBAN_TEST_FAIL=denied_sync mgr user set-volume "$user" 300); rc_is 'a list that was not written is partial, exit 3' 3 "$?"
+    has 'the volume is changed' $'\t300\t30d\t' "$(users_of get --id "$user")"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'and the check finishes it' no "$(connects "$id")"
+
+    # Refused, with nothing changed.
+    out=$(cli_stdout user set-volume "$user" 5 --if-version 1 --json); rc_is 'a version that is not now' 1 "$?"
+    [[ $(json_at 'd["reason"]' <<<"$out") == conflict ]]; rc_is 'is a conflict' 0 "$?"
+    out=$(mgr user set-volume "$user" 5GB); rc_is 'a volume is a number of bytes' 2 "$?"
+    out=$(mgr user set-volume "$user"); rc_is 'no number' 2 "$?"
+    out=$(mgr user set-reset "$user" monthly); rc_is 'no such reset' 2 "$?"
+    has 'and the volume is as it was' $'\t300\t30d\t' "$(users_of get --id "$user")"
+
+    # The menu: menu 2, the user, 8.
+    out=$(menu '2\nKian\n1\n8\n+10\n1\n\n\n0\n')
+    has 'the menu offers it' 'Change the volume' "$out"
+    has 'it adds gigabytes' $'\t10000000300\t30d\t' "$(users_of get --id "$user")"
+    rc_is 'and the user connects' yes "$(connects "$id")"
+    has 'the user shows what they used' 'starts again' "$out"
+    menu '2\nKian\n1\n8\n50\n1\n\n\n0\n' >/dev/null
+    has 'a number is the volume' $'\t50000000000\t30d\t' "$(users_of get --id "$user")"
+    menu '2\nKian\n1\n8\nn\n1\n\n\n0\n' >/dev/null
+    has 'n never starts the count again' $'\t50000000000\tnever\t' "$(users_of get --id "$user")"
+    menu '2\nKian\n1\n8\nr\n1\n\n\n0\n' >/dev/null
+    has 'r does, every 30 days' $'\t50000000000\t30d\t' "$(users_of get --id "$user")"
+    has 'another word changes nothing' 'is not a number of gigabytes' "$(menu '2\nKian\n1\n8\nmuch\n1\n\n\n0\n')"
+    menu '2\nKian\n1\n8\n0\n1\n\n\n0\n' >/dev/null
+    has '0 is no limit' $'\t0\t30d\t' "$(users_of get --id "$user")"
+}
+test_a_restore_puts_back_what_a_user_used() {
+    # G21: what a user of the backup has used comes back with them; a user this server has keeps their count; and a restore that is
+    # undone leaves neither.
+    local out fp kian late user start
+    template_server
+    events_here
+    backup_key_set
+    mgr user create Kian --volume 1000 >/dev/null
+    mgr user create Late --volume 1000 >/dev/null
+    kian=$(user_id Kian) late=$(user_id Late)
+    start=$(date -u +%s)
+    fp=$(ca_fp)
+    gone() { rm -f "$E/varlib/users/$late.json" "$E/varlib/usage/$late.json" "$E/varlib/users/profiles.index"; }
+    restored() { printf '2\n' | bash "$E/manager.sh" restore "$1" --ca-fingerprint "$fp" 2>&1; }
+    # A backup that knows nothing of the usage, as one of an earlier version.
+    (cd "$E" && opened_backup "$E/before.tar")
+    printf 'open %s %s 0 5\n' "$(cn_of Late)" "$start" | users_of count >/dev/null
+    gone
+    out=$(restored "$E/before.tar"); rc_is 'a backup without usage is restored' 0 "$?"
+    has 'and it says that the count starts at 0' 'so the usage of those it brought back starts at 0' "$out"
+    user=$late
+    rc_is 'as it does' '0 open' "$(used_of)"
+
+    start=$(date -u +%s)
+    printf 'open %s %s 0 200\nopen %s %s 0 1000\n' "$(cn_of Kian)" "$start" "$(cn_of Late)" "$start" | users_of count >/dev/null
+    # A change of the usage alone makes no automatic backup; a new client does.
+    menu '1\nbob\n0\n' >/dev/null
+    (cd "$E" && opened_backup "$E/backup.tar")
+    printf 'open %s %s 0 300\n' "$(cn_of Kian)" "$start" | users_of count >/dev/null
+
+    gone
+    out=$(DARBAN_TEST_RESTORE_FAIL=commit restored "$E/backup.tar"); rc_is 'a restore that fails at the end' 1 "$?"
+    has 'is undone' 'The restore was undone' "$out"
+    ok_if 'and leaves neither the user nor what they used' test ! -e "$E/varlib/users/$late.json" -a ! -e "$E/varlib/usage/$late.json"
+    out=$(restored "$E/backup.tar"); rc_is 'the restore succeeds' 0 "$?"
+    user=$late
+    rc_is 'the user comes back with what they used' '1000 used_up' "$(used_of)"
+    rc_is 'and is refused from the first moment' no "$(connects "$(cn_of Late)")"
+    user=$kian
+    rc_is 'a user this server has keeps their count' '300 open' "$(used_of)"
+    lacks 'and nothing is said of a count that starts at 0' 'starts at 0' "$out"
+}
 test_group_actions_on_users() {
     # G10: darban batch suspend|resume|add-days|add-volume, 1 to 50 users by ID, once each, under one lock, with a result for
     # each user in the order asked. A user that fails does not stop the others; the exit status is 3 when any is not done.
