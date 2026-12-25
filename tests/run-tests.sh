@@ -6986,6 +6986,34 @@ test_event_worker_applies_and_sets_aside() {
     ok_if 'and nothing is left' test -z "$(queue_left)"
 }
 
+test_the_events_of_a_run_reach_the_log_together() {
+    # The worker writes the events of a turn to the log of events.since in one go, the oldest first, each once, with the
+    # user who holds the profile. An event that waits is not there yet, and a log that cannot be written holds none back.
+    local log=$E/varlib/events/events.jsonl i got url meta
+    events_here
+    start_links_stub
+    url=$(new_link alice)
+    meta=$(ls "$E"/links/*.meta)
+    raw_event z connect alice "$(link_cs "$meta")"
+    raw_event a disconnect bob 9
+    raw_event b connect bob 7
+    FLOCK_FAIL='-w 10 8' mgr events >/dev/null
+    got=$(sed -E 's/.*"kind":"([a-z]+)".*"profile":"([^"]+)".*/\1 \2/' "$log" | paste -sd, -)
+    [[ $got == 'connected bob,disconnected bob' ]]; rc_is "what was applied is there, the oldest first (got $got)" 0 "$?"
+    [[ $(link_code "$url") == 200 ]]; rc_is 'and the event that waits is not' 0 "$?"
+    sed -i 's/^\([0-9]*\) [0-9]*/\1 0/' "$E"/events/work/*.next
+    mgr events >/dev/null
+    got=$(sed -E 's/.*"seq":([0-9]+).*"profile":"([^"]+)".*/\1 \2/' "$log" | paste -sd, -)
+    [[ $got == '1 bob,2 bob,3 alice' ]]; rc_is "each has the next number, and is there once (got $got)" 0 "$?"
+    [[ $(link_code "$url") == 410 ]]; rc_is 'the link ended with its event' 0 "$?"
+    echo damage >> "$log"
+    raw_event c connect carol 11
+    mgr events >/dev/null; rc_is 'a log that cannot be written fails nothing' 0 "$?"
+    ok_if 'the event is applied' test -s "$E/varlib/clients/carol"
+    ok_if 'and leaves the queue' test -z "$(queue_left)"
+    stop_links_stub
+}
+
 test_the_ca_file_of_server_conf_may_hold_several_cas() {
     # #110 and MZX-R-11: the file "ca" of server.conf names may hold several CA certificates. Diagnostics list each,
     # and pass while this tool's CA is one of them. A new client's record names the CA that issued it (ca_id), and a

@@ -50,62 +50,92 @@ type Log struct {
 
 func (l *Log) path(name string) string { return filepath.Join(l.Dir, name) }
 
+// Entry is one event to write. User, Profile and Detail may be "".
+type Entry struct{ Kind, User, Profile, Detail string }
+
+func (e Entry) check() error {
+	if !Kinds[e.Kind] {
+		return fmt.Errorf("no event kind %q", e.Kind)
+	}
+	for _, v := range []string{e.User, e.Profile, e.Detail} {
+		if v != "" && !detailForm.MatchString(v) {
+			return fmt.Errorf("not a value of an event: %q", v)
+		}
+	}
+	return nil
+}
+
 // Append writes one event of kind, with its node and its engine, and gives it the next Seq. profile, user and detail
 // may be "". It returns the event written.
 func (l *Log) Append(kind, user, profile, detail string) (v1.Event, error) {
-	if !Kinds[kind] {
-		return v1.Event{}, fmt.Errorf("no event kind %q", kind)
+	out, err := l.AppendAll([]Entry{{Kind: kind, User: user, Profile: profile, Detail: detail}})
+	if err != nil {
+		return v1.Event{}, err
 	}
-	for _, v := range []string{user, profile, detail} {
-		if v != "" && !detailForm.MatchString(v) {
-			return v1.Event{}, fmt.Errorf("not a value of an event: %q", v)
+	return out[0], nil
+}
+
+// AppendAll is Append for several events, in their order: the log is read once, to know the last Seq, and written and
+// synced once. One that is no event stops them all, before anything is written.
+func (l *Log) AppendAll(entries []Entry) ([]v1.Event, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	for _, e := range entries {
+		if err := e.check(); err != nil {
+			return nil, err
 		}
 	}
 	if err := os.MkdirAll(l.Dir, 0o700); err != nil {
-		return v1.Event{}, err
+		return nil, err
 	}
 	unlock, err := lock(l.path(File) + ".lock")
 	if err != nil {
-		return v1.Event{}, err
+		return nil, err
 	}
 	defer unlock()
 	last, err := l.last()
 	if err != nil {
-		return v1.Event{}, err
+		return nil, err
 	}
 	now := time.Now()
 	if l.Now != nil {
 		now = l.Now()
 	}
-	e := v1.Event{Seq: last + 1, Time: now.Unix(), Kind: kind, Node: v1.NodeLocal, Engine: v1.EngineOpenVPN,
-		User: user, Profile: profile, Detail: detail}
-	line, err := json.Marshal(e)
-	if err != nil {
-		return v1.Event{}, err
+	out := make([]v1.Event, len(entries))
+	var lines []byte
+	for i, e := range entries {
+		out[i] = v1.Event{Seq: last + 1 + uint64(i), Time: now.Unix(), Kind: e.Kind, Node: v1.NodeLocal, Engine: v1.EngineOpenVPN,
+			User: e.User, Profile: e.Profile, Detail: e.Detail}
+		line, err := json.Marshal(out[i])
+		if err != nil {
+			return nil, err
+		}
+		lines = append(append(lines, line...), '\n')
 	}
 	if info, err := os.Stat(l.path(File)); err == nil && info.Size() >= Rotate {
 		if err := os.Rename(l.path(File), l.path(Old)); err != nil {
-			return v1.Event{}, err
+			return nil, err
 		}
 	}
 	f, err := os.OpenFile(l.path(File), os.O_APPEND|os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return v1.Event{}, err
+		return nil, err
 	}
-	// A line a stopped process left cut short is cut off, so this event begins a line of its own.
+	// A line a stopped process left cut short is cut off, so these events begin a line of their own.
 	if err := trimTorn(f); err != nil {
 		f.Close()
-		return v1.Event{}, err
+		return nil, err
 	}
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	if _, err := f.Write(lines); err != nil {
 		f.Close()
-		return v1.Event{}, err
+		return nil, err
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
-		return v1.Event{}, err
+		return nil, err
 	}
-	return e, f.Close()
+	return out, f.Close()
 }
 
 // last is the Seq of the newest event, 0 for none.
