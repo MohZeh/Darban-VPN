@@ -1,6 +1,6 @@
 // Package queue reads the queue of the connection events, for the job that applies them (lib/darban/events.sh). OpenVPN's
 // user writes one line for each event into new/. Take moves each entry to work/, where that user cannot reach it, reads it
-// once, checks it, and sets aside in bad/ whatever is not an event. Done ends a turn: what was applied goes to the log of
+// once, checks it, and sets aside in bad/ whatever is not an event. Finish ends a turn: what was applied goes to the log of
 // events.since, all of it with one write, and leaves the queue; what could not be applied waits. The caller holds the lock
 // of the queue, so one job at a time reads it.
 package queue
@@ -257,10 +257,10 @@ type Result struct {
 	Why     string
 }
 
-// Done writes the events that were applied to log, together, and deletes their entries: after, so a crash in between applies
+// Finish writes the events that were applied to log, together, and deletes their entries: after, so a crash in between applies
 // and writes them again, and none is lost. The others wait. A log that cannot be written stops nothing: its error is returned
 // once the queue is in order.
-func (q *Queue) Done(log *eventlog.Log, store *users.Store, results []Result) error {
+func (q *Queue) Finish(log *eventlog.Log, store *users.Store, results []Result) error {
 	var entries []eventlog.Entry
 	var profiles []string
 	for _, r := range results {

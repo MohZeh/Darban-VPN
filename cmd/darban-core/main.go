@@ -11,7 +11,7 @@
 //	darban-core linkd --dir DIR --cert FILE --key FILE --host HOST --port N [options]
 //	darban-core backup pack|outer|check|conf|value|prune [options]
 //	darban-core ledger client|events|share ... [options]
-//	darban-core queue take|done --dir DIR [options]
+//	darban-core queue take|finish --dir DIR [options]
 //	darban-core ca id|list|check [options]
 //	darban-core cert info|crl [options]
 //	darban-core job new|begin|get|list|step|output|finish|fail|pump --dir DIR [options]
@@ -118,7 +118,7 @@ json turns the records of an action (lib/darban/core.sh, record) on standard inp
 record. A record of a kind it does not know, or with the wrong number of fields, fails it, and nothing is written.
 ` + geo.Usage + linkd.Usage + mgmt.Usage + backup.Usage + ledger.Usage + queue.Usage + cafile.Usage + certcheck.Usage + identity.Usage + users.Usage + eventlog.Usage + auth.Usage + programs.Usage + jobs.Usage + settings.Usage + homecopy.Usage
 
-// stdin is where --online -, json, ledger events, queue done, a certificate for cert info and a password for persons read.
+// stdin is where --online -, json, ledger events, queue finish, a certificate for cert info and a password for persons read.
 var stdin io.Reader = os.Stdin
 
 // errUsage is a mistake in the command line.

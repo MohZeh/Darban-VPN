@@ -156,7 +156,7 @@ event_apply() {
 }
 eventlog_add() {
     # eventlog_add <kind> [profile] [detail]: one event for events.since (internal/eventlog), after what it tells has
-    # happened. It never stops that. The connections go there together (darban-core queue done).
+    # happened. It never stops that. The connections go there together (darban-core queue finish).
     [[ -x $DARBAN_CORE ]] || return 0
     "$DARBAN_CORE" eventlog append --dir "$EVENTLOG_DIR" --kind "$1" ${2:+--profile "$2"} --users "$USERS_DIR" ${3:+--detail "$3"} >/dev/null 2>&1 || true
 }
@@ -184,7 +184,7 @@ events_take() {
     # This run stops at EVENT_MAX entries or its deadline; what is left waits for the next run. 1 when the queue
     # cannot be read: nothing was lost.
     local out kind name look fields seen='' input='' said='' why n ended=0 busy=0 SR_LISTED=0
-    local -a names=() rows=() event=() LEDGER_WHY=()
+    local -a names=() entries=() event=() LEDGER_WHY=()
     local -A SR_LIST=() SHARED=()
     out=$("$DARBAN_CORE" queue take --dir "$EVENT_DIR" --run "$EVENT_RUN" --claim "$(( EVENT_MAX - EVENT_TAKEN ))" --limit "$(( EVENT_MAX - EVENT_DONE ))") || return 1
     while IFS=$'\t' read -r kind name look fields; do
@@ -193,7 +193,7 @@ events_take() {
             rejected) audit "connection events set aside as malformed: $name; the last: $look" ;;
             left) EVENT_LEFT=1 ;;
             event)
-                names+=("$name") rows+=("$fields") input+=$fields$'\n'
+                names+=("$name") entries+=("$fields") input+=$fields$'\n'
                 # Each event is looked at for the first connection of a user once, when it is first read. One that waits
                 # after that is not: the owner may have set the start anew meanwhile.
                 # shellcheck disable=SC2206 # no field has a space or a glob character
@@ -217,7 +217,7 @@ events_take() {
         if (( SECONDS >= EVENT_DEADLINE )); then EVENT_LEFT=1; break; fi
         EVENT_DONE=$(( EVENT_DONE + 1 )) name=${names[n - 1]} why=''
         # shellcheck disable=SC2206 # as above
-        event=(${rows[n - 1]})
+        event=(${entries[n - 1]})
         if (( busy )); then why='the CA lock was busy'
         elif [[ -z ${LEDGER_WHY[n]+set} ]]; then why='the client record could not be written'
         elif [[ -n ${LEDGER_WHY[n]} ]]; then why=${LEDGER_WHY[n]}
@@ -234,7 +234,7 @@ events_take() {
     ca_unlock
     # The log of events.since, and then the queue. An entry this does not reach is applied again by the next run.
     if [[ -n $said ]]; then
-        printf '%s' "$said" | "$DARBAN_CORE" queue done --dir "$EVENT_DIR" --log "$EVENTLOG_DIR" --users "$USERS_DIR" >/dev/null 2>&1 || true
+        printf '%s' "$said" | "$DARBAN_CORE" queue finish --dir "$EVENT_DIR" --log "$EVENTLOG_DIR" --users "$USERS_DIR" >/dev/null 2>&1 || true
     fi
 }
 users_connected() {

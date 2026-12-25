@@ -262,7 +262,7 @@ turn of the job is two calls to `internal/queue`, with the rest between them:
 
 1. `darban-core queue take` moves the entries of `new/` to `work/`, reads and checks each once, and sets aside what is not an event.
 2. In Bash, under the CA lock: the records of the clients, in one call, then the links and the kept files, only of a client that has one.
-3. `darban-core queue done` writes the events to the log, with one read and one sync, and deletes their entries. An
+3. `darban-core queue finish` writes the events to the log, with one read and one sync, and deletes their entries. An
    event that could not be applied waits instead.
 
 - The locks, the job and its limits (500 events or 60 seconds a run) stay in Bash.

@@ -21,7 +21,7 @@ darban-core queue COMMAND [options]: the queue of the connection events (lib/dar
            moves at most --claim entries of new/ to work/, and reads and checks what is due there; one that is not an
            event goes to bad/. Prints "taken N", "rejected N LAST" when some were set aside, "left" when more than
            --limit are due, then for each event, the oldest first, "event NAME first|again" and its twelve fields
-  done --dir DIR --log DIR --users DIR < RESULTS
+  finish --dir DIR --log DIR --users DIR < RESULTS
            reads "done NAME connect|disconnect PROFILE" for each event that was applied, and "later NAME WHY" for each that
            was not, by tabs. The first go to the log of events.since, with one write, and leave the queue; the others wait
 `
@@ -81,7 +81,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			w.Write(append([]string{"event", e.Name, look}, e.Fields...)...)
 		}
 		return w.Flush()
-	case "done":
+	case "finish":
 		log := flags.String("log", "", "")
 		usersDir := flags.String("users", "", "")
 		if flags.Parse(args[1:]) != nil || flags.NArg() > 0 || *dir == "" || *log == "" || *usersDir == "" {
@@ -99,7 +99,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err := scan.Err(); err != nil {
 			return err
 		}
-		return (&Queue{Dir: *dir}).Done(&eventlog.Log{Dir: *log}, &users.Store{Dir: *usersDir}, results)
+		return (&Queue{Dir: *dir}).Finish(&eventlog.Log{Dir: *log}, &users.Store{Dir: *usersDir}, results)
 	}
 	return errUsage
 }

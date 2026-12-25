@@ -164,7 +164,7 @@ func TestAnEventThatFailedWaitsLongerEachTime(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	for i, wait := range []int64{30, 60, 300, 240, 240} {
-		if err := q.Done(&eventlog.Log{Dir: filepath.Join(q.Dir, "log")}, &users.Store{Dir: q.path("users")}, []Result{{Name: "x-1", Why: "the link files were busy"}}); err != nil {
+		if err := q.Finish(&eventlog.Log{Dir: filepath.Join(q.Dir, "log")}, &users.Store{Dir: q.path("users")}, []Result{{Name: "x-1", Why: "the link files were busy"}}); err != nil {
 			t.Fatal(err)
 		}
 		want := fmt.Sprintf("%d %d the link files were busy\n", i+1, now+wait)
@@ -193,7 +193,7 @@ func TestWhatWasAppliedGoesToTheLogAndLeavesTheQueue(t *testing.T) {
 	logDir := filepath.Join(q.Dir, "log")
 	var stdout, stderr bytes.Buffer
 	in := "done\tx-1\tconnect\talice\nlater\tx-3\tthe CA lock was busy\ndone\tx-2\tdisconnect\tbob\n"
-	args := []string{"done", "--dir", q.Dir, "--log", logDir, "--users", q.path("users")}
+	args := []string{"finish", "--dir", q.Dir, "--log", logDir, "--users", q.path("users")}
 	if rc := Run(args, strings.NewReader(in), &stdout, &stderr); rc != 0 || stdout.Len() > 0 {
 		t.Fatalf("exit %d: %s%s", rc, &stdout, &stderr)
 	}
