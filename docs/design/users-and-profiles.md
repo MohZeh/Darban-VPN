@@ -172,6 +172,8 @@ passed since the last sample. A late event finds the entry of its own session, w
   in the list and is not newer than that adds nothing: it was counted, or it is lost, but never counted twice. An open session is
   always counted. Entries of another boot go, since the queue is a tmpfs and takes no event of another boot.
 - An event's usage is written first. When it cannot be, the event waits, as for a client's record.
+- **An event without a start or without bytes** (`-`, a value that did not look right) has no key, so it adds nothing. What the samples
+  counted stays, the rest of the event is applied, and it leaves the queue. OpenVPN gave all three at every end that was measured.
 - A profile that is revoked or removed stays in the user's file, so it keeps its bytes until the period ends.
 
 #### Periods
@@ -181,7 +183,15 @@ Bytes belong to the period in which they are read. The file keeps when the count
 - **Reset.** With `30d`, the count starts again 30, 60, 90... days after `started`, or after `created` when there is none. The
   first look after that moment puts the profiles at 0 and keeps the sessions, so an open one goes on from its last
   number. Up to five minutes of traffic before the reset may count after it.
-- **A change of the limit, the reset or the start** never puts the count at 0. It only sets `resets` anew.
+- **A first limit.** Everybody's usage is counted, so a user who had no limit may have used more than the one they get now. The
+  count then starts from that moment, as days given to a user who had none do. An open session goes on from its last number, and the
+  history stays. The file says whether it counts against a limit, and the first look that finds a limit and no such mark starts the
+  count, so a stop between the two writes changes nothing. The command and the menu say that the count starts now.
+- **Any other change** of the limit, the reset or the start never puts the count at 0. It only sets `resets` anew.
+- **A clock that jumps.** A reset keeps the numbers and the start of the period before it. When the time now is before the start
+  of the period, the clock had jumped ahead: the period before comes back, with what was counted since added to it. So nobody keeps a
+  fresh volume after the clock is right again. One period is kept, and a renewal or a first limit drops it. Days and hours of the
+  history that the jump pushed out are lost.
 - **Renewal.** One function starts the count again from now, for `users.renew` (#114). Like a change of the limit, it asks `status 3`
   first, before any lock, so what an open session moved before it is in the old period.
 - With no sample at all (no management interface), a session counts whole in the period in which it ends.
@@ -220,12 +230,17 @@ before that check finds a quota of 0. After the reset the same check lets them i
 `/var/lib/darban/usage/<USER ID>.json`, one file for each user who has used anything, read strictly and written on
 `internal/ledger`, by `internal/usage` only. Not in the user's own file: a write every five minutes would change `version` under a
 caller's `if_version`. From the first version it also holds the bytes of each profile by hour (24) and by day (30), with the node, so
-the history (`usage.server`, `usage.user`) brings no second format. A file is at most 768 KiB.
+the history (`usage.server`, `usage.user`) brings no second format.
 
+- **Size.** At most 768 KiB. The hours and the days are lists of numbers from one start for the whole file, not a time beside each, and
+  one number is at most 2^53, 16 digits. A profile with a name of 128 characters, 8 sessions, 24 hours, 30 days and the period before is then
+  about 1.4 KB, and 500 of them about 690 KiB; with a time beside each number they would be 1.2 MB. A test holds the worst case. Should a file
+  still be too large, the oldest days and then the hours are left out, never the count of the period or the sessions.
 - **Locks.** `usage.lock` is held only to read and write these files. The order is the CA lock, the users' lock, the usage lock.
   OpenVPN is asked before any of them.
 - **A damaged file** is left as it is, and concerns only its user: nothing more is counted, the user's events wait, whoever is on
-  `darban-denied` stays there, and nobody is added. There is no quota for that user. `darban status` names the file.
+  `darban-denied` stays there, and nobody is added. There is no quota for that user. `darban status` names the file and
+  says what to do: put it back from a backup, or delete it, and then this user's count starts at 0.
 - **Backup.** `usage/<USER ID>.json` are members, with their version in `stores.usage`. A restore puts back the usage of
   the users it adds, so a new server goes on from the backup's numbers; a user this server has keeps the usage it has. A rollback
   removes what the restore added.
@@ -247,29 +262,6 @@ the history (`usage.server`, `usage.user`) brings no second format. A file is at
 | The server stops suddenly | What the last check wrote. At most five minutes are lost, also at a reboot that ends the queue before it is read. | nothing |
 
 Each warning is given only while a user has a volume limit.
-
-#### The connection events in Go
-
-Measured in CI, for 253 events, as after a restart of OpenVPN:
-
-| The log of `events.since` | Each event (24.04 / 26.04) | All 253 |
-| --- | ---: | ---: |
-| empty | 17 / 26 ms | 4.3 / 6.6 s |
-| 1 MiB | 58 / 82 ms | 15 / 21 s |
-| 3.6 MiB (it turns at 4) | 148 / 214 ms | 37 / 54 s |
-| not written at all | 10 / 15 ms | 2.6 / 3.7 s |
-
-Each event starts `darban-core` to write one line, and that reads the whole log. A connection that arrives meanwhile waits
-that long for its quota. So this moves first, in a pull request of its own, `perf/events-in-go`:
-
-- **To Go**, two calls for each turn of the job: `events take` claims the queue, reads and checks each entry, sets malformed ones
-  aside, and writes the clients' records; `events done` writes the lines of the log together, with one read and one sync (5 to 9 ms for 253
-  with an empty log, 135 to 200 ms at 3.6 MiB), and deletes the entries or makes them wait.
-- **Stays in Bash:** the locks, the job itself, and ending the links and the kept files, between the two calls and only for a
-  client that has one.
-- The order stays: the record, the links, the log, the deletion. A crash between the last two writes the lines of that turn again,
-  as today for one event: the log is "at least once".
-- The goal is 253 events in under one second with an empty log, and the Scale run shows it.
 
 #### The cost of the five-minute check
 
