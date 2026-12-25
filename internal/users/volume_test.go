@@ -105,8 +105,14 @@ func TestTheVolumeOfAUser(t *testing.T) {
 	}
 	_, err = m.store.ProfileName(root, m.user, "Watch")
 	is(t, "a profile for a user whose volume is used up", err, ErrUsedUp)
-	_, err = m.store.AddProfile(root, m.user, NewProfile{ID: cn(t), Name: "Watch"})
-	is(t, "the same, once its certificate is there", err, ErrUsedUp)
+	// A certificate that was issued before the volume ran out is still given to its user, as for one whose time ended meanwhile, and refused
+	// with the others.
+	if _, err := m.store.AddProfile(root, m.user, NewProfile{ID: cn(t), Name: "Watch"}); err != nil {
+		t.Errorf("a profile whose certificate is there: %v", err)
+	}
+	if l, err := m.store.Limits(Refusals{}); err != nil || len(l.Denied) != 3 {
+		t.Errorf("with that profile: %+v, %v", l, err)
+	}
 	_, err = m.store.Servable(m.one)
 	is(t, "a link for a user whose volume is used up", err, ErrUsedUp)
 	if u, err := m.store.readUser(m.user); err != nil || !counts(u, m.store.now()) {
@@ -124,7 +130,7 @@ func TestTheVolumeOfAUser(t *testing.T) {
 	if _, err := m.store.SetVolume(root, m.user, 900); err != nil {
 		t.Fatal(err)
 	}
-	if l, err := m.store.Limits(Refusals{}); err != nil || len(l.Denied) != 2 {
+	if l, err := m.store.Limits(Refusals{}); err != nil || len(l.Denied) != 3 {
 		t.Errorf("with a smaller volume: %+v, %v", l, err)
 	}
 	if _, err := m.store.SetVolume(root, m.user, 0); err != nil {

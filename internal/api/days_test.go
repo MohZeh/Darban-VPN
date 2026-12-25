@@ -31,7 +31,7 @@ func TestTheLimitsAreChangedThroughDarban(t *testing.T) {
 		{"users.set_start", `,"start":"created"`, "set-start", "created", `,"start":"created","at":5`},
 		{"users.set_start", `,"start":"first"`, "set-start", "first", `,"start":"soon"`},
 		{"users.set_volume", `,"volume":5368709120`, "set-volume", "5368709120", fmt.Sprintf(`,"volume":%d`, uint64(users.MaxVolume)+1)},
-		{"users.set_volume", `,"volume":0`, "set-volume", "0", `,"volume":-1`},
+		{"users.set_volume", `,"volume":0`, "set-volume", "0", `,"volume":18446744073709551615`},
 		{"users.set_reset", `,"reset":"30d"`, "set-reset", "30d", `,"reset":"weekly"`},
 		{"users.set_reset", `,"reset":"never"`, "set-reset", "never", `,"reset":""`},
 	} {
