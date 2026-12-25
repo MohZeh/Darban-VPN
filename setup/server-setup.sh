@@ -93,10 +93,12 @@ check_options() {
     if [[ $PROTO == tcp && -n $PORT ]]; then die '--port is the UDP port. With --proto tcp, give the TCP port with --tcp-port.'; fi
 }
 run_step() {
-    # run_step <text> <function>...: one line on the screen, and the details in the log.
+    # run_step <text> <function>...: one line on the screen, and the details in the log. A function whose failure does
+    # not stop the setup says so in STEP_WARNING, which the screen then shows instead of a done step.
     local name=$1 work
     shift
     STEP=$((STEP + 1))
+    STEP_WARNING=''
     if (( UI_TTY )); then
         printf '%s [%d/%d] %s%s' "$S_INFO" "$STEP" "$STEP_COUNT" "$name" "$S_ELL" || true
     else
@@ -104,7 +106,7 @@ run_step() {
     fi
     for work; do "$work" >>"$SETUP_LOG" 2>&1 </dev/null; done
     if (( UI_TTY )); then printf '\r\e[K' || true; fi
-    ok "[$STEP/$STEP_COUNT] $name"
+    if [[ -n $STEP_WARNING ]]; then warn "[$STEP/$STEP_COUNT] $name: $STEP_WARNING"; else ok "[$STEP/$STEP_COUNT] $name"; fi
 }
 public_address() {
     # This machine sits behind NAT, so only an outside service can say which address the internet sees.
@@ -141,7 +143,12 @@ on_exit() {
     # Back to the terminal, even if a step that was writing to the log called exit.
     exec 1>&3 2>&4
     ui_restore
-    if (( rc != 0 && CHANGES_STARTED )); then
+    if (( rc != 0 && SETUP_DONE )); then
+        # Stopped while certbot was being installed: the server is complete, so there is nothing to undo.
+        say
+        warn 'The setup was stopped while it installed certbot, which only the links use.'
+        say 'OpenVPN is set up and running. To go on, run the same install command again.'
+    elif (( rc != 0 && CHANGES_STARTED )); then
         say
         if [[ -s $SETUP_LOG ]]; then
             say "The last lines of $SETUP_LOG:"
@@ -381,7 +388,7 @@ show_plan() {
     say
     bullet 'Only IPv4 goes through the VPN. A client with its own IPv6 connection still uses it directly for IPv6.'
     bullet 'adds the OpenVPN project apt repository (stable channel) and installs openvpn, easy-rsa, nftables'
-    if links_can_be_trusted; then bullet 'installs certbot, so temporary links can get a trusted certificate from Let'"'"'s Encrypt at once'; fi
+    if [[ -n $CERTBOT_FROM ]]; then bullet 'installs certbot, so temporary links can get a trusted certificate from Let'"'"'s Encrypt at once'; fi
     if in_container; then
         bullet 'this is a container, so it uses the host kernel; no kernel is installed and DCO depends on the host'
     elif (( KERNEL_READY )); then
@@ -467,14 +474,13 @@ install_packages() {
         die "UDP and TCP together need OpenVPN $OPENVPN_BOTH_MIN or newer; this server has $(openvpn_version_text). Use --proto udp or --proto tcp, or install a newer OpenVPN first."
     fi
     [[ -x $EASYRSA_BIN ]] || die "Easy-RSA is not at $EASYRSA_BIN."
-    # Called in a list, so nothing that fails inside it can stop the setup: certbot is only a convenience here.
-    install_certbot_for_links || warn 'certbot was not installed; the first link tries again.'
 }
 links_can_be_trusted() { [[ $HOST != localhost ]] && ! { valid_ipv4 "$HOST" && is_private_ip "$HOST"; }; }
-install_certbot_for_links() {
-    # certbot now, so the first link can get a trusted certificate at once. A failure here is no reason to
-    # stop the VPN: the first link tries again. An IP address needs certbot 5.3 or newer, from the snap.
-    local candidate pkg planned
+plan_certbot() {
+    # Sets CERTBOT_FROM: snap or apt when this setup has a certbot to install, so its step is shown and counted, and
+    # empty when it has not. An IP address needs certbot 5.3 or newer, from the snap.
+    local candidate
+    CERTBOT_FROM=''
     links_can_be_trusted || return 0
     if valid_ipv4 "$HOST"; then
         if [[ -x /snap/bin/certbot ]]; then return 0; fi
@@ -484,23 +490,33 @@ install_certbot_for_links() {
         candidate=${candidate#*:}
         if [[ $candidate =~ ^[0-9.]+ && $(printf '%s\n5.3\n' "${BASH_REMATCH[0]}" | sort -V | head -n 1) == 5.3 ]]; then
             :
-        elif command -v snap >/dev/null; then
-            # Recorded for removal only when this install put it here.
-            timed 'certbot from the snap store' darban_snap_install_certbot "$MARKER" || warn 'Could not install certbot from the snap store; the first link tries again.'
-            return 0
         else
+            if command -v snap >/dev/null; then CERTBOT_FROM=snap; fi
             return 0
         fi
     fi
     if dpkg-query -W -f='${Status}' certbot 2>/dev/null | grep -q 'install ok installed'; then return 0; fi
-    planned=$(apt_run -s --no-install-recommends install certbot | new_packages) || { warn 'apt cannot install certbot; the first link tries again.'; return 0; }
-    if timed 'certbot from apt' apt_run -y -q --no-install-recommends install certbot; then
-        for pkg in $planned; do
-            if [[ $pkg == certbot ]]; then printf 'package certbot\n' >>"$MARKER"; else printf 'dep %s\n' "$pkg" >>"$MARKER"; fi
-        done
-    else
-        warn 'Could not install certbot; the first link tries again.'
+    if apt_run -s --no-install-recommends install certbot >/dev/null 2>&1; then CERTBOT_FROM=apt; fi
+}
+certbot_step() {
+    # certbot now, so the first link can get a trusted certificate at once. OpenVPN already runs, and nothing here
+    # may stop the setup: called in a list, so errexit does not apply inside. The first link tries again.
+    install_certbot_for_links && return 0
+    warn 'certbot was not installed; the first link tries again.'
+    STEP_WARNING='not installed now. The VPN works without it, and the first link tries again.'
+}
+install_certbot_for_links() {
+    local pkg planned
+    if [[ $CERTBOT_FROM == snap ]]; then
+        # Recorded for removal only when this install put it here.
+        timed 'certbot from the snap store' darban_snap_install_certbot "$MARKER" || return 1
+        return 0
     fi
+    planned=$(apt_run -s --no-install-recommends install certbot | new_packages) || return 1
+    timed 'certbot from apt' apt_run -y -q --no-install-recommends install certbot || return 1
+    for pkg in $planned; do
+        if [[ $pkg == certbot ]]; then printf 'package certbot\n' >>"$MARKER"; else printf 'dep %s\n' "$pkg" >>"$MARKER"; fi
+    done
 }
 create_pki() {
     # Nothing renews the server certificate automatically, so it gets a long life under a longer-lived CA.
@@ -698,8 +714,11 @@ RESUME_HOST=''
 RESUME_PORT=''
 RESUME_TCP=''
 CHANGES_STARTED=0
+SETUP_DONE=0
+CERTBOT_FROM=''
 STEP=0
 STEP_COUNT=5
+STEP_WARNING=''
 ARCH=''
 REPO_SUITE=''
 KERNEL_PKG=''
@@ -740,6 +759,8 @@ CHECK_START=$SECONDS
 apt_run -qq update >/dev/null
 CHECK_SECONDS=$((SECONDS - CHECK_START))
 plan_kernel
+plan_certbot
+if [[ -n $CERTBOT_FROM ]]; then STEP_COUNT=6; fi
 if (( ASSUME_YES )); then
     say
     show_plan
@@ -772,12 +793,16 @@ chmod 600 "$SETUP_LOG"
 printf '== apt update while checking this server: started at %s\n== apt update while checking this server: %s s, exit 0\n' "$CHECK_AT" "$CHECK_SECONDS" >>"$SETUP_LOG"
 run_step 'Preparing the system' add_repository
 if [[ -n $KERNEL_INSTALL ]]; then
-    run_step 'Installing OpenVPN and the kernel (a few minutes)' install_packages
+    run_step 'Installing OpenVPN and the kernel (can take a few minutes)' install_packages
 else
     run_step 'Installing OpenVPN' install_packages
 fi
 run_step 'Creating the certificates' create_pki
 run_step 'Configuring the server' configure_server
 run_step 'Starting OpenVPN' start_server
+# The server is complete here. certbot comes after it: the snap store can be slow or blocked, and the VPN does not wait
+# for it. A setup stopped from now on is a finished one, never one to continue or undo.
 printf 'setup_complete\n' >>"$MARKER"
+SETUP_DONE=1
+if [[ -n $CERTBOT_FROM ]]; then run_step 'Installing certbot for trusted links' certbot_step; fi
 finish
