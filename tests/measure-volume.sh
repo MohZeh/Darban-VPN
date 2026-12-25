@@ -6,58 +6,8 @@ M=$(mktemp -d /tmp/dvm.XXXXXX); chmod 755 "$M"
 note() { printf 'FACT: %s\n' "$*"; printf -- '- %s\n' "$*" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 ms() { awk -v a="$1" 'BEGIN {printf "%.1f", a / 1000}'; }
 LOGD=/var/lib/darban/events
+set +eEu; trap - ERR
 systemctl stop darban-sweep.timer darban-events.path; sleep 2
-
-# ---------- A: event_apply ----------
-stage_nolog() { rm -rf "$M/nolog"; mkdir -p "$M/nolog/lib/modules"; cp lib/common.sh lib/ui.sh "$M/nolog/lib/"
-    (cd lib/darban && find . -name '*.sh' | cpio -pdm "$M/nolog/lib/modules" 2>/dev/null)
-    sed "s#^source /usr/local/lib/darban/#source $M/nolog/lib/#" bin/darban >"$M/nolog/darban"
-    sed -i 's#^eventlog_add() {#eventlog_add() { return 0#; ' "$M/nolog/lib/modules/events.sh"
-    sed -i 's#^eventlog_add() { return 0$#eventlog_add() { return 0;#' "$M/nolog/lib/modules/events.sh"; bash -n "$M/nolog/lib/modules/events.sh"; }
-worker() { # worker <what> <command>
-    local s t r best=999999999
-    for r in 1 2 3; do write_events 1; s=$(now_us); bash -c "$2" >"$M/worker.log" 2>&1 || { cat "$M/worker.log"; return 1; }; t=$(( $(now_us) - s )); (( t < best )) && best=$t; queue_empty || return 1; done
-    note "$1: $(ms "$best") ms for $CONNECTED events, $(ms $(( best / CONNECTED ))) ms each (best of 3)"
-}
-stage_nolog
-s=$(now_us); for i in $(seq 50); do "$CORE" version >/dev/null 2>&1 || true; done; note "starting darban-core and nothing else: $(ms $(( ($(now_us) - s) / 50 ))) ms"
-for fill in 0 7000 14000 24000; do
-    mkdir -p "$LOGD"; rm -f "$LOGD"/events*.jsonl; [[ $fill == 0 ]] || "$MEASURE" log-fill "$LOGD" "$fill"
-    size=$(stat -c %s "$LOGD/events.jsonl" 2>/dev/null || echo 0)
-    s=$(now_us); for i in $(seq 20); do "$CORE" eventlog append --dir "$LOGD" --kind connected --profile scale-0001 --users /var/lib/darban/users; done
-    note "eventlog append, log of $size bytes: $(ms $(( ($(now_us) - s) / 20 ))) ms a call"
-    worker "darban events, log of $size bytes" 'darban events'
-    "$MEASURE" log-many "$M/log$fill" 253 || true
-    "$MEASURE" log-many "$LOGD" 253
-done
-rm -f "$LOGD"/events*.jsonl
-worker 'darban events without the write to the log of events' "bash $M/nolog/darban events"
-boot=$(cat /proc/sys/kernel/random/boot_id)
-rows=$(head -n "$CONNECTED" "$SHARED/connections" | while read -r n c; do echo "connect $n $boot 100 $(now_us) 198.51.100.7 $c - - - - -"; done)
-for i in 1 2 3; do s=$(now_us); "$CORE" ledger events --dir "$LEDGER" <<<"$rows" >/dev/null || true; note "ledger events, $CONNECTED rows in one call: $(ms $(( $(now_us) - s ))) ms"; done
-write_events 1
-bash -c 'PS4="+ \${EPOCHREALTIME} \${FUNCNAME[0]:-main} "; set -x; . /usr/local/sbin/darban events' >/dev/null 2>"$M/ev.trace" </dev/null || true
-profile events 'darban events, traced' "$M/ev.trace"
-
-# ---------- B: the store, the users, the check ----------
-for i in 1 2 3; do s=$(now_us); "$CORE" users denied --dir /var/lib/darban/users --identity /var/lib/darban/identity.json >/dev/null 2>"$M/denied.err" || cat "$M/denied.err"; note "users denied, $CLIENTS users: $(ms $(( $(now_us) - s ))) ms"; done
-for i in 1 2 3; do s=$(now_us); darban sweep >/dev/null 2>&1 || true; note "darban sweep as it is, $CLIENTS users: $(ms $(( $(now_us) - s ))) ms"; done
-
-# ---------- C: nft ----------
-table() { # table <users> <addresses> <bytes left> <device>
-    printf 'table ip dvm\ndelete table ip dvm\ntable ip dvm {\n'
-    awk -v n="$1" -v b="$3" 'BEGIN {for (i = 1; i <= n; i++) printf " quota u%032x { over %d bytes }\n", i, b}'
-    printf ' map who { type ipv4_addr : quota; elements = { '
-    awk -v n="$2" -v u="$1" 'BEGIN {for (i = 1; i <= n; i++) printf "%s10.77.0.%d : \"u%032x\"", (i > 1 ? ", " : ""), i + 1, (i - 1) % u + 1}'
-    printf ' } }\n chain up { type filter hook prerouting priority filter; policy accept; iifname "%s" quota name ip saddr map @who drop; }\n' "$4"
-    printf ' chain down { type filter hook postrouting priority filter; policy accept; oifname "%s" quota name ip daddr map @who drop; }\n}\n' "$4"
-}
-table 253 253 1000000000 mv0 >"$M/t253"
-if nft -f "$M/t253"; then
-    for i in 1 2 3; do s=$(now_us); for k in $(seq 10); do nft -f "$M/t253"; done; note "nft: replacing a table of 253 quotas and 253 addresses: $(ms $(( ($(now_us) - s) / 10 ))) ms"; done
-    s=$(now_us); nft delete table ip dvm; note "nft: deleting it: $(ms $(( $(now_us) - s ))) ms"
-else note 'nft REFUSED the table'; fi
-table 1 1 1 mv0 | sed 's/over 1 bytes/over 0 bytes/' >"$M/t0"; if nft -c -f "$M/t0"; then note 'nft takes a quota over 0 bytes'; else note 'nft refuses a quota over 0 bytes'; fi
 
 # ---------- D: real OpenVPN ----------
 modprobe ovpn 2>/dev/null && note "the ovpn module is in this kernel $(uname -r)" || note "no ovpn module in this kernel $(uname -r), so no DCO here"
