@@ -16,6 +16,7 @@ import (
 
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/programs"
+	"github.com/MohZeh/Darban-VPN/internal/usage"
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
@@ -24,12 +25,14 @@ const Usage = `
 darban-core backup COMMAND [options]: the archives of the CA (lib/darban/backup.sh, lib/darban/restore.sh).
   pack --out TAR --inner JSON --pki DIR --server DIR --config DIR --ledger DIR --host NAME --version V
        --server-id FILE --backups DIR [--identity FILE] [--programs FILE] [--users DIR]
+       [--usage DIR]
            writes the archive of the closed list and its inner manifest; prints content=<hash> and the facts the
            outer manifest needs. --server-id is this server's ID, made once when it is not there; --backups is the
            folder of the backups, whose manifests give the next sequence number; --identity is the identity
            directory, in the backup when it is there; --programs is the store of the programs, programs.json, in the
            backup when it is there (it holds the hashes of their keys, never a key); --users is the users' folder:
-           each user's file and the plans, in the backup when they are there.
+           each user's file and the plans, in the backup when they are there; --usage is the folder of what they have used: each
+           user's file, in the backup when it is there and can be read.
   outer --inner JSON --archive FILE --encryption recipient|passphrase [--recipient KEY]
            prints the manifest kept beside an encrypted archive; --recipient is the public key it is locked with, whose
            fingerprint goes in the manifest
@@ -88,6 +91,8 @@ func maxSize(k kind) int64 {
 		return users.MaxRecord
 	case kindPlans:
 		return users.MaxPlansFile
+	case kindUsage:
+		return usage.MaxFile
 	}
 	return MaxFile
 }
@@ -147,6 +152,7 @@ const (
 	kindPrograms       // the programs: JSON, read as internal/programs reads it
 	kindUser           // a user and their profiles: JSON, read as internal/users reads it
 	kindPlans          // the plans: JSON, read as internal/users reads them
+	kindUsage          // what a user has used: JSON, read as internal/usage reads it
 )
 
 type entry struct {
@@ -185,6 +191,7 @@ var closed = func() []entry {
 		{`clients/` + name, kindRecord},
 		{`users/[0-9a-f]{32}\.json`, kindUser},
 		{`users/plans\.json`, kindPlans},
+		{`usage/[0-9a-f]{32}\.json`, kindUsage},
 	}
 	out := make([]entry, len(list))
 	for i, e := range list {
@@ -195,7 +202,7 @@ var closed = func() []entry {
 
 // dirs are the folders an archive may name.
 var dirs = map[string]bool{"pki": true, "pki/private": true, "pki/issued": true, "pki/reqs": true, "server": true,
-	"darban": true, "clients": true, "users": true}
+	"darban": true, "clients": true, "users": true, "usage": true}
 
 // required are the members without which a backup restores no server.
 var required = []string{"pki/ca.crt", "pki/private/ca.key", "pki/index.txt", "server/server.conf", "server/server.crt",
@@ -264,6 +271,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		opt["identity"] = flags.String("identity", "", "")
 		opt["programs"] = flags.String("programs", "", "")
 		opt["users"] = flags.String("users", "", "")
+		opt["usage"] = flags.String("usage", "", "")
 	case "outer":
 		str("inner", "archive", "encryption")
 		opt["recipient"] = flags.String("recipient", "", "")
@@ -286,7 +294,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return errUsage
 	}
 	for n, v := range opt {
-		if *v == "" && n != "made" && n != "identity" && n != "programs" && n != "users" && n != "recipient" {
+		if *v == "" && n != "made" && n != "identity" && n != "programs" && n != "users" && n != "usage" && n != "recipient" {
 			return errUsage
 		}
 	}
@@ -296,7 +304,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return Pack(PackOptions{Out: o("out"), Inner: o("inner"), PKI: o("pki"), Server: o("server"),
 			Config: o("config"), Ledger: o("ledger"), Host: o("host"), Version: o("version"),
 			ServerIDFile: o("server-id"), Backups: o("backups"), Identity: o("identity"), Programs: o("programs"),
-			Users: o("users")}, stdout)
+			Users: o("users"), Usage: o("usage")}, stdout)
 	case "outer":
 		if o("encryption") != "recipient" && o("encryption") != "passphrase" {
 			return errUsage

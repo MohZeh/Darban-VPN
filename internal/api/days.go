@@ -10,13 +10,15 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
-// users.set_duration and users.set_start (G21): darban user set-days|set-start, under the CA lock, for the caller. A
-// change of the days is more than a write: whoever has time again may connect at once, and whoever has none left is
-// refused at connect, their sessions end and their links go, as for a suspension. A step after the change that failed is
+// users.set_duration, users.set_start, users.set_volume and users.set_reset (G21): darban user set-days|set-start|set-volume|
+// set-reset, under the CA lock, for the caller. A change of a limit is more than a write: whoever has time and volume again may
+// connect at once, and whoever has none left is refused at connect, their sessions end and their links go, as for a suspension. A step after the change that failed is
 // partial. if_version is checked by darban-core under the lock of the users.
 func init() {
 	handlers["users.set_duration"] = usersSetDuration
 	handlers["users.set_start"] = usersSetStart
+	handlers["users.set_volume"] = usersSetVolume
+	handlers["users.set_reset"] = usersSetReset
 }
 
 func usersSetDuration(s *Service, c *Call) (Outcome, error) {
@@ -24,7 +26,7 @@ func usersSetDuration(s *Service, c *Call) (Outcome, error) {
 	if p.Duration < 0 || p.Duration > users.MaxDays {
 		return Outcome{Target: p.User}, fmt.Errorf("%w: a duration is 0 to %d days", identity.ErrInvalid, users.MaxDays)
 	}
-	return usersDays(s, c, p.UserRef, "set-days", strconv.Itoa(p.Duration))
+	return usersLimit(s, c, p.UserRef, "set-days", strconv.Itoa(p.Duration))
 }
 
 func usersSetStart(s *Service, c *Call) (Outcome, error) {
@@ -41,11 +43,27 @@ func usersSetStart(s *Service, c *Call) (Outcome, error) {
 	case p.At != 0:
 		return Outcome{Target: p.User}, fmt.Errorf("%w: a time goes only with a start at it", identity.ErrInvalid)
 	}
-	return usersDays(s, c, p.UserRef, "set-start", start)
+	return usersLimit(s, c, p.UserRef, "set-start", start)
 }
 
-// usersDays runs darban user cmd with one value, on a user the caller reaches.
-func usersDays(s *Service, c *Call, ref v1.UserRef, cmd, value string) (Outcome, error) {
+func usersSetVolume(s *Service, c *Call) (Outcome, error) {
+	p := c.Params.(*v1.UsersSetVolumeParams)
+	if p.Volume > users.MaxVolume {
+		return Outcome{Target: p.User}, fmt.Errorf("%w: a volume is at most %d bytes", identity.ErrInvalid, uint64(users.MaxVolume))
+	}
+	return usersLimit(s, c, p.UserRef, "set-volume", strconv.FormatUint(p.Volume, 10))
+}
+
+func usersSetReset(s *Service, c *Call) (Outcome, error) {
+	p := c.Params.(*v1.UsersSetResetParams)
+	if p.Reset != users.ResetNever && p.Reset != users.Reset30 {
+		return Outcome{Target: p.User}, fmt.Errorf("%w: reset is %s or %s", identity.ErrInvalid, users.ResetNever, users.Reset30)
+	}
+	return usersLimit(s, c, p.UserRef, "set-reset", p.Reset)
+}
+
+// usersLimit runs darban user cmd with one value, on a user the caller reaches.
+func usersLimit(s *Service, c *Call, ref v1.UserRef, cmd, value string) (Outcome, error) {
 	h, err := s.toChange()
 	if err != nil {
 		return Outcome{}, err
@@ -73,11 +91,11 @@ func usersDays(s *Service, c *Call, ref v1.UserRef, cmd, value string) (Outcome,
 	return Outcome{Result: now, Partial: partial, Target: u.ID}, nil
 }
 
-// withOpenSession adds to partial that a connection of a user whose time is up could not be ended, when records say so.
+// withOpenSession adds to partial that a connection of a user whose time is up, or whose volume is used up, could not be ended, when records say so.
 func withOpenSession(partial []v1.Partial, records []clijson.Record, user string) []v1.Partial {
 	if one(records, "open_session") == nil {
 		return partial
 	}
-	return append(partial, v1.Partial{What: partSession, ID: user, Detail: "the user's time is up, and they cannot connect " +
-		"again, but a connection they have open could not be ended, and may last until OpenVPN restarts"})
+	return append(partial, v1.Partial{What: partSession, ID: user, Detail: "the user's time is up or their volume is used up, and they " +
+		"cannot connect again, but a connection they have open could not be ended, and may last until OpenVPN restarts"})
 }

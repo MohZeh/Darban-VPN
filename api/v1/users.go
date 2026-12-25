@@ -48,8 +48,17 @@ type User struct {
 	// Time is the state of the duration, left out when there is none: TimeWaiting, TimeRunning or TimeEnded. Ends is when
 	// it ends, or ended, in seconds since the epoch, once it has started. From then on every profile of the user is
 	// refused, and no link and no file is handed out; nothing is revoked. Status does not say it.
-	Time     string    `json:"time,omitempty"`
-	Ends     int64     `json:"ends,omitempty"`
+	Time string `json:"time,omitempty"`
+	Ends int64  `json:"ends,omitempty"`
+	// Used are the bytes the user has moved in this period, download and upload of all their profiles together, as the engine
+	// counts them. They are at most five minutes behind for an open session, and null when the record of the usage cannot be read.
+	// Left is what the volume limit leaves, left out without a limit. UsedUp: nothing is left, and from then on every profile
+	// of the user is refused, as when Time is TimeEnded; Status does not say it. Resets is when the period ends and Used is 0
+	// again, in seconds since the epoch, left out when Reset is never.
+	Used     *uint64   `json:"used"`
+	Left     *uint64   `json:"left,omitempty"`
+	UsedUp   bool      `json:"used_up,omitempty"`
+	Resets   int64     `json:"resets,omitempty"`
 	Program  string    `json:"program,omitempty"`
 	Profiles []Profile `json:"profiles"`
 }

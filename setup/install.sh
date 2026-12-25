@@ -128,6 +128,7 @@ darban_place_file 700 bin/darban-crl-maintain /usr/local/sbin/darban-crl-maintai
 darban_place_file 700 bin/darban /usr/local/sbin/darban entry "$GEN"
 # This version is in place, so the data is of its format from now on: Restore previous version refuses a version that
 # reads less (B4-01). Never lowered, and written under the lock, before anything runs that could write in the new format.
+OLD_DATA_FORMAT=$(darban_data_format)
 darban_data_format_mark || { echo 'INSTALL INCOMPLETE: could not write the data format of this server. Run the same command again.' >&2; exit 1; }
 # The lists of blocked destinations are made by darban-core now, and so are the link service and the backups of the
 # CA: the scripts that did that in an older version go.
@@ -273,4 +274,7 @@ else
     echo 'NOTE: the queue of connection events did not start, so they stay off. See: systemctl status darban-events-setup.service' >&2
 fi
 printf '%s\n' "$VERSION" > "$LIB/.installed"
+if (( UPDATING && OLD_DATA_FORMAT < 7 )); then
+    echo 'NEW: what each user downloads and uploads is counted from now on, from 0: nothing from before this update is counted. A volume limit a user already has acts from now on: once it is used up, OpenVPN refuses the user. To see it: sudo darban, menu 2.'
+fi
 printf 'Darban OVPN v%s is installed. To open it: sudo darban\n' "$VERSION"

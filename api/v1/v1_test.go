@@ -345,6 +345,7 @@ func TestTheRefusalsOfTheCoreAreInTheTable(t *testing.T) {
 		"internal/users.ErrNoStore":              users.ErrNoStore,
 		"internal/users.ErrNotServable":          users.ErrNotServable,
 		"internal/users.ErrEnded":                users.ErrEnded,
+		"internal/users.ErrUsedUp":               users.ErrUsedUp,
 		"internal/users.ErrReferenceUsed":        users.ErrReferenceUsed,
 		"internal/users.ErrUserLimit":            users.ErrUserLimit,
 		"internal/users.ErrUnread":               users.ErrUnread,

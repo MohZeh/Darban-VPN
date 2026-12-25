@@ -142,7 +142,7 @@ backup_pack() {
     if ! facts=$("$DARBAN_CORE" backup pack --out "$dir/archive.tar" --inner "$dir/inner.json" --pki "$DARBAN_PKI" \
         --server "$DARBAN_SERVER_DIR" --config "$CONFIG_DIR" --ledger "$LEDGER_DIR" --host "$(backup_host)" --version "$DARBAN_VERSION" \
         --server-id "$SERVER_ID_FILE" --backups "$PKI_BACKUP_DIR" --identity "$IDENTITY_FILE" \
-        --programs "$(programs_file)" --users "$USERS_DIR" 2>&1); then
+        --programs "$(programs_file)" --users "$USERS_DIR" --usage "$USAGE_DIR" 2>&1); then
         rm -rf -- "$dir"; BACKUP_WHY=${facts##*REFUSED: }; return 1
     fi
     content=$(sed -n 's/^content=//p' <<<"$facts")

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 
@@ -37,7 +38,9 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
   list [--search TEXT] [--status active|suspended] [--program ID] [--page N] [--per-page N] [--shares DIR]
            prints "user ID STATUS PROFILES NAME" for each user of the page, and after it "program USER PROGRAM" when the
            user belongs to a service, also one that was removed, and "time USER waiting|running|ended ENDS" when the user
-           has a duration, ENDS being "-" while it waits for the first connection; then "page N PAGES TOTAL", then
+           has a duration, ENDS being "-" while it waits for the first connection, and "usage USER USED LEFT STATE RESETS" when it
+           has a volume limit: the bytes used and left, STATE open, used_up or unread (its usage cannot be read, and both
+           are "-"), and when the count starts again, "-" for never; then "page N PAGES TOTAL", then
            "damaged ID" for each user whose file cannot be read; TEXT is a user's ID, part of a name, a profile's
            ID, or the ID of a share of the files kept in DIR
   active --program ID
@@ -45,7 +48,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            user's file cannot be read, since nobody can tell then
   get --id USER
            prints "user ID STATUS PLAN VOLUME RESET DURATION START STARTED VERSION NAME", then
-           "program USER PROGRAM" and "time USER STATE ENDS" as list does, then
+           "program USER PROGRAM", "time USER STATE ENDS" and "usage USER USED LEFT STATE RESETS" as list does, the last also
+           without a volume limit (LEFT is "-" then), then
            "profile ID STATUS CA_ID NAME" for each profile that is not removed
   create --name NAME [--plan PLAN] [--bytes N] [--days N] [--reset R] [--start S] [--profile CN --ledger DIR]
          [--profile-name NAME] [--caller CALLER] [--reference TEXT [--digest HEX]]
@@ -56,7 +60,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            and makes nothing, and with other values, or by another request, it is refused. HEX is the digest of the
            whole request, for the machine interface, which adds the further profiles with commands of their own
   rename --id USER --name NAME
-  set-volume --id USER --bytes N             0 is no limit
+  set-volume --id USER --bytes N [--caller CALLER] [--if-version N]
+                                             0 is no limit
   set-duration --id USER --days N [--caller CALLER] [--if-version N]
                                              0 is no limit
   create-check --name NAME [the options of create but --profile and --ledger]
@@ -76,8 +81,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            issued for it, as many as it gives, with the names addon-check gave; prints "user ID VERSION", "limit volume
            BYTES" and "limit duration DAYS"
   set-start --id USER --start first|created|EPOCH [--caller CALLER] [--if-version N]
-           with --if-version both refuse a user who is not at that version
-  set-reset --id USER --reset never|30d
+  set-reset --id USER --reset never|30d [--caller CALLER] [--if-version N]
+           with --if-version each of the four refuses a user who is not at that version
   assign --id USER [--program ID]
            gives the user to the service ID, or without one to the server; prints "user ID VERSION"
   profile-name --id USER [--name NAME] [--caller CALLER]
@@ -90,12 +95,21 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
   suspend --id USER, resume --id USER
            each prints "user ID VERSION"; a user's change of status is the same again, and changes nothing
   denied [--list FILE] [--pki DIR]
-           one "denied CN" for each active profile of a user who is suspended or whose time is up: what the connection
-           script refuses, and with --pki also for each profile that was revoked or removed and that the CA's database
+           one "denied CN" for each active profile of a user who is suspended, whose time is up or whose volume is used up:
+           what the connection script refuses, and with --pki also for each profile that was revoked or removed and that the CA's database
            does not have, unless it is another CA's; then "ended USER ENDS" and "over CN USER" for each user whose time is up and each of their
            active profiles, "waiting CN" for each active profile of a user whose days wait for the first connection, and
            "limited N", how many users have a duration, and "damaged USER" for each user whose file cannot be read. With
-           --list, the names FILE refuses now and no user who can be read holds stay denied while there is such a user
+           --list, the names FILE refuses now and no user who can be read holds stay denied while there is such a user.
+           "used_up USER VOLUME" and "full CN USER" are the same as ended and over, for each user whose volume is used up,
+           "metered N" is how many have a volume limit, and "unread USER" is one of them whose usage cannot be read: what FILE
+           refuses of theirs stays denied
+  count
+           reads what the sessions moved on standard input, a line "open|ended CN START RECEIVED SENT" each: a connection that
+           OpenVPN lists now, or one that its event says ended, with its start in seconds since 1970 and its bytes. Adds to the
+           usage of the users what is above the numbers it knows of each session. A line of an end with "-" has nothing to
+           count. Prints "later N WHY" for a line, counted from 1, that could not be counted now, and "odd N WHY" for the end of
+           a session that cannot be true, which is never counted
   connected --uptime CS
            reads the connections OpenVPN accepted on standard input, a line "CN CS US" each: the hundredths of a second
            since boot, and the wall clock in microseconds; or "CN" alone for a profile that is connected now. CS is the
@@ -141,7 +155,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func refusal(err error) bool {
 	for _, e := range []error{identity.ErrForbidden, identity.ErrNotFound, identity.ErrInvalid, identity.ErrNotBuilt,
-		identity.ErrConflict, identity.ErrUnknownVerb, identity.ErrProgramRefused, identity.ErrProgramNotAllowed, ErrInUse, ErrNoStore, ErrNotServable, ErrEnded,
+		identity.ErrConflict, identity.ErrUnknownVerb, identity.ErrProgramRefused, identity.ErrProgramNotAllowed, ErrInUse, ErrNoStore, ErrNotServable, ErrEnded, ErrUsedUp,
 		ErrUserLimit, ErrReferenceUsed, ErrUnread} {
 		if errors.Is(err, e) {
 			return true
@@ -167,10 +181,10 @@ var commands = map[string][2][]string{
 	"add-days":       {{"id", "days"}, {"caller", "reference"}},
 	"assign":         {{"id"}, {"program"}},
 	"rename":         {{"id", "name"}, nil},
-	"set-volume":     {{"id", "bytes"}, nil},
+	"set-volume":     {{"id", "bytes"}, {"caller", "if-version"}},
 	"set-duration":   {{"id", "days"}, {"caller", "if-version"}},
 	"set-start":      {{"id", "start"}, {"caller", "if-version"}},
-	"set-reset":      {{"id", "reset"}, nil},
+	"set-reset":      {{"id", "reset"}, {"caller", "if-version"}},
 	"profile-name":   {{"id"}, {"name", "caller"}},
 	"profile-add":    {{"id", "profile", "ledger"}, {"name", "caller"}},
 	"profile-rename": {{"profile", "name"}, {"id"}},
@@ -181,6 +195,7 @@ var commands = map[string][2][]string{
 	"resume":         {{"id"}, nil},
 	"denied":         {nil, {"list", "pki"}},
 	"connected":      {{"uptime"}, nil},
+	"count":          {nil, nil},
 	"plan-list":      {nil, nil},
 	"plan-get":       {{"plan"}, nil},
 	"plan-create":    {{"name", "kind"}, {"bytes", "days", "reset", "start", "profiles"}},
@@ -270,6 +285,26 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			w.Write("time", u.ID, state, ends)
 		}
 	}
+	// What the user has used, for a person to read.
+	used := func(u UserView) {
+		show := func(n *uint64) string {
+			if n == nil {
+				return "-"
+			}
+			return strconv.FormatUint(*n, 10)
+		}
+		state, resets := "open", "-"
+		switch {
+		case u.Used == nil:
+			state = "unread"
+		case u.UsedUp:
+			state = "used_up"
+		}
+		if u.Resets > 0 {
+			resets = strconv.FormatInt(u.Resets, 10)
+		}
+		w.Write("usage", u.ID, show(u.Used), show(u.Left), state, resets)
+	}
 	unlisted := func(all []Unlisted) {
 		for _, p := range all {
 			kind := "unsure"
@@ -356,6 +391,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			w.Write("user", u.ID, u.Status, strconv.Itoa(len(u.Profiles)), u.Name)
 			belongs(u)
 			days(u)
+			if u.Volume > 0 {
+				used(u)
+			}
 		}
 		w.Write("page", strconv.Itoa(page.Page), strconv.Itoa(page.Pages), strconv.Itoa(page.Total))
 		for _, id := range page.Damaged {
@@ -380,6 +418,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			strconv.Itoa(u.Duration), u.Start, strconv.FormatInt(u.Started, 10), strconv.FormatUint(u.Version, 10), u.Name)
 		belongs(u)
 		days(u)
+		used(u)
 		for _, p := range u.Profiles {
 			w.Write("profile", p.ID, p.Status, dash(p.CAID()), p.Name)
 		}
@@ -435,7 +474,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if bytes, err = strconv.ParseUint(o("bytes"), 10, 64); err != nil {
 			return fmt.Errorf("%w: not a number of bytes: %q", identity.ErrInvalid, o("bytes"))
 		}
-		err = changedUser(store.SetVolume(root, o("id"), bytes))
+		err = changedUser(store.SetVolume(by, o("id"), bytes))
 	case "add-volume":
 		var bytes uint64
 		if bytes, err = strconv.ParseUint(o("bytes"), 10, 64); err != nil {
@@ -510,7 +549,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		err = changedUser(store.SetStart(by, o("id"), start, at))
 	case "set-reset":
-		err = changedUser(store.SetReset(root, o("id"), o("reset")))
+		err = changedUser(store.SetReset(by, o("id"), o("reset")))
 	case "assign":
 		err = changedUser(store.Assign(root, o("id"), o("program")))
 	case "profile-name":
@@ -568,6 +607,39 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		for _, id := range l.Damaged {
 			w.Write("damaged", id)
+		}
+		for _, u := range l.Full {
+			w.Write("used_up", u.ID, strconv.FormatUint(u.Volume, 10))
+			for _, cn := range u.Profiles {
+				w.Write("full", cn, u.ID)
+			}
+		}
+		if l.Metered > 0 {
+			w.Write("metered", strconv.Itoa(l.Metered))
+		}
+		for _, id := range l.Unread {
+			w.Write("unread", id)
+		}
+	case "count":
+		boot, readErr := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		if readErr != nil {
+			return readErr
+		}
+		seen, lines, readErr := readTraffic(stdin)
+		if readErr != nil {
+			return readErr
+		}
+		counted, countErr := store.Count(strings.TrimSpace(string(boot)), seen)
+		if countErr != nil {
+			return countErr
+		}
+		for i, c := range counted {
+			switch {
+			case c.Later != "":
+				w.Write("later", strconv.Itoa(lines[i]), c.Later)
+			case c.Odd != "":
+				w.Write("odd", strconv.Itoa(lines[i]), c.Odd)
+			}
 		}
 	case "connected":
 		up, convErr := strconv.ParseInt(o("uptime"), 10, 64)
@@ -658,6 +730,36 @@ func readSeen(r io.Reader) ([]Seen, error) {
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// readTraffic reads the lines of count, strictly, and gives with each its number. The end of a session without a start or
+// without bytes says nothing that could be counted, and neither does a number that is too large to be one.
+func readTraffic(r io.Reader) (seen []Traffic, lines []int, err error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxSeen+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(data) > maxSeen {
+		return nil, nil, errors.New("too many sessions at once")
+	}
+	for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, " ")
+		if len(f) != 5 || f[0] != "open" && f[0] != "ended" || !ledger.ValidID(f[1]) {
+			return nil, nil, fmt.Errorf("%w: not what a session moved", identity.ErrInvalid)
+		}
+		start, startErr := strconv.ParseInt(f[2], 10, 64)
+		received, receivedErr := strconv.ParseUint(f[3], 10, 62)
+		sent, sentErr := strconv.ParseUint(f[4], 10, 62)
+		if startErr != nil || receivedErr != nil || sentErr != nil || start < 1 {
+			continue
+		}
+		seen = append(seen, Traffic{Profile: f[1], Start: start, Bytes: received + sent, Open: f[0] == "open"})
+		lines = append(lines, i+1)
+	}
+	return seen, lines, nil
 }
 
 // newProfile is the profile of a certificate the engine has issued already: the CA comes from the client's record,

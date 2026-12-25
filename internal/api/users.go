@@ -119,26 +119,6 @@ func usersRename(s *Service, c *Call) (Outcome, error) {
 	return h.userOutcome(c, p.User, u, err)
 }
 
-func usersSetVolume(s *Service, c *Call) (Outcome, error) {
-	h, err := s.toChange()
-	if err != nil {
-		return Outcome{}, err
-	}
-	p := c.Params.(*v1.UsersSetVolumeParams)
-	u, err := h.Users.At(p.IfVersion).SetVolume(c.Request, p.User, p.Volume)
-	return h.userOutcome(c, p.User, u, err)
-}
-
-func usersSetReset(s *Service, c *Call) (Outcome, error) {
-	h, err := s.toChange()
-	if err != nil {
-		return Outcome{}, err
-	}
-	p := c.Params.(*v1.UsersSetResetParams)
-	u, err := h.Users.At(p.IfVersion).SetReset(c.Request, p.User, p.Reset)
-	return h.userOutcome(c, p.User, u, err)
-}
-
 // profilesRename is the verb profiles.rename. The store finds a profile by its ID alone when no user is named; here the
 // user is always named, as for every verb of a profile.
 func profilesRename(s *Service, c *Call) (Outcome, error) {

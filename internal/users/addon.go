@@ -44,8 +44,8 @@ func (s *Store) addon(u *User, plan string) (*Plan, error) {
 		if u.Status != Active {
 			return nil, fmt.Errorf("%w: the user is %s, so no profile is added", ErrNotServable, u.Status)
 		}
-		// After the add-on's own days: with them the user may have time again.
-		if err := u.notEnded(s.now()); err != nil {
+		// After the add-on's own days and bytes: with them the user may connect again.
+		if err := s.mayAdd(u); err != nil {
 			return nil, err
 		}
 		if len(u.Profiles)+p.Profiles > MaxProfiles {
@@ -121,7 +121,7 @@ func (s *Store) Addon(req identity.Request, user, plan string, profiles []NewPro
 				return err
 			}
 		}
-		out = u.view()
+		out = s.view(u)
 		return nil
 	})
 	return out, err

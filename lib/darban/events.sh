@@ -8,8 +8,9 @@
 # each entry to work/ under a name of its own, checks it there, where the script's user cannot reach it, applies it
 # and deletes it. A malformed entry goes to bad/ with its reason; one that cannot be applied now stays for a later
 # run. darban-core queue reads and changes the queue (internal/queue). "darban sweep", every five minutes, takes what is left, ends expired links, and ends the links of a client
-# that is connected although no event said so. Both record the first connection of a user whose days wait for it, and the
-# five-minute check refuses and disconnects a user whose time is up. A connection may end with the identity of the share its profile
+# that is connected although no event said so. Both record the first connection of a user whose days wait for it, and count what
+# the sessions moved: the event has the last numbers of one that ended, and the five-minute check asks for those of the open ones.
+# The check refuses and disconnects a user whose time is up or whose volume is used up. A connection may end with the identity of the share its profile
 # came from, when the profile carries one. The lines of server.conf that run the script, and the user it runs as,
 # are the engine's: lib/darban/engine.sh.
 events_units_installed() { [[ -e $UNIT_DIR/darban-events.path ]]; }
@@ -183,8 +184,8 @@ events_take() {
     # that one copy, so a change to the file afterwards, through a descriptor its writer kept open, changes nothing.
     # This run stops at EVENT_MAX entries or its deadline; what is left waits for the next run. 1 when the queue
     # cannot be read: nothing was lost.
-    local out kind name look fields seen='' input='' said='' why n ended=0 busy=0 SR_LISTED=0
-    local -a names=() entries=() event=() LEDGER_WHY=()
+    local out kind name look fields seen='' input='' said='' moved='' why n ended=0 busy=0 SR_LISTED=0
+    local -a names=() entries=() event=() counted=() uncounted=() LEDGER_WHY=() USAGE_LATER=()
     local -A SR_LIST=() SHARED=()
     out=$("$DARBAN_CORE" queue take --dir "$EVENT_DIR" --run "$EVENT_RUN" --claim "$(( EVENT_MAX - EVENT_TAKEN ))" --limit "$(( EVENT_MAX - EVENT_DONE ))") || return 1
     while IFS=$'\t' read -r kind name look fields; do
@@ -198,11 +199,21 @@ events_take() {
                 # after that is not: the owner may have set the start anew meanwhile.
                 # shellcheck disable=SC2206 # no field has a space or a glob character
                 event=($fields)
-                if [[ ${event[0]} == connect && $look == first ]]; then seen+="${event[1]} ${event[3]} ${event[4]}"$'\n'; fi ;;
+                if [[ ${event[0]} == connect && $look == first ]]; then seen+="${event[1]} ${event[3]} ${event[4]}"$'\n'; fi
+                if [[ ${event[0]} == disconnect ]]; then
+                    counted+=("${#names[@]}") moved+="ended ${event[1]} ${event[10]} ${event[7]} ${event[8]}"$'\n'
+                fi ;;
         esac
     done <<<"$out"
     (( ${#names[@]} > 0 )) || return 0
     if [[ -n $seen ]]; then users_connected "${seen%$'\n'}"; fi
+    # What the sessions moved, before anything else of their ends: an event whose usage could not be written waits. One that is
+    # applied again after that counts nothing more.
+    usage_count "${moved%$'\n'}" || true
+    for (( n = 0; n < ${#counted[@]}; n++ )); do
+        why=${USAGE_LATER[0]:-${USAGE_LATER[n + 1]:-}}
+        if [[ -n $why ]]; then uncounted[counted[n]]="its usage: $why"; fi
+    done
     # The records of when each client was seen first, all in one call, under the lock. Then the links and kept files the
     # connections end, for a client that has one, in turns of at most 50 under the lock. The kept files' records are
     # read once for the turn: one that changed since is read again (share_record_read).
@@ -219,6 +230,7 @@ events_take() {
         # shellcheck disable=SC2206 # as above
         event=(${entries[n - 1]})
         if (( busy )); then why='the CA lock was busy'
+        elif [[ -n ${uncounted[n]:-} ]]; then why=${uncounted[n]}
         elif [[ -z ${LEDGER_WHY[n]+set} ]]; then why='the client record could not be written'
         elif [[ -n ${LEDGER_WHY[n]} ]]; then why=${LEDGER_WHY[n]}
         elif [[ ${event[0]} == connect ]] && { (( ! SR_LISTED )) || [[ -n ${SHARED[${event[1]}]:-} ]]; }; then
@@ -395,11 +407,11 @@ profile_refused() {
     local out
     [[ -d $USERS_DIR ]] || return 1
     out=$(users_core servable --profile "$1" 2>&1) && return 1
-    [[ $out == 'REFUSED: not_servable: '* || $out == 'REFUSED: user_expired: '* ]]
+    [[ $out == 'REFUSED: not_servable: '* || $out == 'REFUSED: user_expired: '* || $out == 'REFUSED: volume_used_up: '* ]]
 }
 sweep_unservable() {
-    # The links and the files kept on the server of a profile whose user is suspended or past their time, or that is no
-    # longer active (H4), under the CA lock. The link service never reads the users, so this is what ends them.
+    # The links and the files kept on the server of a profile whose user is suspended, past their time or past their
+    # volume, or that is no longer active (H4), under the CA lock. The link service never reads the users, so this is what ends them.
     local meta file name
     for meta in "$LINK_DIR"/*.meta; do
         [[ -e $meta ]] || continue
@@ -416,7 +428,7 @@ sweep_unservable() {
     done
 }
 limits_connected() {
-    # limits_connected <denied|over|waiting> <what darban-core users denied said> <rows of engine_sessions>: the profiles of that
+    # limits_connected <denied|over|full|waiting> <what darban-core users denied said> <rows of engine_sessions>: the profiles of that
     # kind that are connected, one a line.
     awk -F '\t' -v k="$1" 'NR == FNR {if ($1 == k) want[$2] = 1; next} ($1 in want) && !said[$1]++ {print $1}' <(printf '%s\n' "$2") <(printf '%s\n' "$3")
 }
@@ -436,17 +448,19 @@ sweep_users() {
     ca_unlock
 }
 sweep_limits() {
-    # The duration of the users (G21), also on a server with no link and no file: a user whose days wait for the first
-    # connection and who is connected has it recorded now, when no event did it; a user whose time is up since the last
-    # check is refused from now on. The open session of every profile that must be refused ends, also that of a suspended user
+    # The limits of the users (G21), also on a server with no link and no file. What each open session moved is counted. A user
+    # whose days wait for the first connection and who is connected has it recorded now, when no event did it; a user whose time is
+    # up or whose volume is used up since the last check is refused from now on. The open session of every profile that must be refused ends, also that of a suspended user
     # whose session could not be ended when they were suspended. The list of the connections OpenVPN refuses is made again
     # when it is not what the users say: a lost file never lets a suspended user in for long. One read of the
-    # users and no lock when nothing is to be done. Fills rows and asked of sweep: OpenVPN is asked once, and only when a user
-    # waits or a profile is refused.
+    # users and no CA lock when nothing is to be done. Fills rows and asked of sweep: OpenVPN is asked once.
     local out name ended
+    local -a USAGE_LATER=()
     [[ -d $USERS_DIR ]] || return 0
+    sweep_ask
+    # Usage that cannot be written now is in OpenVPN's next answer too.
+    if [[ -n $rows ]]; then usage_count "$(usage_open <<<"$rows")" || true; fi
     out=$(users_denied 2>/dev/null) || return 0
-    if [[ $'\n'$out == *$'\nwaiting\t'* || $'\n'$out == *$'\ndenied\t'* ]]; then sweep_ask; fi
     if [[ -n $rows ]]; then
         name=$(limits_connected waiting "$out" "$rows") || name=''
         if [[ -n $name ]]; then users_connected "$name"; fi
@@ -454,7 +468,7 @@ sweep_limits() {
     fi
     ended=$(cat -- "$USERS_ENDED" 2>/dev/null) || ended=''
     # shellcheck disable=SC2046 # a profile's ID has no space or glob character
-    if [[ -z ${name:-} && $(sed -n 's/^ended\t//p' <<<"$out") == "$ended" ]] && engine_deny_is $(sed -n 's/^denied\t//p' <<<"$out"); then return 0; fi
+    if [[ -z ${name:-} && $(users_over "$out") == "$ended" ]] && engine_deny_is $(sed -n 's/^denied\t//p' <<<"$out"); then return 0; fi
     events_lock || return 0
     # Read again under the lock: the days may have changed since, or a user may have been resumed, whose session then stays.
     # The list goes first, so whoever is disconnected cannot come back. A session that cannot be ended is tried again at each
@@ -570,9 +584,31 @@ users_ca_health() {
     if [[ -n $foreign ]]; then check warn "Profiles from another CA, which no longer connect: $(safe_text "$(printf '%s' "$foreign" | join_lines)"). To remove them from the lists $S_ARROW menu 2"; fi
     if [[ -n $unsure ]]; then check warn "Profiles the CA does not have, which may still connect: $(safe_text "$(printf '%s' "$unsure" | join_lines)"). Removing one makes OpenVPN refuse it $S_ARROW menu 2"; fi
 }
+volume_health() {
+    # volume_health <what darban-core users denied said> <rows of engine_sessions>: what stands in the way of the volume limits;
+    # nothing when no user has one.
+    local metered id names reason name how=''
+    metered=$(sed -n 's/^metered\t//p' <<<"$1")
+    [[ $metered =~ ^[0-9]+$ ]] || return 0
+    while IFS= read -r id; do
+        if [[ -n $id ]]; then check bad "What a user has used cannot be read: $USAGE_DIR/$id.json. Their volume limit does not act, and nothing more is counted for them. The other users are not affected $S_ARROW put the file back from a backup, or delete it: the count of this user then starts at 0"; fi
+    done < <(sed -n 's/^unread\t//p' <<<"$1")
+    if ! engine_deny_ready; then
+        if reason=$(events_blocker); then reason=", since $reason"; else reason='' how=". To turn them on $S_ARROW $(events_turn_on)"; fi
+        check warn "$metered user(s) have a volume limit, and OpenVPN does not refuse them once it is used up: connection events are off$reason. The five-minute check counts, and ends such a connection$how"
+    fi
+    if ! engine_sessions_available; then
+        check warn "$metered user(s) have a volume limit, and what an open connection moves is counted only when it ends: counting before needs $(engine_sessions_need) $S_ARROW sudo systemctl restart $DARBAN_UNIT"
+    elif [[ $'\n'$1 == *$'\nfull\t'* && -n $2 ]]; then
+        names=$(limits_connected full "$1" "$2" | while IFS= read -r name; do client_label "$name"; done | join_lines) || names=''
+        if [[ -n $names ]]; then
+            check warn "Connected although their volume is used up: $(safe_text "$names"). The next five-minute check ends it; if it stays $S_ARROW sudo systemctl restart $DARBAN_UNIT"
+        fi
+    fi
+}
 limits_health() {
     # The users: a file that cannot be read, where they are not what the CA says, who is connected and should not be, and
-    # what stands in the way of their time limits; nothing of the last when no user has one.
+    # what stands in the way of their volume and time limits; nothing of these when no user has one.
     local out limited reason rows='' names name id
     [[ -d $USERS_DIR ]] || return 0
     out=$(users_denied 2>/dev/null) || return 0
@@ -582,13 +618,14 @@ limits_health() {
     users_ca_health
     if [[ $'\n'$out == *$'\ndenied\t'* ]] && engine_sessions_available; then rows=$(engine_sessions 2>/dev/null) || rows=''; fi
     if [[ -n $rows ]]; then
-        # Those whose time is up have a line of their own below.
-        names=$(limits_connected denied "$(awk -F '\t' 'NR == FNR {if ($1 == "over") over[$2] = 1; next} $1 == "denied" && !($2 in over)' <(printf '%s\n' "$out") <(printf '%s\n' "$out"))" "$rows" \
+        # Those whose time is up, or whose volume is used up, have a line of their own below.
+        names=$(limits_connected denied "$(awk -F '\t' 'NR == FNR {if ($1 == "over" || $1 == "full") over[$2] = 1; next} $1 == "denied" && !($2 in over)' <(printf '%s\n' "$out") <(printf '%s\n' "$out"))" "$rows" \
             | while IFS= read -r name; do client_label "$name"; done | join_lines) || names=''
         if [[ -n $names ]]; then
             check warn "Connected although their connection is refused: $(safe_text "$names"). The next five-minute check ends it; if it stays $S_ARROW sudo systemctl restart $DARBAN_UNIT"
         fi
     fi
+    volume_health "$out" "$rows"
     limited=$(sed -n 's/^limited\t//p' <<<"$out")
     [[ $limited =~ ^[0-9]+$ ]] || return 0
     if ! engine_deny_ready; then

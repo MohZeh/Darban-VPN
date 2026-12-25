@@ -13,6 +13,7 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/programs"
 	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/internal/usage"
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
@@ -36,10 +37,12 @@ type Member struct {
 //   - users: the users and the plans, users/<ID>.json and users/plans.json, of users.FormatVersion.
 //   - programs: the programs, darban/programs, of programs.FormatVersion (#134). Left out when the backup holds none, so
 //     a backup without them reads as one of before.
+//   - usage: what the users have used, usage/<ID>.json, of usage.FormatVersion (G21). Left out when the backup holds none.
 type Stores struct {
 	Identity int `json:"identity"`
 	Users    int `json:"users"`
 	Programs int `json:"programs,omitempty"`
+	Usage    int `json:"usage,omitempty"`
 }
 
 // Inner is manifest.json, the first member of an archive. The fields are those of v1.0's lib/backup.py, which every
@@ -48,7 +51,8 @@ type Inner struct {
 	// CAFingerprint is the SHA-256 of the DER of the first certificate of pki/ca.crt, as lowercase hex.
 	CAFingerprint string  `json:"ca_fingerprint"`
 	Clients       Clients `json:"clients"`
-	// Content is the SHA-256 of the lines "<member> <sha256>\n" of every member, sorted: equal when nothing changed.
+	// Content is the SHA-256 of the lines "<member> <sha256>\n" of every member but the usage of the users, sorted: equal when
+	// nothing changed that is worth another backup.
 	Content string            `json:"content"`
 	Created string            `json:"created"`
 	Host    string            `json:"host"`
@@ -126,6 +130,9 @@ func (s *Stores) check() error {
 	}
 	if s.Programs != 0 && s.Programs != programs.FormatVersion {
 		return refuse("the backup holds programs of version %d, which this version cannot restore", s.Programs)
+	}
+	if s.Usage != 0 && s.Usage != usage.FormatVersion {
+		return refuse("the backup holds the usage of the users at version %d, which this version cannot restore", s.Usage)
 	}
 	return nil
 }

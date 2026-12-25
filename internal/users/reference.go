@@ -208,7 +208,7 @@ func (s *Store) Done(req identity.Request, id string, n Named) (bool, UserView, 
 		if err != nil {
 			return err
 		}
-		out = u.view()
+		out = s.view(u)
 		done, err = n.done(d, u)
 		return err
 	})

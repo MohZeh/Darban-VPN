@@ -137,6 +137,8 @@ func (s *Store) Migrate(req identity.Request, src Sources) (Migration, error) {
 	if err != nil {
 		return Migration{}, err
 	}
+	// What the clients of an older version moved until now is nobody's.
+	s.beginUsage()
 	if !made {
 		if err := s.makeStore(fresh, ix); err != nil {
 			return Migration{}, err

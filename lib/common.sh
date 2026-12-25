@@ -21,13 +21,13 @@ DARBAN_RESTORE_JOURNAL=/var/lib/darban/restore.journal
 # Set only by the restore itself, which may hold the lock while its journal is there.
 DARBAN_RESTORE_OWNER=0
 
-# The format of what this tool keeps in /var/lib/darban: the records of the clients, the users and their profiles, the
+# The format of what this tool keeps in /var/lib/darban: the records of the clients, the users and their profiles, what they have used, the
 # identity directory. internal/backup's formats table names the version of each store at each
 # format, and its test reads this line. This is the highest format this version reads and writes. A version that changes any of them for
 # an older version's reader raises it, in the same change. v1.0.x has no such line and reads format 1 only. Restore
 # previous version compares it with the server's own marker, and refuses a version that reads less (B4-01).
 # Keep it one plain line, as it is: the stored copy of a version is judged by reading this line from its own files.
-DARBAN_DATA_FORMAT=6
+DARBAN_DATA_FORMAT=7
 # The format of this server's data, written by every install and raised by whatever raises it. It never goes down.
 DARBAN_DATA_FORMAT_FILE=/var/lib/darban/data-format
 DARBAN_TMP_FILES=()

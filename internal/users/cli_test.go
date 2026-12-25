@@ -45,8 +45,10 @@ func TestTheCommands(t *testing.T) {
 		{[]string{"profile-rename", "--profile", id, "--name", "گوشی"}, "user\t" + user + "\t6\n"},
 		{[]string{"get", "--id", user}, "user\t" + user + "\tactive\t-\t1073741824\t30d\t30\tat\t1799000000\t6\tAli\n" +
 			"time\t" + user + "\trunning\t1801592000\n" +
+			"usage\t" + user + "\t0\t1073741824\topen\t1801592000\n" +
 			"profile\t" + id + "\tactive\t" + caID + "\tگوشی\n"},
-		{[]string{"list", "--search", "ali", "--per-page", "10"}, "user\t" + user + "\tactive\t1\tAli\ntime\t" + user + "\trunning\t1801592000\npage\t1\t1\t1\n"},
+		{[]string{"list", "--search", "ali", "--per-page", "10"}, "user\t" + user + "\tactive\t1\tAli\ntime\t" + user + "\trunning\t1801592000\nusage\t" + user +
+			"\t0\t1073741824\topen\t1801592000\npage\t1\t1\t1\n"},
 		// Asked before a certificate is issued: P1 is free again since the profile was renamed.
 		{[]string{"profile-name", "--id", user}, "name\tP1\n"},
 		{[]string{"profile-name", "--id", user, "--name", " Tablet "}, "name\tTablet\n"},

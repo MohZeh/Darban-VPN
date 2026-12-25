@@ -112,7 +112,7 @@ else
 fi
 if [[ -d $STATE_DIR ]]; then
     printf '\nKept, so a new install of the tool finds them again. Delete it only if you will not install the tool again:\n'
-    printf '  %s   (the users and their limits, the managers and the programs)\n' "$STATE_DIR"
+    printf '  %s   (the users and their limits, what they have used, the managers and the programs)\n' "$STATE_DIR"
 fi
 cat <<'EOF'
 
@@ -160,7 +160,7 @@ if [[ -e $CONFIG_DIR/backup-send.conf ]]; then
     printf '  The small files darban-send-* in %s/backup-hooks no longer work. Delete them too.\n' "$CONFIG_DIR"
 fi
 if [[ -e $(dirname -- "$server_conf")/darban-denied ]]; then
-    printf '\nKept: %s/darban-denied   (the profiles of users who are suspended or whose time is up, which the kept script above still refuses)\n' "$(dirname -- "$server_conf")"
+    printf '\nKept: %s/darban-denied   (the profiles of users who are suspended, whose time is up or whose volume is used up, which the kept script above still refuses)\n' "$(dirname -- "$server_conf")"
     printf '  To let them connect again, empty it: sudo rm %s/darban-denied\n' "$(dirname -- "$server_conf")"
 fi
 for name in "${hook_left[@]}"; do
