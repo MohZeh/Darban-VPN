@@ -8882,6 +8882,8 @@ test_what_the_sessions_move_is_counted() {
     DARBAN_TEST_FAIL=usage_count mgr events >/dev/null 2>&1
     rc_is 'a usage that cannot be written counts nothing' '500 open' "$(used_of)"
     ok_if 'and the events wait' test -n "$(queue_left)"
+    # Their next try is due now, not after half a minute.
+    sed -i 's/^\([0-9]*\) [0-9]*/\1 0/' "$E"/events/work/*.next
     mgr events >/dev/null 2>&1
     rc_is 'the next run counts the last numbers, once' '650 open' "$(used_of)"
     ok_if 'and the queue is empty' test -z "$(queue_left)"
