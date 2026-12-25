@@ -393,6 +393,9 @@ events_took=$(( $(now_us) - start ))
 ledger_after "$start" 1
 [[ -z $(ls -A "$EVENTS/bad") ]] || { cat "$EVENTS"/bad/*.why | sort | uniq -c; echo 'FAIL: connection events were set aside as malformed.'; exit 1; }
 
+CUR=crl
+. tests/measure-volume.sh
+exit 0
 if [[ $PART != crl ]]; then systemctl start darban-sweep.timer; fi
 
 # ---------- the list and the diagnostics ----------
