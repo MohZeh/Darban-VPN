@@ -149,3 +149,29 @@ func TestADamagedLogIsNamedAndRepaired(t *testing.T) {
 		t.Errorf("an unknown command: %d", rc)
 	}
 }
+
+func TestSeveralEventsAreWrittenTogether(t *testing.T) {
+	dir := t.TempDir()
+	l := &Log{Dir: dir}
+	if _, err := l.Append(Connected, "", "p1", ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := l.AppendAll([]Entry{{Kind: Connected, Profile: "p2"}, {Kind: Disconnected, Profile: "p1"}})
+	if err != nil || len(got) != 2 || got[0].Seq != 2 || got[1].Seq != 3 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	all, _, err := l.Since(0, 0, nil)
+	if err != nil || len(all) != 3 || all[1] != got[0] || all[2] != got[1] {
+		t.Fatalf("%+v %v", all, err)
+	}
+	// One that is no event stops them all.
+	if _, err := l.AppendAll([]Entry{{Kind: Connected, Profile: "p3"}, {Kind: "exploded"}}); err == nil {
+		t.Error("an unknown kind was written")
+	}
+	if _, err := l.AppendAll(nil); err != nil {
+		t.Error(err)
+	}
+	if all, _, _ := l.Since(0, 0, nil); len(all) != 3 {
+		t.Errorf("%d events, not 3", len(all))
+	}
+}

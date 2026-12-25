@@ -7,7 +7,7 @@
 # line in new/ of $EVENT_DIR, a tmpfs of its own. "darban events", which the queue's path unit starts as root, moves
 # each entry to work/ under a name of its own, checks it there, where the script's user cannot reach it, applies it
 # and deletes it. A malformed entry goes to bad/ with its reason; one that cannot be applied now stays for a later
-# run. "darban sweep", every five minutes, takes what is left, ends expired links, and ends the links of a client
+# run. darban-core queue reads and changes the queue (internal/queue). "darban sweep", every five minutes, takes what is left, ends expired links, and ends the links of a client
 # that is connected although no event said so. Both record the first connection of a user whose days wait for it, and the
 # five-minute check refuses and disconnects a user whose time is up. A connection may end with the identity of the share its profile
 # came from, when the profile carries one. The lines of server.conf that run the script, and the user it runs as,
@@ -39,69 +39,6 @@ uptime_cs() {
 }
 # The name of this run: its claimed entries are named after it, so no two runs ever pick the same name.
 event_run_id() { local cs; cs=$(uptime_cs) || cs=0; printf '%s-%s\n' "$$" "$cs"; }
-events_claim() {
-    # Moves what is in new/ to work/, each under a new name of this run, so nothing there is ever overwritten. The
-    # result is read from the files: what mv returns for a target that exists differs between coreutils versions.
-    local entry dest attempt restore
-    restore=$(shopt -p nullglob dotglob || true)
-    shopt -s nullglob dotglob
-    for entry in "$EVENT_DIR"/new/*; do
-        # The mark of an earlier run of this worker, owned by its own user, which OpenVPN's user cannot be.
-        if [[ ${entry##*/} == "$EVENT_RERUN" && ! -L $entry && -O $entry ]]; then rm -f -- "$entry"; continue; fi
-        (( EVENT_TAKEN < EVENT_MAX )) || break
-        for attempt in 1 2 3; do
-            EVENT_SEQ=$(( EVENT_SEQ + 1 ))
-            dest=$EVENT_DIR/work/$EVENT_RUN-$EVENT_SEQ
-            if [[ -e $dest || -L $dest ]]; then continue; fi
-            mv -n -T -- "$entry" "$dest" 2>/dev/null || true
-            if [[ -e $entry || -L $entry ]]; then continue; fi
-            # Gone without reaching this name: another run took it.
-            if [[ -e $dest || -L $dest ]]; then EVENT_TAKEN=$(( EVENT_TAKEN + 1 )); fi
-            break
-        done
-    done
-    eval "$restore"
-}
-event_read() {
-    # event_read <file> <uid>: the one line of an event, read once, in EVENT_FIELDS; else EVENT_WHY and 1.
-    local facts type owner links size line share
-    EVENT_FIELDS=()
-    if [[ -L $1 ]]; then EVENT_WHY='a symbolic link'; return 1; fi
-    if ! facts=$(stat -c '%F|%u|%h|%s' -- "$1" 2>/dev/null); then EVENT_WHY='cannot be read'; return 1; fi
-    IFS='|' read -r type owner links size <<<"$facts"
-    if [[ $type != 'regular file' ]]; then EVENT_WHY="not a regular file but a $type"; return 1; fi
-    if [[ $owner != "$2" ]]; then EVENT_WHY="written by uid $owner, not by OpenVPN's user"; return 1; fi
-    if [[ $links != 1 ]]; then EVENT_WHY='a file with more than one hard link'; return 1; fi
-    if [[ ! $size =~ ^[0-9]+$ ]]; then EVENT_WHY='cannot be read'; return 1; fi
-    if (( size > 512 )); then EVENT_WHY='longer than 512 bytes'; return 1; fi
-    # Read once: what follows uses this copy, whatever happens to the file.
-    if ! line=$(head -c 513 -- "$1" 2>/dev/null); then EVENT_WHY='cannot be read'; return 1; fi
-    if [[ ! $line =~ $EVENT_RE ]]; then EVENT_WHY='not an event line'; return 1; fi
-    # The twelve fields after "darban-event 1"; the share is - when the line has none.
-    share=${BASH_REMATCH[12]:-}
-    share=${share# }
-    EVENT_FIELDS=("${BASH_REMATCH[@]:1:11}" "${share:--}")
-}
-event_reject() {
-    # event_reject <file> <reason>: a malformed entry is set aside and never applied. Its content is never logged.
-    local name=${1##*/}
-    mv -f -T -- "$1" "$EVENT_DIR/bad/$name" 2>/dev/null || rm -rf -- "$1" 2>/dev/null || true
-    rm -f -- "$1.next" 2>/dev/null || true
-    printf '%s\n' "$2" >"$EVENT_DIR/bad/$name.why" 2>/dev/null || true
-    EVENT_REJECTED=$(( EVENT_REJECTED + 1 )) EVENT_REJECT_WHY="$name: $2"
-}
-event_later() {
-    # event_later <file> <reason>: a well-formed event that could not be applied now waits at least 30 seconds,
-    # then a minute, then five minutes, then until each next check. Nothing wakes the worker at those times: the
-    # next event or the five-minute check does, so it is tried again by that check at the latest. It is never
-    # called malformed.
-    local tries=0 next=0 wait
-    if [[ -f $1.next ]]; then read -r tries next _ <"$1.next" || true; fi
-    [[ $tries =~ ^[0-9]+$ ]] || tries=0
-    tries=$(( tries + 1 ))
-    case $tries in 1) wait=30 ;; 2) wait=60 ;; 3) wait=300 ;; *) wait=240 ;; esac
-    printf '%s %s %s\n' "$tries" "$(( $(date -u +%s) + wait ))" "$2" >"$1.next" 2>/dev/null || true
-}
 # The record of when each client was seen, $LEDGER_DIR/<ID>, is read and written by darban-core ledger only: a record
 # that cannot be read stops what wanted it, and is left as it was (H6).
 ledger_value() {
@@ -124,33 +61,16 @@ ledger_client_set() {
     # lock. A record that cannot be read is left, and this fails.
     "$DARBAN_CORE" ledger client set --dir "$LEDGER_DIR" --id "$@"
 }
-ledger_update() {
-    # ledger_update <kind> <cn> <boot> <cs> <us> <ip> <serial> <rx> <tx> <seconds> <start> [share]: when the client
-    # was seen. Each value moves one way only, so an event applied twice, or two in another order, end the same.
-    # The worker applies all it has at once: ledger_apply.
-    local row
-    row=$(printf '%s\n' "$*" | "$DARBAN_CORE" ledger events --dir "$LEDGER_DIR" 2>/dev/null) || return 1
-    [[ $row == $'event\t1\tok' ]]
-}
 ledger_apply() {
-    # ledger_apply <rows> <most>: the first <most> rows of events_apply_claimed, "<cs>\t<file>\t<fields>", applied
-    # to the records in one call, under the CA lock. Sets LEDGER_WHY[<file>] to '' for each event applied, or to why
-    # it was not. An empty line is no event.
-    local rows=$1 most=$2 out kind n result why file fields input='' i=0
-    local -a queued=()
-    while IFS=$'\t' read -r _ file fields; do
-        (( ${#queued[@]} < most )) || break
-        [[ -n $file && -n $fields ]] || continue
-        queued+=("$file") input+=$fields$'\n'
-    done <<<"$rows"
-    (( ${#queued[@]} > 0 )) || return 0
-    out=$(printf '%s' "$input" | "$DARBAN_CORE" ledger events --dir "$LEDGER_DIR" 2>/dev/null) || return 1
+    # ledger_apply <events>: the events, one a line as events_take has them, applied to the records in one call, under the
+    # CA lock. Each value of a record moves one way only, so an event applied twice, or two in another order, end the same.
+    # Sets LEDGER_WHY[N] to '' when the Nth was applied, or to why it was not.
+    local out kind n result why
+    out=$(printf '%s' "$1" | "$DARBAN_CORE" ledger events --dir "$LEDGER_DIR" 2>/dev/null) || return 1
     while IFS=$'\t' read -r kind n result why; do
-        [[ $kind == event && $n =~ ^[0-9]+$ ]] && (( n >= 1 && n <= ${#queued[@]} )) || continue
-        if [[ $result == ok ]]; then LEDGER_WHY[${queued[n - 1]}]=''; else LEDGER_WHY[${queued[n - 1]}]=${why:-the client record could not be written}; fi
-        i=$(( i + 1 ))
+        [[ $kind == event && $n =~ ^[0-9]+$ ]] || continue
+        if [[ $result == ok ]]; then LEDGER_WHY[n]=''; else LEDGER_WHY[n]=${why:-the client record could not be written}; fi
     done <<<"$out"
-    (( i == ${#queued[@]} ))
 }
 link_meta() {
     # link_meta <meta>: the fields of a link record this tool uses, read in one pass.
@@ -227,19 +147,16 @@ events_end_kept() {
     EXPIRE_DIRTY=1
 }
 event_apply() {
-    # event_apply <kind> <cn> <boot> <cs> <us> <ip> <serial> <rx> <tx> <seconds> <start> [share]: the links and the
-    # kept file the event ends, once its record of when the client was seen is written (ledger_apply, or
-    # ledger_update for one event). Applied first and deleted after, so a crash in between applies it again, which
-    # changes nothing more.
-    local share=${12:--}
-    if [[ $1 == connect ]] && ! events_end_links "$2" "$3" "$4" "$7" "$share" 2>/dev/null; then EVENT_WHY='the link files were busy'; return 1; fi
-    if [[ $1 == connect ]] && ! events_end_kept "$2" "$3" "$4" "$7" "$share" 2>/dev/null; then EVENT_WHY='the kept file could not be deleted'; return 1; fi
-    eventlog_add "${1}ed" "$2"
-    return 0
+    # event_apply <kind> <cn> <boot> <cs> <us> <ip> <serial> <rx> <tx> <seconds> <start> <share>: the links and the
+    # kept file a connection ends, once its record of when the client was seen is written (ledger_apply); else EVENT_WHY
+    # and 1. Applied first and deleted after, so a crash in between applies it again, which changes nothing more.
+    [[ $1 == connect ]] || return 0
+    if ! events_end_links "$2" "$3" "$4" "$7" "${12}" 2>/dev/null; then EVENT_WHY='the link files were busy'; return 1; fi
+    if ! events_end_kept "$2" "$3" "$4" "$7" "${12}" 2>/dev/null; then EVENT_WHY='the kept file could not be deleted'; return 1; fi
 }
 eventlog_add() {
-    # eventlog_add <connected|disconnected|settings_rolled_back> [profile] [detail]: one event for events.since
-    # (internal/eventlog), after what it tells has happened. It never stops that.
+    # eventlog_add <kind> [profile] [detail]: one event for events.since (internal/eventlog), after what it tells has
+    # happened. It never stops that. The connections go there together (darban-core queue done).
     [[ -x $DARBAN_CORE ]] || return 0
     "$DARBAN_CORE" eventlog append --dir "$EVENTLOG_DIR" --kind "$1" ${2:+--profile "$2"} --users "$USERS_DIR" ${3:+--detail "$3"} >/dev/null 2>&1 || true
 }
@@ -251,71 +168,73 @@ events_lock() {
     darban_lock "${1:-30}" 2>/dev/null || return 1
     CA_LOCKED=1
 }
-events_apply_claimed() {
-    # Applies what work/ holds, oldest first by the clock inside each event, in turns of at most 50 under the CA
-    # lock. An event that is not due yet waits. Each entry is read once: its checks, its order and what is applied
-    # all come from that one copy, so a change to the file afterwards, through a descriptor its writer kept open,
-    # changes nothing. This run stops at EVENT_MAX entries or its deadline; what is left waits for the next run.
-    local file uid boot now rows seen='' count=0 cs busy=0 restore tries next fields SR_LISTED=0
-    local -a event=()
-    local -A LEDGER_WHY=() SR_LIST=()
-    uid=$(stat -c %u -- "$EVENT_DIR/new" 2>/dev/null) || return 0
-    read -r boot </proc/sys/kernel/random/boot_id || return 0
-    now=$(date -u +%s)
-    rows=''
-    restore=$(shopt -p nullglob dotglob || true)
-    shopt -s nullglob dotglob
-    for file in "$EVENT_DIR"/work/*; do
-        [[ $file != *.next ]] || continue
-        if [[ -f $file.next ]]; then
-            tries=0 next=0
-            read -r tries next _ <"$file.next" || true
-            if [[ $next =~ ^[0-9]+$ ]] && (( next > now )); then continue; fi
-        fi
-        if ! event_read "$file" "$uid"; then event_reject "$file" "$EVENT_WHY"; continue; fi
-        # The queue is a tmpfs, so an event of another boot cannot be real.
-        if [[ ${EVENT_FIELDS[2]} != "$boot" ]]; then event_reject "$file" 'from another boot'; continue; fi
-        # The fields hold no space or tab, so the copy travels in the row itself.
-        # Each event is looked at for the first connection of a user once, when it is first read. One that waits after that
-        # is not: the owner may have set the start anew meanwhile.
-        if [[ ${EVENT_FIELDS[0]} == connect && ! -f $file.next ]]; then seen+="${EVENT_FIELDS[1]} ${EVENT_FIELDS[3]} ${EVENT_FIELDS[4]}"$'\n'; fi
-        rows+="${EVENT_FIELDS[3]}"$'\t'"$file"$'\t'"${EVENT_FIELDS[*]}"$'\n'
+events_shared() {
+    # Fills SHARED of events_take with the name of each client that has an open link or a file kept on the server. One made
+    # after this look is newer than the events in hand, so none of them would end it.
+    local meta name
+    for meta in "$LINK_DIR"/*.meta; do
+        if [[ -e $meta ]] && link_meta "$meta"; then SHARED[$LM_NAME]=1; fi
     done
-    eval "$restore"
-    if [[ -n $seen ]]; then users_connected "$(printf '%s' "$seen" | sort -k2,2n)"; fi
-    if [[ -n $rows ]]; then
-        # printf, not a here-string: no empty line joins the rows.
-        rows=$(printf '%s' "$rows" | sort -t $'\t' -k1,1n -k2,2)
-        # The records of when each client was seen first, all in one call to darban-core, under the lock. Then the
-        # links and kept files each event ends, in turns. The kept files' records are read once for the run: one
-        # that changed since is read again (share_record_read).
-        if events_lock; then
-            ledger_apply "$rows" "$(( EVENT_MAX - EVENT_DONE ))" || true
-            share_records_load || true
-        fi
-        while IFS=$'\t' read -r cs file fields; do
-            [[ -n $file ]] || continue
-            if (( EVENT_DONE >= EVENT_MAX || SECONDS >= EVENT_DEADLINE )); then EVENT_LEFT=1; break; fi
-            if (( busy )); then event_later "$file" 'the CA lock was busy'; continue; fi
-            if (( count % 50 == 0 )); then
-                ca_unlock
-                if ! events_lock; then busy=1; event_later "$file" 'the CA lock was busy'; continue; fi
-            fi
-            count=$(( count + 1 )) EVENT_DONE=$(( EVENT_DONE + 1 ))
-            if [[ ! -v LEDGER_WHY[$file] ]]; then event_later "$file" 'the client record could not be written'; continue; fi
-            if [[ -n ${LEDGER_WHY[$file]} ]]; then event_later "$file" "${LEDGER_WHY[$file]}"; continue; fi
-            read -r -a event <<<"$fields"
-            if event_apply "${event[@]}"; then
-                rm -f -- "$file" "$file.next"
-            else
-                event_later "$file" "$EVENT_WHY"
-            fi
-        done <<<"$rows"
-        ca_unlock
+    for name in "${!SR_LIST[@]}"; do SHARED[$name]=1; done
+}
+events_take() {
+    # One turn: takes what new/ and work/ hold and applies it, the oldest first by the clock inside each event. An event that
+    # is not due yet waits. Each entry is read once, before the CA lock: its checks, its order and what is applied all come from
+    # that one copy, so a change to the file afterwards, through a descriptor its writer kept open, changes nothing.
+    # This run stops at EVENT_MAX entries or its deadline; what is left waits for the next run. 1 when the queue
+    # cannot be read: nothing was lost.
+    local out kind name look fields seen='' input='' said='' why n ended=0 busy=0 SR_LISTED=0
+    local -a names=() rows=() event=() LEDGER_WHY=()
+    local -A SR_LIST=() SHARED=()
+    out=$("$DARBAN_CORE" queue take --dir "$EVENT_DIR" --run "$EVENT_RUN" --claim "$(( EVENT_MAX - EVENT_TAKEN ))" --limit "$(( EVENT_MAX - EVENT_DONE ))") || return 1
+    while IFS=$'\t' read -r kind name look fields; do
+        case $kind in
+            taken) EVENT_TAKEN=$(( EVENT_TAKEN + name )) ;;
+            rejected) audit "connection events set aside as malformed: $name; the last: $look" ;;
+            left) EVENT_LEFT=1 ;;
+            event)
+                names+=("$name") rows+=("$fields") input+=$fields$'\n'
+                # Each event is looked at for the first connection of a user once, when it is first read. One that waits
+                # after that is not: the owner may have set the start anew meanwhile.
+                # shellcheck disable=SC2206 # no field has a space or a glob character
+                event=($fields)
+                if [[ ${event[0]} == connect && $look == first ]]; then seen+="${event[1]} ${event[3]} ${event[4]}"$'\n'; fi ;;
+        esac
+    done <<<"$out"
+    (( ${#names[@]} > 0 )) || return 0
+    if [[ -n $seen ]]; then users_connected "${seen%$'\n'}"; fi
+    # The records of when each client was seen first, all in one call, under the lock. Then the links and kept files the
+    # connections end, for a client that has one, in turns of at most 50 under the lock. The kept files' records are
+    # read once for the turn: one that changed since is read again (share_record_read).
+    if events_lock; then
+        ledger_apply "$input" || true
+        share_records_load || true
+        events_shared
+    else
+        busy=1
     fi
-    if (( EVENT_REJECTED > 0 )); then
-        audit "connection events set aside as malformed: $EVENT_REJECTED; the last: $EVENT_REJECT_WHY"
-        EVENT_REJECTED=0
+    for (( n = 1; n <= ${#names[@]}; n++ )); do
+        if (( SECONDS >= EVENT_DEADLINE )); then EVENT_LEFT=1; break; fi
+        EVENT_DONE=$(( EVENT_DONE + 1 )) name=${names[n - 1]} why=''
+        # shellcheck disable=SC2206 # as above
+        event=(${rows[n - 1]})
+        if (( busy )); then why='the CA lock was busy'
+        elif [[ -z ${LEDGER_WHY[n]+set} ]]; then why='the client record could not be written'
+        elif [[ -n ${LEDGER_WHY[n]} ]]; then why=${LEDGER_WHY[n]}
+        elif [[ ${event[0]} == connect ]] && { (( ! SR_LISTED )) || [[ -n ${SHARED[${event[1]}]:-} ]]; }; then
+            if (( ended > 0 && ended % 50 == 0 )); then
+                ca_unlock
+                if ! events_lock; then busy=1 why='the CA lock was busy'; fi
+            fi
+            ended=$(( ended + 1 ))
+            if (( ! busy )) && ! event_apply "${event[@]}"; then why=$EVENT_WHY; fi
+        fi
+        if [[ -n $why ]]; then said+="later"$'\t'"$name"$'\t'"$why"$'\n'; else said+="done"$'\t'"$name"$'\t'"${event[0]}"$'\t'"${event[1]}"$'\n'; fi
+    done
+    ca_unlock
+    # The log of events.since, and then the queue. An entry this does not reach is applied again by the next run.
+    if [[ -n $said ]]; then
+        printf '%s' "$said" | "$DARBAN_CORE" queue done --dir "$EVENT_DIR" --log "$EVENTLOG_DIR" --users "$USERS_DIR" >/dev/null 2>&1 || true
     fi
 }
 users_connected() {
@@ -342,7 +261,12 @@ events_worker_lock() {
 }
 events_worker_unlock() { flock -u 7 2>/dev/null || true; exec 7>&-; }
 # darban events: the worker, waiting for one already running.
-events_worker() { events_run "$EVENT_WORKER_WAIT"; }
+events_worker() {
+    if events_run "$EVENT_WORKER_WAIT"; then return 0; fi
+    # The path unit starts this again at once while new/ holds something.
+    sleep 5
+    return 1
+}
 events_run() {
     # darban events (darban-events.service, started by the path unit while new/ holds something): takes what
     # OpenVPN left and applies it, until new/ is empty, or it has taken or applied EVENT_MAX entries, or
@@ -350,16 +274,16 @@ events_run() {
     # and for those it took but did not apply, it leaves its mark in new/, which does the same.
     # events_run [seconds]: how long to wait for a worker already running, none by default. darban events waits:
     # returning at once, the path unit would start it again and again while new/ holds something. The sweep does
-    # not: the worker that holds the lock takes what is waiting, and the sweep goes on with its own work.
-    local before
+    # not: the worker that holds the lock takes what is waiting, and the sweep goes on with its own work. 1 when the queue
+    # cannot be read.
+    local before rc=0
     events_mounted || return 0
     events_worker_lock "${1:-0}" || return 0
-    EVENT_RUN=$(event_run_id) EVENT_SEQ=0 EVENT_TAKEN=0 EVENT_DONE=0 EVENT_LEFT=0 EXPIRE_DIRTY=0
+    EVENT_RUN=$(event_run_id) EVENT_TAKEN=0 EVENT_DONE=0 EVENT_LEFT=0 EXPIRE_DIRTY=0
     EVENT_DEADLINE=$(( SECONDS + EVENT_SECONDS ))
     while :; do
         before=$EVENT_TAKEN
-        events_claim
-        events_apply_claimed
+        events_take || { rc=1; break; }
         (( ! EVENT_LEFT && EVENT_TAKEN > before && EVENT_TAKEN < EVENT_MAX && SECONDS < EVENT_DEADLINE )) || break
     done
     if (( EVENT_LEFT )); then : >"$EVENT_DIR/new/$EVENT_RERUN" 2>/dev/null || true; fi
@@ -367,6 +291,7 @@ events_run() {
     if (( EXPIRE_DIRTY )) && events_lock; then expire_schedule || true; ca_unlock; fi
     EXPIRE_DIRTY=0
     events_worker_unlock
+    return "$rc"
 }
 sweep_links() {
     # Expired links, and the files of a link whose record is gone for a minute, as the link service removes them
@@ -569,7 +494,7 @@ sweep() {
         systemctl reset-failed darban-events.path 2>/dev/null || true
         if systemctl start darban-events.path 2>/dev/null; then audit 'connection events: the queue watcher had failed, and was started again'; fi
     fi
-    events_run
+    events_run || true
     # First, so that the list of the refused connections is made from the users as the CA has them.
     sweep_users
     sweep_limits

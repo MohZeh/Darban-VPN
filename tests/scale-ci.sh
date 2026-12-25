@@ -46,6 +46,8 @@ UNIT=openvpn-server@server.service
 EVENT_SCRIPT=/usr/local/libexec/darban-ovpn-event
 EVENTS=/run/darban-events
 LEDGER=/var/lib/darban/clients
+EVENTLOG=/var/lib/darban/events/events.jsonl
+CORE=/usr/local/lib/darban/darban-core
 CRL=/etc/openvpn/server/crl.pem
 # One command that takes longer than this is stopped, and its time is given as more than this.
 LIMIT=1200
@@ -446,6 +448,23 @@ if want crl; then
     ledger_after "$start" 1
     compare events-worker "darban events applying $CONNECTED waiting events" prepare_events 'darban events' "bash $BASE_DIR/darban events"
     queue_empty || { echo 'FAIL: darban events left events in the queue.'; exit 1; }
+    # The goal of the queue in Go: the events of a restart in less than a second, so a client that connects meanwhile does not
+    # wait. Then the same with a log of events near the size at which it turns, since each run reads it.
+    took=$(awk -F '\t' '$1 == "events-worker" {print $3}' "$TSV")
+    if [[ $took =~ ^[0-9]+\.[0-9]{3}$ ]] && (( 10#${took/./} < 1000 )); then goal='met'; else goal='**not met**'; fi
+    NOTE_BY[crl]+=" Goal: $CONNECTED waiting events applied in less than 1.000 s: $goal ($took s)."
+    echo "GOAL: $CONNECTED waiting events applied in less than 1.000 s: $goal ($took s)"
+    cp -p -- "$EVENTLOG" "$WORK/events.jsonl"
+    awk -v size=3600000 '{last = $0; bytes += length($0) + 1; print}
+        END {
+            match(last, /"seq":[0-9]+/); n = substr(last, RSTART + 6, RLENGTH - 6) + 0
+            for (; bytes < size; bytes += length(last) + 1) {n++; sub(/"seq":[0-9]+/, "\"seq\":" n, last); print last}
+        }' "$WORK/events.jsonl" >"$EVENTLOG"
+    write_events 1
+    measure events-worker-log "darban events applying $CONNECTED waiting events, with a log of $(( $(stat -c %s "$EVENTLOG") / 1000 )) KB" 1 'darban events'
+    queue_empty || { echo 'FAIL: darban events left events in the queue.'; exit 1; }
+    "$CORE" eventlog check --dir "${EVENTLOG%/*}"
+    cp -p -- "$WORK/events.jsonl" "$EVENTLOG"
     systemctl start darban-events.path
 
     # One run of the client-connect script, as OpenVPN runs it, as its own user, timed inside that user's shell
@@ -522,7 +541,6 @@ fi
 # seen for every row of the index, as the ledger keeps one for a revoked client too. The backup must be made, and
 # pass the check a restore runs. Each runs once; the most memory each took goes to the notes of the last part.
 CUR=${PARTS[-1]}
-CORE=/usr/local/lib/darban/darban-core
 [[ -x $CORE ]] || { echo "FAIL: $CORE is not installed."; exit 1; }
 awk -F '\t' '$6 ~ /^\/CN=(scale|gone)-/ {sub(/^\/CN=/, "", $6); print $6}' "$PKI/index.txt" | while read -r name; do
     [[ -e $LEDGER/$name ]] && continue

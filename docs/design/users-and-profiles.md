@@ -250,6 +250,27 @@ where they differ; `darban-core users migrate` acts on it, and `darban-core user
   off. While the database cannot be read, what the list refuses of the revoked and removed profiles stays.
 - An `unlisted` profile counts as an active one until it is removed.
 
+## The connection events
+
+The job that reads the queue of the connection events (`darban events`) records the first connection of a user and when each
+client was seen, ends links and kept files, and writes the log of `events.since`. After a restart of OpenVPN up to 253
+events wait at once, and whoever connects meanwhile waits behind them.
+
+Until version 1.1 the job started `darban-core` for each event, to write one line to the log, and each of them read the whole log. In CI,
+253 events took 4 to 7 seconds with an empty log, and 37 to 54 seconds with one of 3.6 MB, just before it turns. Now each
+turn of the job is two calls to `internal/queue`, with the rest between them:
+
+1. `darban-core queue take` moves the entries of `new/` to `work/`, reads and checks each once, and sets aside what is not an event.
+2. In Bash, under the CA lock: the records of the clients, in one call, then the links and the kept files, only of a client that has one.
+3. `darban-core queue done` writes the events to the log, with one read and one sync, and deletes their entries. An
+   event that could not be applied waits instead.
+
+- The locks, the job and its limits (500 events or 60 seconds a run) stay in Bash.
+- The entries are deleted last. A crash before that applies the turn again: the records and the links end the same, and the log may
+  have an event twice, as `events.since` says it may.
+- A log that cannot be written holds no event back; `darban status` names it.
+- The Scale run applies 253 waiting events, and says whether that took less than a second, also with a log of 3.6 MB.
+
 ## Backup
 
 Each user's file and the plans are members of the backup's closed list, as `users/<ID>.json` and `users/plans.json`;
