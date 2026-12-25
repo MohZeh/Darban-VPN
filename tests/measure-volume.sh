@@ -57,18 +57,28 @@ cl() { # <proto>
     ip netns exec dvm1 openvpn --config "$M/c1.conf" --daemon --writepid "$M/c1$2.pid" --log "$M/c1$2.log"
     for _ in $(seq 60); do grep -q 'Initialization Sequence Completed' "$M/c1$2.log" 2>/dev/null && return 0; sleep 0.1; done; tail -n 20 "$M/c1$2.log"; return 1; }
 st() { "$CORE" mgmt status --conf "$M/srv.conf" --timeout 3 | awk -F '\t' '$1 == "CLIENT_LIST" {print $6 + $7}'; }
-get() { ip netns exec dvm1 curl -s -o /dev/null --max-time 10 http://198.18.53.2:8099/f; }
+get() { ip netns exec dvm1 curl -s -o /dev/null --max-time 5 -w '%{size_download}' http://198.18.53.2:8099/f; }
 tun() { echo $(( $(cat /sys/class/net/mv0/statistics/rx_bytes) + $(cat /sys/class/net/mv0/statistics/tx_bytes) )); }
+wire() { echo $(( $(cat /sys/class/net/dva1/statistics/rx_bytes) + $(cat /sys/class/net/dva1/statistics/tx_bytes) )); }
+# Nothing of a case may be left for the next: a client killed at once leaves its DCO interface, and the route on it.
+clean() {
+    local p d
+    for p in $(ip netns pids dvm1); do kill -9 "$p" 2>/dev/null; done
+    p=$(cat "$M/srv.pid" 2>/dev/null) && [[ -n $p ]] && kill "$p" 2>/dev/null
+    for _ in $(seq 50); do [[ -z $(ip netns pids dvm1) ]] && ! kill -0 "${p:-0}" 2>/dev/null && break; sleep 0.1; done
+    for d in $(ip -n dvm1 -o link show | awk -F ': ' '{print $2}' | grep '^tun'); do ip -n dvm1 link del "$d"; done
+    ip link del mv0 2>/dev/null; rm -f "$M"/*.pid
+}
 row() { printf 'ENDS\t%s\n' "$*"; }
-row "mode proto status-line asked-between end | event-total tun-at-the-end missing seconds"
+row "mode proto status-line asked-between end | event-total wire tun downloaded seconds"
 one() { # <mode> <proto> <interval> <asked> <end>
-    local t='' e='' s='' at line sum n=0
+    local g1='' g2='' w='' early='' t='' e='' s='' at line sum n=0
     srv "$1" "$3" || { row "$* | no server"; return; }
     if [[ $1 == dco ]] && grep -qi 'disabling data channel offload' "$M/srv.log"; then row "$* | no DCO"; fi
-    cl "$2" '' || { row "$* | no client"; kill "$(cat "$M/srv.pid")"; return; }
-    sleep 0.3; get
+    cl "$2" '' || { row "$* | no client"; clean; return; }
+    sleep 0.3; w=$(wire); g1=$(get)
     if [[ $4 == yes ]]; then sleep 0.3; s=$(st); fi
-    get; sleep 0.3; t=$(tun); at=$(date +%s%N)
+    g2=$(get); sleep 0.3; w=$(( $(wire) - w )); t=$(tun); grep -qs client-disconnect "$M"/env/*.env && early=" ENDED BEFORE"; at=$(date +%s%N)
     case $5 in
         clean) kill "$(cat "$M/c1.pid")" ;;
         vanish) kill -9 "$(cat "$M/c1.pid")" ;;
@@ -84,9 +94,8 @@ PY
     while (( n++ < 250 )); do e=$(cat "$M"/env/*.env 2>/dev/null | grep client-disconnect | head -1); [[ -n $e ]] && break; sleep 0.1; done
     line=$(( ($(date +%s%N) - at) / 100000000 ))
     sum=$(awk '{gsub(/[a-z_]+=/, ""); print $2 + $3}' <<<"$e")
-    row "$1 $2 $3 $4 $5 | ${sum:-none} $t $(( t - ${sum:-0} )) $((line / 10)).$((line % 10))${s:+ (asked: $s)}"
-    for p in "$M"/c1*.pid "$M/srv.pid"; do kill "$(cat "$p" 2>/dev/null)" 2>/dev/null; done
-    rm -f "$M"/*.pid; for _ in $(seq 50); do [[ -e /sys/class/net/mv0 ]] || break; sleep 0.1; done
+    row "$1 $2 $3 $4 $5 | ${sum:-none} $w $t $(( g1 + g2 )) $((line / 10)).$((line % 10))${s:+ (asked: $s)}$early"
+    clean
 }
 for mode in dco nodco; do for proto in udp tcp; do for end in clean vanish kill replace restart stop; do
     one $mode $proto - no $end; one $mode $proto - yes $end
