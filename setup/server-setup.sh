@@ -143,8 +143,9 @@ on_exit() {
     # Back to the terminal, even if a step that was writing to the log called exit.
     exec 1>&3 2>&4
     ui_restore
-    if (( rc != 0 && SETUP_DONE )); then
-        # Stopped while certbot was being installed: the server is complete, so there is nothing to undo.
+    if (( CERTBOT_RUNNING )); then
+        # Stopped while certbot was being installed: the server is complete, so there is nothing to undo. Not decided by
+        # rc, which can be 0 here when a signal such as Ctrl+C ended the setup.
         say
         warn 'The setup was stopped while it installed certbot, which only the links use.'
         say 'OpenVPN is set up and running. To go on, run the same install command again.'
@@ -714,7 +715,7 @@ RESUME_HOST=''
 RESUME_PORT=''
 RESUME_TCP=''
 CHANGES_STARTED=0
-SETUP_DONE=0
+CERTBOT_RUNNING=0
 CERTBOT_FROM=''
 STEP=0
 STEP_COUNT=5
@@ -803,6 +804,10 @@ run_step 'Starting OpenVPN' start_server
 # The server is complete here. certbot comes after it: the snap store can be slow or blocked, and the VPN does not wait
 # for it. A setup stopped from now on is a finished one, never one to continue or undo.
 printf 'setup_complete\n' >>"$MARKER"
-SETUP_DONE=1
-if [[ -n $CERTBOT_FROM ]]; then run_step 'Installing certbot for trusted links' certbot_step; fi
+CHANGES_STARTED=0
+if [[ -n $CERTBOT_FROM ]]; then
+    CERTBOT_RUNNING=1
+    run_step 'Installing certbot for trusted links' certbot_step
+    CERTBOT_RUNNING=0
+fi
 finish
