@@ -37,8 +37,16 @@ snap_retry_lines() {
     return 0
 }
 
-bash setup/server-setup.sh --yes --host "$HOST" --port 1194
+screen=$(mktemp)
+bash setup/server-setup.sh --yes --host "$HOST" --port 1194 2>&1 | tee "$screen"
 grep -qx setup_complete "$MARKER"
+if command -v snap >/dev/null; then
+    # certbot has a step of its own, after OpenVPN started: the VPN never waits for the snap store.
+    grep -F '[6/6] Installing certbot for trusted links' "$screen" >/dev/null
+    awk 'index($0, "[5/6] Starting OpenVPN") {up = 1} index($0, "[6/6] Installing certbot") {exit !up}' "$screen"
+    echo 'PASS: certbot is installed in the last step, after OpenVPN started.'
+fi
+rm -f -- "$screen"
 echo "PASS: the setup on a public IP address finished."
 setup_times "Ubuntu $(. /etc/os-release && echo "$VERSION_ID"), public address, with certbot"
 snap_retry_lines "Ubuntu $(. /etc/os-release && echo "$VERSION_ID"), public address"

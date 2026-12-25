@@ -4539,7 +4539,8 @@ test_setup_screen_is_quiet() {
     sed -i '1a echo NOISE-FROM-APT' "$E/bin/apt-get"
     out=$(printf '\n\n\n' | bash "$E/setup/server-setup.sh" 2>&1); rc=$?
     rc_is 'setup finishes' 0 "$rc"
-    has 'the steps are numbered' '[5/5] Starting OpenVPN' "$out"
+    has 'the steps are numbered' '[5/6] Starting OpenVPN' "$out"
+    has 'and certbot has a step of its own, the last' '[6/6] Installing certbot for trusted links' "$out"
     lacks 'apt output stays off the screen' 'NOISE-FROM-APT' "$out"
     lacks 'the plan stays off the screen' 'adds the OpenVPN project' "$out"
     grep -q NOISE-FROM-APT "$E/setup.log"; rc_is 'apt output is in the log' 0 "$?"
@@ -5229,7 +5230,8 @@ test_setup_in_a_real_terminal() {
 Server address [203.0.113.50]:  => \r
 VPN port [ => 1194\r
 Enter: Install now => \r
-[5/5] Starting OpenVPN
+[5/6] Starting OpenVPN
+[6/6] Installing certbot for trusted links
 OpenVPN is running on UDP 1194
 EOF
     out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$script" -- bash "$E/setup/server-setup.sh" 2>&1); rc=$?
@@ -5667,7 +5669,7 @@ test_link_names_a_cloudflare_origin_certificate() {
 }
 
 test_setup_installs_certbot_for_links() {
-    local out rc
+    local out rc started asked
     prepare_blank_server
     : > "$STUB_LOG"
     setup_run --host vpn.example.com --port 21194 --yes >/dev/null
@@ -5685,18 +5687,74 @@ test_setup_installs_certbot_for_links() {
     grep -q 'snap install --classic certbot' "$STUB_LOG"; rc_is 'a public IP gets the Certbot snap, new enough for it' 0 "$?"
     grep -qx 'snap certbot' "$E/cfg/.server-setup-started"; rc_is 'also recorded' 0 "$?"
     grep -Eq '^== certbot from the snap store: [0-9]+ s, exit 0$' "$E/setup.log"; rc_is 'the log says how long the snap took' 0 "$?"
+    started=$(grep -n '^systemctl restart openvpn-server@server.service' "$STUB_LOG" | head -n 1 | cut -d: -f1)
+    asked=$(grep -n '^snap install' "$STUB_LOG" | head -n 1 | cut -d: -f1)
+    [[ -n $started && -n $asked ]] && (( started < asked )); rc_is 'OpenVPN is started before the snap store is asked' 0 "$?"
     lacks 'and the screen does not' '== certbot' "$out"
     prepare_blank_server_again
     : > "$E/setup.log"
     # The snap from the run above is gone, so this install really fails.
     rm -f -- "$E/snapd/certbot"
-    FAKE_SNAP_RC=1 setup_run --host 203.0.113.9 --port 21194 --yes >/dev/null
+    out=$(FAKE_SNAP_RC=1 setup_run --host 203.0.113.9 --port 21194 --yes); rc=$?
+    rc_is 'a failed certbot install is no failure of the setup' 0 "$rc"
+    has 'the screen says it was not installed' '[6/6] Installing certbot for trusted links: not installed now' "$out"
+    has 'and that OpenVPN runs' 'OpenVPN is running on UDP 21194' "$out"
+    lacks 'and offers nothing to undo' 'To undo everything' "$out"
+    if grep -qx 'snap certbot' "$E/cfg/.server-setup-started"; then result 0 'a certbot that did not come is not recorded'; else result 1 'a certbot that did not come is not recorded'; fi
     grep -qx setup_complete "$E/cfg/.server-setup-started"; rc_is 'a failed certbot install does not stop the setup' 0 "$?"
     grep -Eq '^== certbot from the snap store: [0-9]+ s, exit 1$' "$E/setup.log"; rc_is 'the log shows the failed snap and its time' 0 "$?"
     prepare_blank_server_again
     : > "$STUB_LOG"
-    setup_run --host 192.168.1.10 --port 21194 --yes >/dev/null
+    out=$(setup_run --host 192.168.1.10 --port 21194 --yes)
     if grep -q 'certbot' "$STUB_LOG"; then result 0 'a private address gets no certbot'; else result 1 'a private address gets no certbot'; fi
+    has 'and has five steps' '[5/5] Starting OpenVPN' "$out"
+    lacks 'none of them for certbot' 'certbot' "$out"
+    prepare_blank_server_again
+    out=$(INSTALLED_PKGS=certbot setup_run --host vpn.example.com --port 21194 --yes)
+    has 'a certbot already there needs no step either' '[5/5] Starting OpenVPN' "$out"
+    lacks 'and the plan does not say it is installed' 'certbot' "$out"
+}
+
+setup_interrupted() {
+    # setup_interrupted <text>: a setup on a public address that gets Ctrl+C once its log holds this text. 1: stopped.
+    : > "$E/setup.log"
+    timeout 60 python3 - "$E/setup/server-setup.sh" "$E/setup.log" "$1" 2>&1 <<'PY'
+import os, signal, subprocess, sys, time
+# Its own process group, as in a terminal, and SIGINT at its default even when the tests run in the background.
+setup = subprocess.Popen(['bash', sys.argv[1], '--host', '203.0.113.9', '--port', '21194', '--yes'], stdin=subprocess.DEVNULL,
+                         start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+while setup.poll() is None and sys.argv[3] not in open(sys.argv[2]).read():
+    time.sleep(0.1)
+time.sleep(0.5)
+if setup.poll() is None:
+    os.killpg(setup.pid, signal.SIGINT)
+sys.exit(1 if setup.wait() else 0)
+PY
+}
+test_setup_stopped_half_way_says_how_to_go_on() {
+    # Ctrl+C while the packages are installed, before OpenVPN runs.
+    local out rc
+    prepare_blank_server
+    sed -i '1a if [[ " $* " == *" -y -q "* ]]; then sleep 20; fi' "$E/bin/apt-get"
+    out=$(setup_interrupted '== apt install: started'); rc=$?
+    rc_is 'the setup was stopped' 1 "$rc"
+    has 'it says the setup did not finish' 'The setup did not finish' "$out"
+    has 'how to go on' 'run the same command' "$out"
+    has 'and how to undo it' "$SETUP_ROOT/lib/remove-server.sh --yes" "$out"
+    lacks 'and not that OpenVPN runs' 'OpenVPN is set up and running' "$out"
+    if grep -qx setup_complete "$E/cfg/.server-setup-started"; then result 0 'it is not recorded as finished'; else result 1 'it is not recorded as finished'; fi
+}
+test_setup_stopped_at_certbot_is_a_finished_one() {
+    # Ctrl+C between the two tries of the snap store: OpenVPN runs, so nothing is to be continued or undone.
+    local out rc
+    prepare_blank_server
+    out=$(FAKE_SNAP_RC=1 DARBAN_SNAP_RETRY_DELAY=20 setup_interrupted 'trying once more'); rc=$?
+    rc_is 'the setup was stopped' 1 "$rc"
+    has 'it says OpenVPN runs' 'OpenVPN is set up and running' "$out"
+    lacks 'and not that the setup did not finish' 'The setup did not finish' "$out"
+    lacks 'nor how to undo it' 'To undo everything' "$out"
+    grep -qx setup_complete "$E/cfg/.server-setup-started"; rc_is 'it is recorded as finished' 0 "$?"
+    ok_if 'and its server stays' test -s "$E/server/server.conf"
 }
 
 fake_snap() {

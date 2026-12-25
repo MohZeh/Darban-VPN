@@ -47,7 +47,7 @@ Each question shows a suggestion. **Press Enter to accept it.**
 
 Nothing is installed before the third answer; until then the tool only refreshes the list of packages. To see the full plan first, press `2` and then Enter on **Show details**.
 
-**You should see:** five short steps, and then `Your VPN server is ready`.
+**You should see:** five short steps, a sixth for `certbot` when the address can have a trusted certificate, and then `Your VPN server is ready`.
 
 **If not:** the screen shows the last lines of the log. Run the same command again, and it continues from where it stopped. To undo everything, use the command shown on the screen.
 
