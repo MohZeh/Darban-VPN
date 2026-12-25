@@ -5715,23 +5715,40 @@ test_setup_installs_certbot_for_links() {
     lacks 'and the plan does not say it is installed' 'certbot' "$out"
 }
 
-test_setup_stopped_at_certbot_is_a_finished_one() {
-    # Ctrl+C between the two tries of the snap store: OpenVPN runs, so nothing is to be continued or undone.
-    local out rc
-    prepare_blank_server
+setup_interrupted() {
+    # setup_interrupted <text>: a setup on a public address that gets Ctrl+C once its log holds this text. 1: stopped.
     : > "$E/setup.log"
-    out=$(FAKE_SNAP_RC=1 DARBAN_SNAP_RETRY_DELAY=20 timeout 60 python3 - "$E/setup/server-setup.sh" "$E/setup.log" 2>&1 <<'PY'
+    timeout 60 python3 - "$E/setup/server-setup.sh" "$E/setup.log" "$1" 2>&1 <<'PY'
 import os, signal, subprocess, sys, time
 # Its own process group, as in a terminal, and SIGINT at its default even when the tests run in the background.
 setup = subprocess.Popen(['bash', sys.argv[1], '--host', '203.0.113.9', '--port', '21194', '--yes'], stdin=subprocess.DEVNULL,
                          start_new_session=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
-while setup.poll() is None and 'trying once more' not in open(sys.argv[2]).read():
+while setup.poll() is None and sys.argv[3] not in open(sys.argv[2]).read():
     time.sleep(0.1)
 time.sleep(0.5)
-os.killpg(setup.pid, signal.SIGINT)
+if setup.poll() is None:
+    os.killpg(setup.pid, signal.SIGINT)
 sys.exit(1 if setup.wait() else 0)
 PY
-    ); rc=$?
+}
+test_setup_stopped_half_way_says_how_to_go_on() {
+    # Ctrl+C while the packages are installed, before OpenVPN runs.
+    local out rc
+    prepare_blank_server
+    sed -i '1a if [[ " $* " == *" -y -q "* ]]; then sleep 20; fi' "$E/bin/apt-get"
+    out=$(setup_interrupted '== apt install: started'); rc=$?
+    rc_is 'the setup was stopped' 1 "$rc"
+    has 'it says the setup did not finish' 'The setup did not finish' "$out"
+    has 'how to go on' 'run the same command' "$out"
+    has 'and how to undo it' "$SETUP_ROOT/lib/remove-server.sh --yes" "$out"
+    lacks 'and not that OpenVPN runs' 'OpenVPN is set up and running' "$out"
+    if grep -qx setup_complete "$E/cfg/.server-setup-started"; then result 0 'it is not recorded as finished'; else result 1 'it is not recorded as finished'; fi
+}
+test_setup_stopped_at_certbot_is_a_finished_one() {
+    # Ctrl+C between the two tries of the snap store: OpenVPN runs, so nothing is to be continued or undone.
+    local out rc
+    prepare_blank_server
+    out=$(FAKE_SNAP_RC=1 DARBAN_SNAP_RETRY_DELAY=20 setup_interrupted 'trying once more'); rc=$?
     rc_is 'the setup was stopped' 1 "$rc"
     has 'it says OpenVPN runs' 'OpenVPN is set up and running' "$out"
     lacks 'and not that the setup did not finish' 'The setup did not finish' "$out"

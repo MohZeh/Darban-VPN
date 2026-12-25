@@ -139,17 +139,17 @@ apt_run() { apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 -o Acquire:
 new_packages() { awk '$1=="Inst" && $3 !~ /^\[/ {print $2}'; }
 in_container() { command -v systemd-detect-virt >/dev/null && systemd-detect-virt --container --quiet; }
 on_exit() {
-    local rc=$?
+    # What it says follows how far the setup came, not the exit status, which can be 0 here when a signal such as
+    # Ctrl+C ended the setup.
     # Back to the terminal, even if a step that was writing to the log called exit.
     exec 1>&3 2>&4
     ui_restore
     if (( CERTBOT_RUNNING )); then
-        # Stopped while certbot was being installed: the server is complete, so there is nothing to undo. Not decided by
-        # rc, which can be 0 here when a signal such as Ctrl+C ended the setup.
+        # Stopped while certbot was being installed: the server is complete, so there is nothing to undo.
         say
         warn 'The setup was stopped while it installed certbot, which only the links use.'
         say 'OpenVPN is set up and running. To go on, run the same install command again.'
-    elif (( rc != 0 && CHANGES_STARTED )); then
+    elif (( CHANGES_STARTED )); then
         say
         if [[ -s $SETUP_LOG ]]; then
             say "The last lines of $SETUP_LOG:"
