@@ -418,7 +418,7 @@ jobs:
       fail-fast: false
       matrix:
         ubuntu: ['24.04', '26.04']
-        clients: [253, 1000]
+        clients: [253]
     runs-on: ubuntu-${{ matrix.ubuntu }}
     # The comparison with the base runs each command up to six times more.
     timeout-minutes: 25

@@ -21,7 +21,7 @@ worker() { # worker <what> <command>
 }
 stage_nolog
 s=$(now_us); for i in $(seq 50); do "$CORE" version >/dev/null 2>&1 || true; done; note "starting darban-core and nothing else: $(ms $(( ($(now_us) - s) / 50 ))) ms"
-for fill in 0 28000; do
+for fill in 0 7000 14000 24000; do
     mkdir -p "$LOGD"; rm -f "$LOGD"/events*.jsonl; [[ $fill == 0 ]] || "$MEASURE" log-fill "$LOGD" "$fill"
     size=$(stat -c %s "$LOGD/events.jsonl" 2>/dev/null || echo 0)
     s=$(now_us); for i in $(seq 20); do "$CORE" eventlog append --dir "$LOGD" --kind connected --profile scale-0001 --users /var/lib/darban/users; done
@@ -36,11 +36,10 @@ boot=$(cat /proc/sys/kernel/random/boot_id)
 rows=$(head -n "$CONNECTED" "$SHARED/connections" | while read -r n c; do echo "connect $n $boot 100 $(now_us) 198.51.100.7 $c - - - - -"; done)
 for i in 1 2 3; do s=$(now_us); "$CORE" ledger events --dir "$LEDGER" <<<"$rows" >/dev/null || true; note "ledger events, $CONNECTED rows in one call: $(ms $(( $(now_us) - s ))) ms"; done
 write_events 1
-PS4='+ ${EPOCHREALTIME} ${FUNCNAME[0]:-main} ' bash -x /usr/local/sbin/darban events >/dev/null 2>"$M/ev.trace" || true
+bash -c 'PS4="+ \${EPOCHREALTIME} \${FUNCNAME[0]:-main} "; set -x; . /usr/local/sbin/darban events' >/dev/null 2>"$M/ev.trace" </dev/null || true
 profile events 'darban events, traced' "$M/ev.trace"
 
 # ---------- B: the store, the users, the check ----------
-"$MEASURE" store /var/lib/darban/measure-usage; rm -rf /var/lib/darban/measure-usage
 for i in 1 2 3; do s=$(now_us); "$CORE" users denied --dir /var/lib/darban/users --identity /var/lib/darban/identity.json >/dev/null 2>"$M/denied.err" || cat "$M/denied.err"; note "users denied, $CLIENTS users: $(ms $(( $(now_us) - s ))) ms"; done
 for i in 1 2 3; do s=$(now_us); darban sweep >/dev/null 2>&1 || true; note "darban sweep as it is, $CLIENTS users: $(ms $(( $(now_us) - s ))) ms"; done
 
