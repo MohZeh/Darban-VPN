@@ -618,8 +618,10 @@ echo "PASS: with UDP dropped, a profile with both reaches TCP, in $T1_SECONDS s.
 # volume, which ends the session at the check and refuses the profile until there is more. The five-minute timer is off meanwhile.
 vol_user=$("$CORE" users list --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --search t1both | awk -F '\t' '$1 == "user" && $5 == "t1both" {print $2}')
 [[ $vol_user =~ ^[0-9a-f]{32}$ ]] || { echo 'FAIL: t1both is no user.'; exit 1; }
+# The setup picks the VPN network by itself; the server is its first address.
+vol_server=$(awk '$1 == "server" {sub(/0$/, "1", $2); print $2; exit}' "$CONF")
 vol_usage() { "$CORE" users get --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --id "$vol_user" | awk -F '\t' -v f="$1" '$1 == "usage" {print $f}'; }
-vol_move() { ip netns exec "$NS-t" ping -q -c 50 -i 0.05 -s 1200 -W 2 10.8.0.1 >"$LOG/vol-ping.log" || { cat "$LOG/vol-ping.log"; echo 'FAIL: nothing answers inside the tunnel.'; exit 1; }; }
+vol_move() { ip netns exec "$NS-t" ping -q -c 50 -i 0.05 -s 1200 -W 2 "$vol_server" >"$LOG/vol-ping.log" || { cat "$LOG/vol-ping.log"; echo 'FAIL: nothing answers inside the tunnel.'; exit 1; }; }
 vol_open() { [[ -n $(t1_rows) ]]; }
 vol_check() { systemctl start darban-sweep.service || { journalctl -u darban-sweep.service -n 20 --no-pager; echo 'FAIL: the five-minute check failed.'; exit 1; }; }
 systemctl stop darban-sweep.timer
