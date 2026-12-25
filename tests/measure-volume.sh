@@ -97,9 +97,77 @@ PY
     row "$1 $2 $3 $4 $5 | ${sum:-none} $w $t $(( g1 + g2 )) $((line / 10)).$((line % 10))${s:+ (asked: $s)}$early"
     clean
 }
-for mode in dco nodco; do for proto in udp tcp; do for end in clean vanish kill replace restart stop; do
-    one $mode $proto - no $end; one $mode $proto - yes $end
-done; done; done
-for every in 1 5; do for proto in udp tcp; do for end in clean vanish kill replace; do one dco $proto $every no $end; done; done; done
-# What a status file every second costs with this many sessions is measured on the server of the scale test, not here.
+
+# ---------- the same traffic, by OpenVPN and by nftables ----------
+count_nft() { nft -j list table ip dvmc | python3 -c 'import json,sys
+n=0
+def walk(x):
+    global n
+    if isinstance(x, dict):
+        if "counter" in x and isinstance(x["counter"], dict): n += x["counter"].get("bytes", 0)
+        else: [walk(v) for v in x.values()]
+    elif isinstance(x, list): [walk(v) for v in x]
+for o in json.load(sys.stdin)["nftables"]:
+    if "set" in o: walk(o["set"].get("elem", []))
+print(n)'; }
+table() { nft -f - <<'N1'
+table ip dvmc
+delete table ip dvmc
+table ip dvmc {
+ set up { type ipv4_addr; size 1024; flags dynamic; counter; }
+ set down { type ipv4_addr; size 1024; flags dynamic; counter; }
+ chain u { type filter hook prerouting priority filter; policy accept; iifname "mv0" update @up { ip saddr }; }
+ chain d { type filter hook postrouting priority filter; policy accept; oifname "mv0" update @down { ip daddr }; }
+}
+N1
+}
+row "nft: mode proto what | openvpn nft"
+for mode in dco nodco; do for proto in udp tcp; do
+    srv $mode - && table && cl $proto '' && sleep 0.3
+    b=$(st); a=$(count_nft); g=$(get); g=$g+$(get); sleep 0.5; row "nft: $mode $proto downloads $g | $(( $(st) - b )) $(( $(count_nft) - a ))"
+    b=$(st); a=$(count_nft); ip netns exec dvm1 ping -q -c 500 -i 0.005 -s 100 10.77.0.1 | tail -2 | head -1; sleep 0.5; row "nft: $mode $proto 500-small-pings | $(( $(st) - b )) $(( $(count_nft) - a ))"
+    # The end by itself: what nftables still holds once the session is gone.
+    b=$(st); a=$(count_nft); g=$(get); kill "$(cat "$M/c1.pid")"
+    for _ in $(seq 100); do e=$(cat "$M"/env/*.env 2>/dev/null | grep client-disconnect | head -1); [[ -n $e ]] && break; sleep 0.1; done
+    row "nft: $mode $proto a-download-of-$g-and-the-end | $(( $(awk '{gsub(/[a-z_]+=/, ""); print $2 + $3}' <<<"$e") - b )) $(( $(count_nft) - a ))"
+    clean
+done; done
+nft delete table ip dvmc
+# ---------- what the counting costs the traffic ----------
+head -c 400000000 /dev/zero >"$M/www/big"
+row "speed: mode proto table | MB/s of five downloads of 400 MB, in turn without and with the counters"
+for mode in dco nodco; do for proto in udp tcp; do
+    srv $mode - && cl $proto '' && sleep 0.3; off=''; on=''; coff=''; con=''
+    busy() { awk '/^cpu / {print $2 + $3 + $4 + $7 + $8 + $9}' /proc/stat; }
+    big() { ip netns exec dvm1 curl -s -o /dev/null --max-time 60 -w '%{speed_download} %{size_download}' http://198.18.53.2:8099/big | awk '{printf "%d%s ", $1 / 1000000, ($2 == 400000000 ? "" : "(SHORT)")}'; }
+    big >/dev/null
+    for _ in 1 2 3 4 5; do
+        nft delete table ip dvmc 2>/dev/null; c=$(busy); off+=$(big); coff+="$(( $(busy) - c )) "
+        table; c=$(busy); on+=$(big); con+="$(( $(busy) - c )) "
+    done
+    row "speed: $mode $proto without | $off cpu-ticks $coff"; row "speed: $mode $proto with | $on cpu-ticks $con"
+    nft delete table ip dvmc; clean
+done; done
+
+# ---------- what reading the numbers more often costs ----------
+ticks() { awk '{print $14 + $15}' "/proc/$(cat "$M/srv.pid")/stat"; }
+row "cost: status-line sessions | cpu-ms-of-openvpn in 30 s"
+for every in 60 1; do
+    srv dco $every || continue
+    kill "$(cat "$M/srv.pid")"; sleep 1; echo duplicate-cn >>"$M/srv.conf"; sed -i 's/^keepalive .*/keepalive 10 60/' "$M/srv.conf"; rm -f "$M/m.sock" "$M/srv.log"
+    openvpn --config "$M/srv.conf" --daemon --writepid "$M/srv.pid" --log "$M/srv.log"; sleep 1
+    cl udp '' ; sed -i 's/^verb 3/verb 1/' "$M/c1.conf"
+    for i in $(seq 199); do ip netns exec dvm1 openvpn --config "$M/c1.conf" --daemon --log /dev/null; sleep 0.05; done
+    for _ in $(seq 60); do n=$("$CORE" mgmt status --conf "$M/srv.conf" --timeout 3 | grep -c '^CLIENT_LIST'); (( n >= 200 )) && break; sleep 1; done
+    sleep 5; a=$(ticks); sleep 30; row "cost: $every $n | $(( ($(ticks) - a) * 1000 / $(getconf CLK_TCK) ))"
+    clean
+done
+
+# ---------- the line in server.conf, with the unit's own --status ----------
+conf=/etc/openvpn/server/server.conf; f=/run/openvpn-server/status-server.log
+seen() { local i last='' now='' n=0; for i in $(seq 50); do now=$(stat -c %Y.%y "$f"); [[ $now == "$last" ]] || (( n++ )); last=$now; sleep 0.1; done; echo "$n"; }
+ls -l "$f"; row "unit: as it is | written $(seen) time(s) in 5 s"
+cp -p "$conf" "$M/conf"; echo "status $f 1" >>"$conf"; systemctl restart openvpn-server@server.service; sleep 3
+row "unit: with the line | $(systemctl is-active openvpn-server@server.service), written $(seen) time(s) in 5 s"; ls -l "$f"; head -3 "$f"
+cp -p "$M/conf" "$conf"; systemctl restart openvpn-server@server.service
 kill $web 2>/dev/null; for i in 1 3; do ip netns del "dvm$i"; done
