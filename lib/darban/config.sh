@@ -64,10 +64,8 @@ MADE_ID='' MADE_NAME='' MADE_OFFERED=''
 # Seconds the management interface may take to answer; the five-minute check waits 3 at most.
 MGMT_TIMEOUT=10
 # lib/darban/events.sh
-EVENT_RE='^darban-event 1 (connect|disconnect) ([A-Za-z0-9][A-Za-z0-9._@+-]{0,127}) ([0-9a-f-]{36}) ([0-9]{1,12}) ([0-9]{16}) ([0-9A-Fa-f.:]{2,45}|-) ([0-9A-Fa-f:]{1,64}|-) ([0-9]{1,20}|-) ([0-9]{1,20}|-) ([0-9]{1,10}|-) ([0-9]{1,12}|-)( [0-9a-f]{16})?$'
-EVENT_RUN='' EVENT_SEQ=0 EVENT_TAKEN=0 EVENT_WHY='' EVENT_REJECTED=0 EVENT_REJECT_WHY=''
+EVENT_RUN='' EVENT_TAKEN=0 EVENT_WHY=''
 EVENT_DONE=0 EVENT_LEFT=0 EVENT_DEADLINE=0 EXPIRE_DIRTY=0
-EVENT_FIELDS=()
 # A mark the worker leaves in new/ when it stopped at its limit with work left: the path unit then starts it again.
 EVENT_RERUN=.darban-rerun
 LM_NAME='' LM_EXPIRES='' LM_CREATED='' LM_BOOT='' LM_CS='' LM_US='' LM_SHARE=''

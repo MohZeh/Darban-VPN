@@ -11,6 +11,7 @@
 //	darban-core linkd --dir DIR --cert FILE --key FILE --host HOST --port N [options]
 //	darban-core backup pack|outer|check|conf|value|prune [options]
 //	darban-core ledger client|events|share ... [options]
+//	darban-core queue take|finish --dir DIR [options]
 //	darban-core ca id|list|check [options]
 //	darban-core cert info|crl [options]
 //	darban-core job new|begin|get|list|step|output|finish|fail|pump --dir DIR [options]
@@ -50,6 +51,7 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/linkd"
 	"github.com/MohZeh/Darban-VPN/internal/mgmt"
 	"github.com/MohZeh/Darban-VPN/internal/programs"
+	"github.com/MohZeh/Darban-VPN/internal/queue"
 	"github.com/MohZeh/Darban-VPN/internal/records"
 	"github.com/MohZeh/Darban-VPN/internal/settings"
 	"github.com/MohZeh/Darban-VPN/internal/users"
@@ -66,6 +68,7 @@ const usage = `Usage:
   darban-core mgmt COMMAND [options]
   darban-core backup COMMAND [options]
   darban-core ledger COMMAND [options]
+  darban-core queue COMMAND [options]
   darban-core ca COMMAND [options]
   darban-core cert COMMAND [options]
   darban-core persons COMMAND [options]
@@ -113,9 +116,9 @@ of an action and writes its result as JSON. Both fail, and write nothing, on a r
 
 json turns the records of an action (lib/darban/core.sh, record) on standard input into a JSON array, one object a
 record. A record of a kind it does not know, or with the wrong number of fields, fails it, and nothing is written.
-` + geo.Usage + linkd.Usage + mgmt.Usage + backup.Usage + ledger.Usage + cafile.Usage + certcheck.Usage + identity.Usage + users.Usage + eventlog.Usage + auth.Usage + programs.Usage + jobs.Usage + settings.Usage + homecopy.Usage
+` + geo.Usage + linkd.Usage + mgmt.Usage + backup.Usage + ledger.Usage + queue.Usage + cafile.Usage + certcheck.Usage + identity.Usage + users.Usage + eventlog.Usage + auth.Usage + programs.Usage + jobs.Usage + settings.Usage + homecopy.Usage
 
-// stdin is where --online -, json, ledger events, a certificate for cert info and a password for persons read.
+// stdin is where --online -, json, ledger events, queue finish, a certificate for cert info and a password for persons read.
 var stdin io.Reader = os.Stdin
 
 // errUsage is a mistake in the command line.
@@ -171,6 +174,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return programs.Run(args[1:], stdin, stdout, stderr, auth.Programs)
 	case "users":
 		return users.Run(args[1:], stdin, stdout, stderr)
+	case "queue":
+		return queue.Run(args[1:], stdin, stdout, stderr)
 	case "eventlog":
 		return eventlog.Run(args[1:], stdout, stderr)
 	case "home-copy":
