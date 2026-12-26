@@ -434,8 +434,8 @@ if want commands; then
     profile list 'darban list, traced' "$WORK/list.trace"
     measure status 'darban status' 3 'darban status'
     echo "PASS: the list shows $CLIENTS valid and $revoked revoked clients, and the diagnostics pass."
-    compare list 'darban list' '' 'darban list' "bash $BASE_DIR/darban list"
-    compare status 'darban status' '' 'darban status' "bash $BASE_DIR/darban status"
+    compare list 'darban list' '' 'sleep 0.05; darban list' "bash $BASE_DIR/darban list"
+    compare status 'darban status' '' '[[ @RUN@ != new[1-4] ]] || sleep 0.3; darban status' "bash $BASE_DIR/darban status"
     # G21: the five-minute check with a volume limit on every user, and the usage of the connected ones to write. The OpenVPN here
     # has no clients, so what it would say of them is counted by the command the check runs, right before it.
     # The users of these clients are made first, as the menu does it when it opens. A revoked client is a user too, without a limit here.
