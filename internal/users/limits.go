@@ -10,6 +10,8 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/caindex"
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/internal/usage"
+	"github.com/MohZeh/Darban-VPN/internal/watch"
 )
 
 // The duration of a user, enforced (G21, docs/design/users-and-profiles.md): when it starts, when it ends, and who may
@@ -80,6 +82,18 @@ type Limits struct {
 	Limited int
 	// Damaged are the users whose files cannot be read, by ID, sorted. What the list says of their profiles stays.
 	Damaged []string
+	// Watched is how many users with a volume limit are connected and watched between two checks (Watch).
+	Watched int
+}
+
+// Watch is an answer of OpenVPN from which Limits writes the file of the watcher (internal/watch).
+type Watch struct {
+	// Dir is the watcher's folder.
+	Dir string
+	// Asked is when OpenVPN was asked, in hundredths of a second since boot.
+	Asked int64
+	// Open are the sessions it said. What they moved is counted already (Count).
+	Open []Traffic
 }
 
 // Refusals is what Limits looks at besides the users, to know whom OpenVPN refuses; either may be "".
@@ -90,6 +104,8 @@ type Refusals struct {
 	// PKI is the CA's folder. A profile that was revoked or removed, and whose certificate the CA's database does not have, is
 	// in no CRL, so it is refused by the list, unless it is another CA's.
 	PKI string
+	// Watch, unless it is nil, is an answer of OpenVPN, from which the file of the watcher is written.
+	Watch *Watch
 }
 
 // listFirst is the first line of darban-denied, as engine_deny_write (lib/darban/engine.sh) writes it.
@@ -117,7 +133,7 @@ func (r Refusals) names() ([]string, error) {
 	return out, nil
 }
 
-// Limits reads the users as they are, under the store's lock, and writes nothing; like Servable, it checks nothing of
+// Limits reads the users as they are, under the store's lock, and writes nothing but the file of r.Watch; like Servable, it checks nothing of
 // who asks. A user whose file cannot be read is named in Damaged, and holds nobody else up.
 func (s *Store) Limits(r Refusals) (Limits, error) {
 	var out Limits
@@ -135,17 +151,20 @@ func (s *Store) Limits(r Refusals) (Limits, error) {
 		return out, err
 	}
 	out.Damaged = damaged
-	left, err := s.refusedStill(all, len(damaged) > 0, r)
+	still, err := s.refusedStill(all, len(damaged) > 0, r)
 	if err != nil {
 		return out, err
 	}
-	out.Denied = left
+	out.Denied = still
 	now := s.now()
-	full, unread := make([]bool, len(all)), make([]bool, len(all))
+	full, unread, left := make([]bool, len(all)), make([]bool, len(all)), make([]uint64, len(all))
 	each(len(all), func(i int) {
 		if u := all[i]; u.Volume > 0 {
 			r, err := s.usage(u)
 			full[i], unread[i] = err == nil && r.Used() >= u.Volume, err != nil
+			if err == nil {
+				left[i] = u.Volume - min(r.Used(), u.Volume)
+			}
 		}
 	})
 	var refused []string
@@ -196,7 +215,38 @@ func (s *Store) Limits(r Refusals) (Limits, error) {
 	sort.Strings(out.Denied)
 	out.Denied = slices.Compact(out.Denied)
 	sort.Strings(out.Waiting)
+	if r.Watch != nil {
+		// Without the file nobody is watched, and the five-minute check does what it always does: that stops nothing here.
+		out.Watched, _ = r.Watch.write(all, left, now)
+	}
 	return out, nil
+}
+
+// write writes the file of the watcher: the users with something left who may connect, and where they are connected.
+func (w *Watch) write(all []*User, left []uint64, now int64) (int, error) {
+	holder, lefts := map[string]string{}, map[string]uint64{}
+	for i, u := range all {
+		if left[i] == 0 || !u.watched(now) {
+			continue
+		}
+		lefts[u.ID] = left[i]
+		for _, p := range u.Profiles {
+			holder[p.ID] = u.ID
+		}
+	}
+	open := map[string]string{}
+	for _, t := range w.Open {
+		if id := holder[t.Profile]; t.Open && t.Address != "" {
+			open[t.Address] = id
+		}
+	}
+	return watch.Put(w.Dir, w.Asked, open, lefts)
+}
+
+// watched reports whether u is one the watcher looks after while they are connected and have something left: whoever may not
+// connect is the next check's.
+func (u *User) watched(now int64) bool {
+	return u.Volume > 0 && u.Status != Suspended && !u.Ended(now)
 }
 
 // refusedStill are the profiles refused for another reason than the state of a user who can be read (Refusals).
@@ -258,9 +308,11 @@ func (s *Store) Denied() ([]string, error) {
 
 // Seen is a connection of a profile that OpenVPN accepted: Up is when, in hundredths of a second since the boot, and At
 // the wall clock then, in microseconds. Both 0 is a profile that is connected now, whenever it connected.
+// Address is the one it has in the tunnel, or "".
 type Seen struct {
 	Profile string
 	Up, At  int64
+	Address string
 }
 
 // moment is when c was made, as the clock of now says it. The age of a connection is taken from the clock since boot,
@@ -288,33 +340,44 @@ type Started struct {
 // now, as Seen has it. Whoever does not wait is left as they are and nothing is written for them, so a connection read
 // twice, or two at the same moment, change nothing more. Only the users of the profiles given are read. A user that cannot
 // be read or written does not stop the others; the error says so at the end. It checks nothing of who asks.
-func (s *Store) Connected(up int64, seen []Seen) ([]Started, error) {
+//
+// With the folder of the watcher in dir, the connections of a user with a volume limit join its file; watched says that there
+// were such. One that cannot be written there waits for the next check.
+func (s *Store) Connected(up int64, seen []Seen, dir string) (out []Started, watched bool, err error) {
 	unlock, err := lock(s.lockPath())
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer unlock()
 	made, err := s.exists()
 	if err != nil || !made {
-		return nil, err
+		return nil, false, err
 	}
 	ix, _, err := s.loadIndex()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(seen) > 0 {
 		s.beginUsage()
 	}
 	now := s.now()
-	var out []Started
 	var failed []error
+	var join []watch.User
 	for _, c := range seen {
 		u, err := s.holder(ix, c.Profile)
 		if err != nil {
 			failed = append(failed, err)
 			continue
 		}
-		if u == nil || !u.waits() {
+		if u == nil {
+			continue
+		}
+		if dir != "" && c.Address != "" && u.watched(now) {
+			if r, err := s.usage(u); err == nil && r.Used() < u.Volume {
+				join = append(join, watch.User{ID: u.ID, Left: min(u.Volume-r.Used(), usage.MaxBytes), Addresses: []watch.Address{{Address: c.Address, At: up}}})
+			}
+		}
+		if !u.waits() {
 			continue
 		}
 		u.Started = c.moment(now, up, u.Created)
@@ -325,7 +388,10 @@ func (s *Store) Connected(up int64, seen []Seen) ([]Started, error) {
 		}
 		out = append(out, Started{ID: u.ID, At: u.Started})
 	}
-	return out, errors.Join(failed...)
+	if err := watch.Add(dir, join); err != nil {
+		failed = append(failed, err)
+	}
+	return out, len(join) > 0, errors.Join(failed...)
 }
 
 // The states of a user's days: they wait for the first connection, they run, or they have ended.

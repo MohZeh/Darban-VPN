@@ -148,7 +148,7 @@ install -d -o root -g root -m 755 /usr/local/libexec
 darban_place_file 755 bin/darban-ovpn-event /usr/local/libexec/darban-ovpn-event
 # The sender of backups (Maintenance 5), which the stubs in the hooks folder start: root's alone.
 darban_place_file 700 bin/darban-backup-send /usr/local/libexec/darban-backup-send
-for unit in darban-events-setup.service darban-events.path darban-events.service darban-sweep.timer darban-sweep.service darban-expire.service; do
+for unit in darban-events-setup.service darban-events.path darban-events.service darban-sweep.timer darban-sweep.service darban-sweep.path darban-watch.path darban-watch.service darban-expire.service; do
     install -o root -g root -m 644 "systemd/$unit" "/etc/systemd/system/$unit"
 done
 # systemd names the unit of a mount after its path.
@@ -268,7 +268,9 @@ fi
 # Connection events: the queue and its jobs first, then the lines in server.conf, which the tool writes only when
 # every check passes, with one restart and the way back. Without them, links end when they expire, or when the
 # five-minute check sees the connection.
-if systemctl enable --now 'run-darban\x2devents.mount' darban-events-setup.service darban-events.path darban-sweep.timer >/dev/null 2>&1; then
+if systemctl enable --now 'run-darban\x2devents.mount' darban-events-setup.service darban-events.path darban-sweep.timer darban-sweep.path darban-watch.path >/dev/null 2>&1; then
+    # The watcher of the volumes goes on as the new version, when it runs.
+    systemctl try-restart darban-watch.service >/dev/null 2>&1 || true
     /usr/local/sbin/darban enable-events </dev/null || echo 'NOTE: connection events were not turned on. Running the same command again tries once more; see: sudo darban status' >&2
 else
     echo 'NOTE: the queue of connection events did not start, so they stay off. See: systemctl status darban-events-setup.service' >&2

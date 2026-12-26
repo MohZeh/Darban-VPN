@@ -206,7 +206,7 @@ systemctl stop darban-expire.timer >/dev/null 2>&1 || true
 # And the timer of a change of settings that waits: it would put files back into what is being removed.
 systemctl stop 'darban-settings-rollback-*.timer' >/dev/null 2>&1 || true
 # Then everything else of this tool that writes in $STATE_DIR: what starts the others first.
-for unit in darban-api.socket darban-events.path darban-sweep.timer darban-crl.timer darban-geo.timer 'darban-api@*.service' 'darban-job-*.service' \
+for unit in darban-api.socket darban-events.path darban-watch.path darban-sweep.path darban-watch.service darban-sweep.timer darban-crl.timer darban-geo.timer 'darban-api@*.service' 'darban-job-*.service' \
     'darban-settings-rollback-*.service' darban-events.service darban-sweep.service darban-expire.service darban-crl.service darban-geo.service \
     darban-backup.service darban-links.service; do
     systemctl stop "$unit" >/dev/null 2>&1 || true

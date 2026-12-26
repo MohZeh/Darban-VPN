@@ -11,6 +11,7 @@ import (
 
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/usage"
+	"github.com/MohZeh/Darban-VPN/internal/watch"
 )
 
 const (
@@ -501,4 +502,119 @@ func TestTheEndOfASessionHasWhatTheKernelCounted(t *testing.T) {
 	writeFile(t, path, string(good))
 	run("the event again", "", gone+tableOf("all", 9000))
 	m.used(t, "the rest of the session, once", 100+5000)
+}
+
+// The file of the watcher: who has a limit, may connect and is connected, with what is left after the count.
+func TestWhomTheWatcherWatches(t *testing.T) {
+	m := newMetered(t)
+	dir := filepath.Join(t.TempDir(), "watch")
+	file := func(what, want string) {
+		t.Helper()
+		f, err := watch.Read(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if f != nil {
+			for _, u := range f.Users {
+				got += fmt.Sprintf("%s %d", u.ID, u.Left)
+				for _, a := range u.Addresses {
+					got += " " + a.Address
+				}
+			}
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", what, got, want)
+		}
+	}
+	at := func(profile, address string, bytes uint64) Traffic {
+		s := m.now(profile, bytes)
+		s.Address = address
+		return s
+	}
+	limits := func(asked int64, open ...Traffic) int {
+		t.Helper()
+		l, err := m.store.Limits(Refusals{Watch: &Watch{Dir: dir, Asked: asked, Open: open}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l.Watched
+	}
+	connect := func(profile, address string) bool {
+		t.Helper()
+		s := m.seen(profile, 1, 0)
+		s.Address = address
+		_, watched, err := m.store.Connected(bootUp, []Seen{s}, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return watched
+	}
+
+	if connect(m.one, "") {
+		t.Error("a connection without an address is watched")
+	}
+	file("no address", "")
+	if !connect(m.one, "10.8.0.2") {
+		t.Error("a new connection is not watched")
+	}
+	file("a new connection", m.user+" 1000 10.8.0.2")
+
+	m.at(m.start + 60)
+	open := []Traffic{at(m.one, "10.8.0.2", 300), at(m.two, "10.8.0.3", 200)}
+	m.count(t, open...)
+	if n := limits(bootUp+5000, append(open, at(cn(t), "10.8.0.4", 5))...); n != 1 {
+		t.Errorf("%d users are watched, not 1", n)
+	}
+	file("both profiles", m.user+" 500 10.8.0.2 10.8.0.3")
+
+	// Nobody who has nothing left, is suspended, or has no limit.
+	m.count(t, at(m.one, "10.8.0.2", 900))
+	if n := limits(bootUp+10000, open...); n != 0 || connect(m.one, "10.8.0.2") {
+		t.Errorf("a user whose volume is used up is watched: %d", n)
+	}
+	file("used up", "")
+	if _, err := m.store.SetVolume(root, m.user, 5000); err != nil {
+		t.Fatal(err)
+	}
+	limits(bootUp+15000, open...)
+	file("more volume", m.user+" 3900 10.8.0.2 10.8.0.3")
+	if _, err := m.store.Suspend(root, m.user); err != nil {
+		t.Fatal(err)
+	}
+	if n := limits(bootUp+20000, open...); n != 0 || connect(m.one, "10.8.0.2") {
+		t.Errorf("a suspended user is watched: %d", n)
+	}
+	if _, err := m.store.Resume(root, m.user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.store.SetVolume(root, m.user, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := limits(bootUp+25000, open...); n != 0 || connect(m.one, "10.8.0.2") {
+		t.Errorf("a user without a limit is watched: %d", n)
+	}
+	file("no limit", "")
+
+	// The commands.
+	if _, err := m.store.SetVolume(root, m.user, 1<<40); err != nil {
+		t.Fatal(err)
+	}
+	m.stdin = m.one + " 5 1700000000000000 10.8.0.9\n"
+	if rc, out, errText := call(m.fixture, "connected", "--uptime", "100", "--watch", dir); rc != 0 || out != "watched\n" {
+		t.Errorf("connected: %d %q %q", rc, out, errText)
+	}
+	m.stdin = m.one + " 5 1700000000000000\n"
+	if rc, out, errText := call(m.fixture, "connected", "--uptime", "100", "--watch", dir); rc != 0 || out != "" {
+		t.Errorf("connected, without an address: %d %q %q", rc, out, errText)
+	}
+	m.stdin = "open " + m.two + " 5 1 1 10.8.0.7\n"
+	if rc, out, errText := call(m.fixture, "denied", "--watch", dir, "--asked", "5000"); rc != 0 || out != "metered\t1\nwatched\t1\n" {
+		t.Errorf("denied: %d %q %q", rc, out, errText)
+	}
+	for _, bad := range [][]string{{"--watch", dir}, {"--asked", "5"}, {"--watch", dir, "--asked", "-1"}} {
+		if rc, _, _ := call(m.fixture, append([]string{"denied"}, bad...)...); rc != 2 {
+			t.Errorf("denied %v is taken", bad)
+		}
+	}
 }

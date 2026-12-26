@@ -96,7 +96,7 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
   profile-remove [--id USER] --profile CN
   suspend --id USER, resume --id USER
            each prints "user ID VERSION"; a user's change of status is the same again, and changes nothing
-  denied [--list FILE] [--pki DIR]
+  denied [--list FILE] [--pki DIR] [--watch DIR --asked CS]
            one "denied CN" for each active profile of a user who is suspended, whose time is up or whose volume is used up:
            what the connection script refuses, and with --pki also for each profile that was revoked or removed and that the CA's database
            does not have, unless it is another CA's; then "ended USER ENDS" and "over CN USER" for each user whose time is up and each of their
@@ -105,7 +105,10 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            --list, the names FILE refuses now and no user who can be read holds stay denied while there is such a user.
            "used_up USER VOLUME" and "full CN USER" are the same as ended and over, for each user whose volume is used up,
            "metered N" is how many have a volume limit, and "unread USER" is one of them whose usage cannot be read: what FILE
-           refuses of theirs stays denied
+           refuses of theirs stays denied.
+           With --watch, reads what OpenVPN said of the open connections on standard input, lines as of count, asked for CS
+           hundredths of a second after boot, and writes the file of darban-core watch in DIR from them; "watched N" is how
+           many users it names
   count [--meter FILE]
            reads what the sessions moved on standard input, a line "open|ended CN START RECEIVED SENT [ADDRESS]" each: a
            connection that OpenVPN lists now, or one that its event says ended, with its start in seconds since 1970, its bytes,
@@ -116,11 +119,12 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            One more line, "meter all|some JSON", is what "nft -j list table ip darban_volume" printed: with FILE, which only
            this command writes, an end then gets what OpenVPN did not say of it. "all" is that every open connection is among
            the lines
-  connected --uptime CS
-           reads the connections OpenVPN accepted on standard input, a line "CN CS US" each: the hundredths of a second
-           since boot, and the wall clock in microseconds; or "CN" alone for a profile that is connected now. CS is the
+  connected --uptime CS [--watch DIR]
+           reads the connections OpenVPN accepted on standard input, a line "CN CS US [ADDRESS]" each: the hundredths of a second
+           since boot, the wall clock in microseconds, and the address in the tunnel or "-"; or "CN" alone for a profile that is connected now. CS is the
            time since boot now. Records the first connection of each user whose days wait for it, and prints
-           "started USER EPOCH" for each. Nobody else is written
+           "started USER EPOCH" for each. Nobody else is written. With --watch, the connections of users with a volume limit
+           join the file of darban-core watch in DIR, and "watched" says that there were such
   servable --profile CN
            whether the profile may be handed out now (H4): refused when its user holds it suspended, past their
            time, or the profile is not active; a certificate no user holds is the CA's to decide. Prints
@@ -199,8 +203,8 @@ var commands = map[string][2][]string{
 	"servable":       {{"profile"}, nil},
 	"suspend":        {{"id"}, nil},
 	"resume":         {{"id"}, nil},
-	"denied":         {nil, {"list", "pki"}},
-	"connected":      {{"uptime"}, nil},
+	"denied":         {nil, {"list", "pki", "watch", "asked"}},
+	"connected":      {{"uptime"}, {"watch"}},
 	"count":          {nil, {"meter"}},
 	"plan-list":      {nil, nil},
 	"plan-get":       {{"plan"}, nil},
@@ -211,7 +215,7 @@ var commands = map[string][2][]string{
 
 var optionNames = []string{"dir", "identity", "backup", "pki", "ledger", "server-serial", "search", "status", "page", "per-page",
 	"shares", "id", "name", "plan", "profile", "bytes", "days", "start", "reset", "kind", "profiles",
-	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime", "list", "meter"}
+	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime", "list", "meter", "watch", "asked"}
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -592,8 +596,23 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	case "resume":
 		err = changedUser(store.Resume(root, o("id")))
 	case "denied":
+		refusals := Refusals{List: o("list"), PKI: o("pki")}
+		if given["watch"] != given["asked"] {
+			return errUsage
+		}
+		if given["watch"] {
+			asked, convErr := strconv.ParseInt(o("asked"), 10, 64)
+			if convErr != nil || asked < 0 {
+				return errUsage
+			}
+			open, _, _, readErr := readTraffic(stdin)
+			if readErr != nil {
+				return readErr
+			}
+			refusals.Watch = &Watch{Dir: o("watch"), Asked: asked, Open: open}
+		}
 		var l Limits
-		if l, err = store.Limits(Refusals{List: o("list"), PKI: o("pki")}); err != nil {
+		if l, err = store.Limits(refusals); err != nil {
 			return err
 		}
 		for _, cn := range l.Denied {
@@ -625,6 +644,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		for _, id := range l.Unread {
 			w.Write("unread", id)
+		}
+		if l.Watched > 0 {
+			w.Write("watched", strconv.Itoa(l.Watched))
 		}
 	case "count":
 		boot, readErr := os.ReadFile("/proc/sys/kernel/random/boot_id")
@@ -661,9 +683,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if readErr != nil {
 			return readErr
 		}
-		started, recordErr := store.Connected(up, seen)
+		started, watched, recordErr := store.Connected(up, seen, o("watch"))
 		for _, u := range started {
 			w.Write("started", u.ID, strconv.FormatInt(u.At, 10))
+		}
+		if watched {
+			w.Write("watched")
 		}
 		// What was recorded is said also when another user could not be.
 		if err := w.Flush(); err != nil {
@@ -726,16 +751,22 @@ func readSeen(r io.Reader) ([]Seen, error) {
 			continue
 		}
 		f := strings.Split(line, " ")
-		if !ledger.ValidID(f[0]) || len(f) != 1 && len(f) != 3 {
+		if len(f) == 3 {
+			f = append(f, "-")
+		}
+		if !ledger.ValidID(f[0]) || len(f) != 1 && len(f) != 4 {
 			return nil, fmt.Errorf("%w: not a connection", identity.ErrInvalid)
 		}
 		c := Seen{Profile: f[0]}
-		if len(f) == 3 {
+		if len(f) == 4 {
 			var upErr, atErr error
 			c.Up, upErr = strconv.ParseInt(f[1], 10, 64)
 			c.At, atErr = strconv.ParseInt(f[2], 10, 64)
 			if upErr != nil || atErr != nil || c.Up < 0 || c.At < 0 {
 				return nil, fmt.Errorf("%w: not the time of a connection", identity.ErrInvalid)
+			}
+			if a, err := netip.ParseAddr(f[3]); err == nil && a.Is4() {
+				c.Address = a.String()
 			}
 		}
 		out = append(out, c)

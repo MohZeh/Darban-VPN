@@ -478,11 +478,54 @@ EOF
     [[ $counted == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the usage of $counted users was written, not of $CONNECTED."; exit 1; }
     marked=$(python3 -c 'import json, sys; print(sum(1 for m in json.load(open(sys.argv[1]))["marks"] if m.get("session")))' "$WORK/meter.json")
     [[ $marked == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the counters of $marked sessions were kept, not of $CONNECTED."; exit 1; }
-    nft delete table ip darban_scale_meter
     took=$(awk -F '\t' '$1 == "sweep" {print $3}' "$TSV")
     if [[ $took =~ ^[0-9]+\.[0-9]{3}$ ]] && (( 10#${took/./} < 1000 )); then goal='met'; else goal='**not met**'; fi
     NOTE_BY[commands]+=" Goal of G21, the five-minute check with $CLIENTS limited users and $CONNECTED connected in less than 1.000 s: $goal ($took s)."
     echo "GOAL: the five-minute check with $CLIENTS limited users and $CONNECTED connected in less than 1.000 s: $goal ($took s)"
+
+    # The watcher between two checks, with as many users to watch, none of whom moves anything: its processor time over a minute, with
+    # that of nft, which it runs every 5 seconds. The check stays off meanwhile, since it would find nobody connected.
+    systemctl stop darban-sweep.timer
+    for attempt in $(seq 1 60); do
+        if ! systemctl is-active --quiet darban-sweep.service; then break; fi
+        sleep 1
+    done
+    nft delete table ip darban_volume 2>/dev/null || true
+    nft -f - <<EOF
+table ip darban_volume {
+    set up { type ipv4_addr; size 1024; flags dynamic; counter; elements = { $(seq -f '10.8.0.%g counter packets 1000 bytes 1000000' -s ', ' 2 $((CONNECTED + 1))) } }
+    set down { type ipv4_addr; size 1024; flags dynamic; counter; elements = { $(seq -f '10.8.0.%g counter packets 1000 bytes 1000000' -s ', ' 2 $((CONNECTED + 1))) } }
+}
+EOF
+    watched=$(head -n "$CONNECTED" "$SHARED/connections" | awk -v start="$session" '{print "open", $1, start, 0, 1, "10.8.0." (NR + 1)}' \
+        | "$CORE" users denied --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --watch /run/darban-watch --asked "$(awk '{printf "%d", $1 * 100}' /proc/uptime)" \
+        | awk -F '\t' '$1 == "watched" {print $2}')
+    [[ $watched == "$CONNECTED" ]] || { echo "FAIL: ${watched:-no} users are watched, not $CONNECTED."; exit 1; }
+    for attempt in $(seq 1 20); do if systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+    sleep 3
+    watch_cpu() { systemctl show -p CPUUsageNSec --value darban-watch.service; }
+    before=$(watch_cpu)
+    sleep 60
+    after=$(watch_cpu)
+    memory=$(systemctl show -p MemoryPeak --value darban-watch.service)
+    systemctl is-active --quiet darban-watch.service || { journalctl -u darban-watch.service -n 20 --no-pager; echo 'FAIL: the watcher does not run.'; exit 1; }
+    [[ $before =~ ^[0-9]+$ && $after =~ ^[0-9]+$ ]] || { echo "FAIL: no processor time of the watcher: $before, $after."; exit 1; }
+    if [[ -e /run/darban-watch/check-now ]]; then echo 'FAIL: the watcher asked for a check of users who move nothing.'; exit 1; fi
+    rm -f /run/darban-watch/users.json
+    nft delete table ip darban_volume
+    # The worst case: users near their limits take turns, so a check runs after every reading. Its processor time with these users.
+    : >"$WORK/meter-last.json"
+    check=$( { TIMEFORMAT='%U %S'; time bash "$WORK/count-and-sweep.sh" "$SHARED/connections" "$CONNECTED" "$session" "$CORE" "$WORK/meter-last.json" >/dev/null 2>&1; } 2>&1 | awk 'END {printf "%d", ($1 + $2) * 1000}')
+    note=$(awk -v ns="$((after - before))" -v check="$check" -v memory="$memory" -v users="$CONNECTED" 'BEGIN {
+        each = ns / 1e6 / 12
+        printf "The watcher of the volumes with %d users: %.1f ms of processor time for each reading, %.2f%% of one core", users, each, each / 50
+        if (memory ~ /^[0-9]+$/) printf ", %.0f MB of memory at the most", memory / 1e6
+        printf ". A check takes %d ms of processor time, so with one after every reading, the most there can be, both take %.1f%% of one core.", check, (each + check) / 50
+    }')
+    NOTE_BY[commands]+=" $note"
+    echo "MEASURED: $note"
+    nft delete table ip darban_scale_meter
+    systemctl start darban-sweep.timer
     volumes 0
 fi
 

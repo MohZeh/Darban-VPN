@@ -10,6 +10,7 @@
 #   engine_revoke <name> <serial>                  revokes a client and publishes the CRL
 #   engine_sessions_available, engine_sessions     who is connected now, with their bytes
 #   engine_sessions_open_to_all                    the interface that says so takes commands from any local process
+#   engine_moves_itself                            OpenVPN moves the bytes itself (no DCO)
 #   engine_kernel_moves                            the kernel moves the bytes, and OpenVPN asks it for them (DCO)
 #   engine_end_session <name>                      ends the session of one client
 #   events_lines_on, events_blocker, enable_events, event_lines_removal, engine_event_lines, events_user,
@@ -70,6 +71,10 @@ engine_kernel_moves() {
     # engine_kernel_moves: the kernel moves the bytes of the sessions itself (DCO), so OpenVPN may not know the last numbers of one
     # that ends. A device OpenVPN moves the bytes of has tun_flags.
     [[ -e $VPN_DEVICE && ! -e $VPN_DEVICE/tun_flags ]]
+}
+engine_moves_itself() {
+    # engine_moves_itself: OpenVPN runs, and moves the bytes itself. Neither this nor engine_kernel_moves holds while it does not run.
+    [[ -e $VPN_DEVICE/tun_flags ]]
 }
 engine_end_session() {
     # engine_end_session <name>: 0 ended, 3 no session, 1 not confirmed, 2 no way to end one session.

@@ -17,6 +17,7 @@
 //	darban-core job new|begin|get|list|step|output|finish|fail|pump --dir DIR [options]
 //	darban-core persons list|add-owner|reset-password|reset-2fa [options]
 //	darban-core users migrate|list|get|create|rename|set-*|profile-*|plan-* [options]
+//	darban-core watch --dir DIR
 //	darban-core auth login|setup|session|logout|sessions|...|bans|unban --dir DIR [options] < JSON
 //	darban-core programs list|get|add|set-access|new-key|disable|enable|remove [options]
 //	darban-core home-copy --from FILE --home DIR --name NAME --uid N --gid N
@@ -55,6 +56,7 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/records"
 	"github.com/MohZeh/Darban-VPN/internal/settings"
 	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/internal/watch"
 )
 
 const usage = `Usage:
@@ -73,6 +75,7 @@ const usage = `Usage:
   darban-core cert COMMAND [options]
   darban-core persons COMMAND [options]
   darban-core users COMMAND [options]
+  darban-core watch --dir DIR
   darban-core auth VERB --dir DIR [options] < JSON
   darban-core programs COMMAND [options]
   darban-core home-copy [options]
@@ -116,7 +119,7 @@ of an action and writes its result as JSON. Both fail, and write nothing, on a r
 
 json turns the records of an action (lib/darban/core.sh, record) on standard input into a JSON array, one object a
 record. A record of a kind it does not know, or with the wrong number of fields, fails it, and nothing is written.
-` + geo.Usage + linkd.Usage + mgmt.Usage + backup.Usage + ledger.Usage + queue.Usage + cafile.Usage + certcheck.Usage + identity.Usage + users.Usage + eventlog.Usage + auth.Usage + programs.Usage + jobs.Usage + settings.Usage + homecopy.Usage
+` + geo.Usage + linkd.Usage + mgmt.Usage + backup.Usage + ledger.Usage + queue.Usage + cafile.Usage + certcheck.Usage + identity.Usage + users.Usage + watch.Usage + eventlog.Usage + auth.Usage + programs.Usage + jobs.Usage + settings.Usage + homecopy.Usage
 
 // stdin is where --online -, json, ledger events, queue finish, a certificate for cert info and a password for persons read.
 var stdin io.Reader = os.Stdin
@@ -174,6 +177,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return programs.Run(args[1:], stdin, stdout, stderr, auth.Programs)
 	case "users":
 		return users.Run(args[1:], stdin, stdout, stderr)
+	case "watch":
+		return watch.Run(args[1:], stderr)
 	case "queue":
 		return queue.Run(args[1:], stdin, stdout, stderr)
 	case "eventlog":

@@ -7625,11 +7625,11 @@ test_uninstall_keeps_the_event_script_and_its_lines() {
     install_removal_scripts
     events_here
     printf 'script-security 2\n' > "$E/cfg/.event-lines"
-    for unit in darban-events.path darban-sweep.timer darban-events.service darban-sweep.service darban-expire.service darban-events-setup.service 'run-darban\x2devents.mount'; do : > "$units/$unit"; done
+    for unit in darban-events.path darban-watch.path darban-watch.service darban-sweep.path darban-sweep.timer darban-events.service darban-sweep.service darban-expire.service darban-events-setup.service 'run-darban\x2devents.mount'; do : > "$units/$unit"; done
     before=$(cat "$SERVER_CONF")
     : > "$STUB_LOG"
     out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc_is 'uninstall succeeds' 0 "$?"
-    ok_if 'the units of connection events are gone' test -z "$(find "$units" -name 'darban-events*' -o -name 'darban-sweep*' -o -name 'darban-expire*' -o -name 'run-darban*')"
+    ok_if 'the units of connection events are gone' test -z "$(find "$units" -name 'darban-events*' -o -name 'darban-watch*' -o -name 'darban-sweep*' -o -name 'darban-expire*' -o -name 'run-darban*')"
     grep -q 'systemctl disable --now darban-events.path' "$STUB_LOG"; rc_is 'the watcher is stopped' 0 "$?"
     [[ $(grep -n 'systemctl' "$STUB_LOG" | head -n 1) == *'systemctl stop darban-expire.timer' ]]; rc_is 'the timer for kept files is stopped first' 0 "$?"
     ok_if 'the script stays' test -x "$E/libexec/darban-ovpn-event"
@@ -7649,14 +7649,14 @@ test_restore_previous_turns_events_off_for_an_older_version() {
     printf '#!/usr/bin/env bash\nDARBAN_VERSION=1.0.0-rc.10\n' > "$backup/sbin/darban"
     echo 'old unit' > "$backup/units/darban-crl.timer"
     events_here
-    for unit in darban-sweep.timer darban-events.service darban-sweep.service darban-expire.service darban-events-setup.service 'run-darban\x2devents.mount'; do : > "$E/units/$unit"; done
+    for unit in darban-watch.path darban-watch.service darban-sweep.path darban-sweep.timer darban-events.service darban-sweep.service darban-expire.service darban-events-setup.service 'run-darban\x2devents.mount'; do : > "$E/units/$unit"; done
     out=$(menu '9\n4\n1\n0\n0\n')
     has 'it says the older version does not use them' 'v1.0.0-rc.10 does not use connection events' "$out"
     has 'and what stays' "These stay, so connections keep working: $E/libexec/darban-ovpn-event" "$out"
     ok_if 'nothing is removed on No' test -e "$E/units/darban-events.path"
     out=$(menu '9\n4\n2\n')
     has 'it restores' 'Restored v1.0.0-rc.10' "$out"
-    ok_if 'the units of connection events are gone' test -z "$(find "$E/units" -name 'darban-events*' -o -name 'darban-sweep*' -o -name 'darban-expire*' -o -name 'run-darban*')"
+    ok_if 'the units of connection events are gone' test -z "$(find "$E/units" -name 'darban-events*' -o -name 'darban-watch*' -o -name 'darban-sweep*' -o -name 'darban-expire*' -o -name 'run-darban*')"
     ok_if 'the script stays' test -x "$E/libexec/darban-ovpn-event"
     grep -q 'client-connect' "$SERVER_CONF"; rc_is 'and its lines' 0 "$?"
 }
@@ -8906,10 +8906,8 @@ test_what_the_sessions_move_is_counted() {
     rc_is 'without its answer nothing is lost' '650 open' "$(used_of)"
     has 'and status says so' '1 user(s) have a volume limit, and what an open connection moves is counted only when it ends' "$(mgr status)"
 }
-test_the_rest_of_a_session_is_what_the_kernel_counted() {
-    # G21: with DCO the event of a disconnect says what OpenVPN last heard of the kernel, so the rest comes from the kernel's own
-    # counters. The nft here keeps the rules it was given, and says the bytes of 10.8.0.2 from a file.
-    local id user start=0
+nft_counts_stub() {
+    # An nft that keeps the rules it was given, and says the bytes of 10.8.0.2 from a file.
     cat > "$E/bin/nft" <<'STUB'
 #!/usr/bin/env bash
 echo "nft $*" >> "$STUB_LOG"
@@ -8924,10 +8922,17 @@ case $* in
         printf '{"set": {"family": "ip", "name": "up", "elem": [{"elem": {"val": "10.8.0.2", "counter": {"packets": 9, "bytes": %s}}}]}}, ' "$(cat "$E/nft-bytes")"
         printf '{"set": {"family": "ip", "name": "down"}}]}\n' ;;
     'list table ip darban_volume') [[ -e $E/nft-rules ]] ;;
+    'delete table ip darban_volume') rm -- "$E/nft-rules" ;;
     *) exit 1 ;;
 esac
 STUB
     chmod +x "$E/bin/nft"
+}
+test_the_rest_of_a_session_is_what_the_kernel_counted() {
+    # G21: with DCO the event of a disconnect says what OpenVPN last heard of the kernel, so the rest comes from the kernel's own
+    # counters.
+    local id user start=0
+    nft_counts_stub
     time_here Kian --volume 100000
     mgmt_stub
     start=$(date -u +%s)
@@ -8977,6 +8982,59 @@ STUB
     ok_if 'the check loads them again' test -s "$E/nft-rules"
     lacks 'and status is content' "the kernel's counters of this tool are not loaded" "$(mgr status)"
     rc_is 'the usage stays' '8050 open' "$(used_of)"
+}
+test_a_connected_user_with_a_limit_is_watched() {
+    # G21: between two five-minute checks a watcher looks after the users with a volume limit who are connected. The checks, the
+    # connections and a change of a volume say who that is; without DCO the kernel's counters are there only for it.
+    local id user start watch=$E/run/darban-watch
+    watched() { python3 -c 'import json, sys
+for u in json.load(open(sys.argv[1]))["users"]: print(u["left"], *[a["address"] for a in u["addresses"]])' "$watch/users.json" 2>/dev/null; }
+    nft_counts_stub
+    time_here Kian --volume 100000
+    mgmt_stub
+    start=$(date -u +%s)
+    sessions_moved
+    mkdir -p "$E/net/tun0"
+    : > "$E/net/tun0/tun_flags"
+    event connect somebody ifconfig_pool_remote_ip=10.8.0.9
+    mgr events >/dev/null 2>&1
+    ok_if 'somebody without a limit is not watched' test ! -e "$watch/users.json" -a ! -e "$E/nft-rules"
+    event connect "$id" ifconfig_pool_remote_ip=10.8.0.2
+    mgr events >/dev/null 2>&1
+    rc_is 'a new connection is watched' '100000 10.8.0.2' "$(watched)"
+    ok_if 'without DCO the counters are loaded for the watcher alone' test -s "$E/nft-rules" -a ! -e "$E/events/meter.json"
+    sessions_moved "$id" "$start" 500 600
+    mgr sweep >/dev/null 2>&1
+    rc_is 'the check says what is left' '98900 10.8.0.2' "$(watched)"
+    echo 90000 > "$E/nft-bytes"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'and counts nothing by the counters' '1100 open' "$(used_of)"
+    lacks 'status is content' 'nothing watches it' "$(mgr status)"
+    has 'and names a watcher that is off' 'nothing watches it between two five-minute checks' "$(FAKE_FAILED=darban-watch.path mgr status)"
+    rm -f "$E/nft-rules"
+    has 'and counters that are gone' 'nothing watches it between two five-minute checks' "$(mgr status)"
+    FAKE_FAILED=darban-sweep.path mgr sweep >/dev/null 2>&1
+    ok_if 'the check loads them again' test -s "$E/nft-rules"
+    grep -q 'systemctl start darban-sweep.path' "$STUB_LOG"; rc_is 'and starts a unit that failed' 0 "$?"
+
+    # A change of the volume while somebody is connected asks for the check at once.
+    rm -f "$watch/check-now"
+    mgr user set-volume "$user" 50000 >/dev/null
+    ok_if 'a change of the volume asks for the check' test -e "$watch/check-now"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'which has the new limit' '48900 10.8.0.2' "$(watched)"
+
+    # An answer that does not come leaves what is known; one without the user ends it.
+    : > "$E/mgmt-reply"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'without an answer nothing changes' '48900 10.8.0.2' "$(watched)"
+    sessions_moved
+    mgr sweep >/dev/null 2>&1
+    ok_if 'a user who left is not watched' test ! -e "$watch/users.json"
+    ok_if 'and the counters go' test ! -e "$E/nft-rules"
+    rm -f "$watch/check-now"
+    mgr user add-volume "$user" 1000 >/dev/null; rc_is 'a change while nobody is connected succeeds' 0 "$?"
+    ok_if 'and asks for nothing' test ! -e "$watch/check-now"
 }
 test_a_user_whose_volume_is_used_up_is_refused() {
     # G21: once the profiles of a user have moved the volume together, the five-minute check refuses them all, ends their sessions and

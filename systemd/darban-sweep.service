@@ -1,11 +1,14 @@
 [Unit]
 Description=Darban OVPN five-minute check of links and connection events
+# Requests come five seconds apart at the most often, and one failure must not stop the check every five minutes.
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 User=root
 Group=root
+# The request of darban-sweep.path, first: one made after this is another one.
+ExecStartPre=-/usr/bin/rm -f /run/darban-watch/check-now
 ExecStart=/usr/local/sbin/darban sweep
 TimeoutStartSec=5min
 UMask=0077

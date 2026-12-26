@@ -1,0 +1,11 @@
+[Unit]
+Description=Darban OVPN five-minute check at once, when a user may have used up their volume
+# The watcher of the volumes, and a change of a volume, make this file. The check removes it first, so one made while a check
+# runs starts the next check after it.
+
+[Path]
+PathExists=/run/darban-watch/check-now
+Unit=darban-sweep.service
+
+[Install]
+WantedBy=multi-user.target

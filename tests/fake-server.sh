@@ -307,7 +307,7 @@ sed -e "s#^DARBAN_LIB=.*#DARBAN_LIB=$E/lib#" -e "s#^DARBAN_PKI=.*#DARBAN_PKI=$P#
     -e "s#^DARBAN_API_MARK=.*#DARBAN_API_MARK=$E/varlib/api-group#" \
     -e "s#^DARBAN_LINK_DIR=.*#DARBAN_LINK_DIR=$E/links#" -e "s#^DARBAN_LINK_URLS=.*#DARBAN_LINK_URLS=$E/link-urls#" \
     -e "s#^DARBAN_LINK_CERTS=.*#DARBAN_LINK_CERTS=$E/cfg/link-cert#" -e "s#^DARBAN_LINK_MARK=.*#DARBAN_LINK_MARK=$E/link-group#" \
-    -e "s#^DARBAN_SHARE_DIR=.*#DARBAN_SHARE_DIR=$E/run/darban-port-share#" -e "s#^DARBAN_SHARE_RULE=.*#DARBAN_SHARE_RULE=$E/tmpfiles/darban-port-share.conf#" \
+    -e "s#^DARBAN_WATCH_DIR=.*#DARBAN_WATCH_DIR=$E/run/darban-watch#" -e "s#^DARBAN_SHARE_DIR=.*#DARBAN_SHARE_DIR=$E/run/darban-port-share#" -e "s#^DARBAN_SHARE_RULE=.*#DARBAN_SHARE_RULE=$E/tmpfiles/darban-port-share.conf#" \
     "$SRC/lib/common.sh" > "$E/lib/common.sh"
 echo 'darban_require_root() { :; }' >> "$E/lib/common.sh"
 # The tests are not root, so no file can have the owners of a server: each is right, unless $E/link-wrong/<name> is there.

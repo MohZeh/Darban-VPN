@@ -196,6 +196,8 @@ grep -qx "client-disconnect $EVENT_SCRIPT" "$CONF"
 [[ $(stat -c '%U %a' "$EVENTS/new") == 'nobody 700' && $(stat -c '%U %a' "$EVENTS/work") == 'root 700' ]]
 systemctl is-active --quiet darban-events.path
 systemctl is-active --quiet darban-sweep.timer
+systemctl is-active --quiet darban-watch.path && systemctl is-active --quiet darban-sweep.path
+if systemctl is-active --quiet darban-watch.service; then echo 'FAIL: the watcher of the volumes runs with nobody to watch.'; exit 1; fi
 runuser -u nobody -- test -x "$EVENT_SCRIPT"
 darban status >"$LOG/events-on.log"
 grep 'Connection events are seen' "$LOG/events-on.log" >/dev/null
@@ -624,6 +626,40 @@ vol_usage() { "$CORE" users get --dir /var/lib/darban/users --identity /var/lib/
 vol_move() { ip netns exec "$NS-t" ping -q -c 50 -i 0.05 -s 1200 -W 2 "$vol_server" >"$LOG/vol-ping.log" || { cat "$LOG/vol-ping.log"; echo 'FAIL: nothing answers inside the tunnel.'; exit 1; }; }
 vol_open() { [[ -n $(t1_rows) ]]; }
 vol_check() { systemctl start darban-sweep.service || { journalctl -u darban-sweep.service -n 20 --no-pager; echo 'FAIL: the five-minute check failed.'; exit 1; }; }
+# vol-limit.py sample <address> <file> writes the time and the bytes of the address every tenth of a second, as the kernel's counters
+# say them, until <file>.stop is there. vol-limit.py say <file> <used before the session> <volume> <used after it> <protocol> puts the
+# session on OpenVPN's scale and says how long after the limit the last byte came, and how much came after it.
+cat >"$LOG/vol-limit.py" <<'PY'
+import json, os, subprocess, sys, time
+if sys.argv[1] == 'sample':
+    address, path = sys.argv[2:4]
+    with open(path, 'w') as out:
+        while not os.path.exists(path + '.stop'):
+            got = subprocess.run(['nft', '-j', 'list', 'table', 'ip', 'darban_volume'], capture_output=True, text=True)
+            if got.returncode == 0:
+                table, total = 0, 0
+                for item in json.loads(got.stdout)['nftables']:
+                    table = item.get('table', {}).get('handle', table)
+                    for e in item.get('set', {}).get('elem', []):
+                        if e['elem']['val'] == address:
+                            total += e['elem']['counter']['bytes']
+                print(time.time(), table, total, file=out, flush=True)
+            time.sleep(0.1)
+    sys.exit()
+path, before, volume, after, proto = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
+rows = [line.split() for line in open(path)]
+rows = [(float(t), int(n)) for t, table, n in rows if table == rows[0][1]]
+first, last = rows[0][1], rows[-1][1]
+scale = (after - before) / (last - first)
+passed = next(t for t, n in rows if before + (n - first) * scale >= volume)
+end = next(t for t, n in rows if n == last)
+start = next(t for t, n in rows if n > first)
+speed = (after - before) / (end - start)
+late = max(0.0, end - passed)
+print(f'- Volume limit over {proto}: the last byte came {late:.1f} s after the volume was used up, at {speed * 8 / 1e6:.0f} Mbit/s, with '
+      f'{(after - volume) / 1e6:.1f} MB more than the volume; at 100 Mbit/s that time is {late * 12.5:.0f} MB. Goal: about 8 s and 100 MB.')
+sys.exit(late > 20 or after < volume)
+PY
 systemctl stop darban-sweep.timer
 sed 's/^remote 127\.0\.0\.1 /remote 198.18.0.9 /' "$LOG/t1both-tcp.ovpn" >"$LOG/t1ns-tcp.ovpn"
 for vol_proto in UDP TCP; do
@@ -669,6 +705,51 @@ for vol_proto in UDP TCP; do
     darban user add-volume "$vol_user" 100000000 >/dev/null
     t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-4.log" 30 || { echo 'FAIL: the same profile does not connect with more volume.'; tail -n 20 "$LOG/vol-$vol_proto-4.log"; exit 1; }
     t1_disconnect_ns
+
+    # The limit in the middle of a connection, without the five-minute check: the watcher sees it, and asks for the check. The
+    # client moves what it can, both ways, and the volume is about 20 seconds of that.
+    darban user set-volume "$vol_user" 1000000000000 >/dev/null
+    vol_check
+    vol_before=$(vol_usage 3)
+    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-5.log" 30 || { echo "FAIL: no connection over $vol_proto to use up the volume."; exit 1; }
+    vol_address=$(ip netns exec "$NS-t" ip -4 -o address show dev tun7 | awk '{sub(/\/.*/, "", $4); print $4; exit}')
+    for _ in $(seq 1 20); do if grep -F "\"$vol_address\"" /run/darban-watch/users.json >/dev/null 2>&1; then break; fi; sleep 0.5; done
+    grep -F "\"$vol_address\"" /run/darban-watch/users.json >/dev/null || { echo "FAIL: over $vol_proto a connected user with a limit is not watched."; journalctl -u darban-events.service -n 20 --no-pager; exit 1; }
+    for _ in $(seq 1 10); do if systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+    vol_pid=$(systemctl show -p MainPID --value darban-watch.service)
+    [[ $vol_pid =~ ^[1-9][0-9]*$ ]] || { echo 'FAIL: the watcher does not run.'; systemctl status darban-watch.path darban-watch.service --no-pager || true; exit 1; }
+    # What the watcher does not need is not there for it, and it has the one capability.
+    [[ $(awk '$1 == "CapBnd:" {print $2}' "/proc/$vol_pid/status") == 0000000000001000 ]] || { echo 'FAIL: the watcher has more than CAP_NET_ADMIN.'; exit 1; }
+    for path in /etc/openvpn /etc/darban /var/lib/darban /run/darban-events /run/openvpn-server /etc/ssh /var/log; do
+        [[ -d $path && -n $(ls -A "$path") ]] || continue
+        [[ -z $(nsenter -t "$vol_pid" -m -- ls -A "$path" 2>/dev/null) ]] || { echo "FAIL: the watcher sees what is in $path."; exit 1; }
+    done
+    python3 -I "$LOG/vol-limit.py" sample "$vol_address" "$LOG/vol-$vol_proto.samples" &
+    vol_sampler=$!
+    sleep 1
+    ip netns exec "$NS-t" timeout 150 ping -q -f -s 1300 "$vol_server" >"$LOG/vol-flood.log" 2>&1 &
+    vol_flood=$!
+    sleep 5
+    vol_speed=$(awk 'NR == 1 {t = $1; b = $3} {n = $1; m = $3} END {printf "%d", (m - b) / (n - t - 1)}' "$LOG/vol-$vol_proto.samples")
+    (( vol_speed > 100000 )) || { cat "$LOG/vol-flood.log"; echo "FAIL: over $vol_proto the client moves only $vol_speed bytes a second."; exit 1; }
+    vol_limit=$(( vol_before + vol_speed * 25 ))
+    darban user set-volume "$vol_user" "$vol_limit" >/dev/null
+    for _ in $(seq 1 180); do if [[ $(vol_usage 5) == used_up ]]; then break; fi; sleep 0.5; done
+    [[ $(vol_usage 5) == used_up ]] || { echo "FAIL: over $vol_proto the volume is not used up after 90 s: $(vol_usage 3) of $vol_limit bytes."; cat /run/darban-watch/users.json || true; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
+    for _ in $(seq 1 40); do if ! vol_open; then break; fi; sleep 0.5; done
+    if vol_open; then echo "FAIL: over $vol_proto the session stays open after the volume."; exit 1; fi
+    sleep 5
+    kill "$vol_flood" 2>/dev/null || true
+    wait "$vol_flood" || true
+    : >"$LOG/vol-$vol_proto.samples.stop"
+    wait "$vol_sampler"
+    t1_disconnect_ns
+    vol_said=$(python3 -I "$LOG/vol-limit.py" say "$LOG/vol-$vol_proto.samples" "$vol_before" "$vol_limit" "$(vol_usage 3)" "$vol_proto") \
+        || { echo "FAIL: ${vol_said:-the samples cannot be read}"; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
+    t1_summary "$vol_said"
+    for _ in $(seq 1 20); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+    if systemctl is-active --quiet darban-watch.service || [[ -e /run/darban-watch/users.json ]]; then echo 'FAIL: the watcher goes on without anybody to watch.'; exit 1; fi
+    echo "PASS: over $vol_proto the watcher ends a session in the middle, soon after the volume is used up, and then ends itself."
     t1_summary "- Usage over $vol_proto: $vol_used bytes counted for 368,400 inside the tunnel, in two sessions, one of which no check saw."
     echo "PASS: over $vol_proto the usage of a user is counted, and once the volume is used up the check ends the session and the profile is refused until there is more."
 done
@@ -2348,6 +2429,7 @@ grep 'Do not delete it while the VPN is in use' "$LOG/uninstall.log" >/dev/null
 [[ -s /etc/darban/nat.nft && -d /var/lib/darban/users ]]
 # Q2 and T20: the units and the queue of connection events go; the script and its lines stay, with no restart.
 [[ ! -e /etc/systemd/system/darban-events.path && ! -e /etc/systemd/system/darban-sweep.timer && ! -e /etc/systemd/system/darban-expire.service ]]
+[[ ! -e /etc/systemd/system/darban-watch.path && ! -e /etc/systemd/system/darban-watch.service && ! -e /etc/systemd/system/darban-sweep.path && ! -e /run/darban-watch ]]
 if systemctl is-active --quiet darban-expire.timer; then echo 'FAIL: the timer for kept files is still set after an uninstall.'; exit 1; fi
 # #134: the uninstall leaves no unit, account, group, home or socket of the programs.
 if [[ -e /etc/systemd/system/darban-api.socket || -e /etc/systemd/system/darban-api@.service || -e /run/darban/api.sock || -e /var/lib/darban-api ]] \
@@ -2422,7 +2504,7 @@ echo "PASS: Remove everything keeps the certificate when asked, without this too
 if systemctl is-active --quiet "$UNIT"; then echo 'FAIL: OpenVPN still runs after removal.'; exit 1; fi
 if systemctl is-active --quiet darban-expire.timer; then echo 'FAIL: the timer for kept files is still set after removal.'; exit 1; fi
 for path in /root/pki /etc/openvpn/server /root/openvpn-clients /etc/darban /usr/local/sbin/darban /etc/apt/sources.list.d/openvpn-aptrepo.list /var/log/darban-setup.log \
-    "$EVENT_SCRIPT" "$LEDGER" /etc/systemd/system/darban-events.path /etc/systemd/system/darban-sweep.timer /etc/systemd/system/darban-expire.service '/etc/systemd/system/run-darban\x2devents.mount' \
+    "$EVENT_SCRIPT" "$LEDGER" /etc/systemd/system/darban-events.path /etc/systemd/system/darban-sweep.timer /etc/systemd/system/darban-watch.path /etc/systemd/system/darban-watch.service /etc/systemd/system/darban-sweep.path /run/darban-watch /etc/systemd/system/darban-expire.service '/etc/systemd/system/run-darban\x2devents.mount' \
     /etc/systemd/system/darban-geo.service /etc/systemd/system/darban-geo.timer /etc/systemd/system/darban-settings-boot.service /run/darban-links /run/darban-link-urls; do
     if [[ -e $path ]]; then echo "FAIL: still present after removal: $path"; exit 1; fi
 done

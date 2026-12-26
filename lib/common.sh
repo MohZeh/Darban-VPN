@@ -37,7 +37,9 @@ DARBAN_ALLOW_CRL_SHRINK=0
 
 # The units of connection events, in the order they stop: the watchers, the jobs, then the queue and its tmpfs.
 # darban-expire.service is started only by darban-expire.timer, a timer the tool sets itself, which has no file.
-DARBAN_EVENT_UNITS='darban-events.path darban-sweep.timer darban-events.service darban-sweep.service darban-expire.service darban-events-setup.service run-darban\x2devents.mount'
+DARBAN_EVENT_UNITS='darban-events.path darban-watch.path darban-sweep.path darban-sweep.timer darban-watch.service darban-events.service darban-sweep.service darban-expire.service darban-events-setup.service run-darban\x2devents.mount'
+# The folder of the watcher of the volumes (docs/design/users-and-profiles.md): who is watched, and its request for the check.
+DARBAN_WATCH_DIR=/run/darban-watch
 # The ways in of programs (#134, docs/design/program-access.md): the group of the socket and the SSH account, of one
 # name; the account's home, root's; the mark that the group is this tool's, its GID; and the units of the socket.
 DARBAN_API_NAME=darban-api
@@ -281,6 +283,7 @@ darban_events_units_remove() {
     systemctl stop darban-expire.timer >/dev/null 2>&1 || true
     for unit in $DARBAN_EVENT_UNITS; do systemctl disable --now "$unit" >/dev/null 2>&1 || true; done
     for unit in $DARBAN_EVENT_UNITS; do rm -f -- "$1/$unit"; done
+    rm -rf -- "$DARBAN_WATCH_DIR"
     systemctl daemon-reload >/dev/null 2>&1 || true
     # The tmpfs can stay a moment after its unit stopped; until it is gone, the script would still write there.
     for unit in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do

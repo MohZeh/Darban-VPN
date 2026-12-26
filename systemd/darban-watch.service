@@ -1,0 +1,43 @@
+[Unit]
+Description=Darban OVPN volumes of the connected users
+# Started only by darban-watch.path, while a user with a volume limit is connected, and ends by itself. It reads the kernel's
+# counters every five seconds and asks for the five-minute check when most of a volume is gone. It refuses and ends nothing itself.
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/local/lib/darban/darban-core watch --dir /run/darban-watch
+Restart=no
+UMask=0077
+# One thread runs Go code at a time, and there is little to keep in memory.
+Environment=GOMAXPROCS=1
+MemoryMax=64M
+TasksMax=32
+NoNewPrivileges=true
+# The kernel shows the counters only with this. Nothing else of root is left: no file of another user, and no process.
+CapabilityBoundingSet=CAP_NET_ADMIN
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/darban-watch
+# It needs none of these: keys, server.conf, the users and their usage, the queue, the management interface, the sockets and the logs.
+InaccessiblePaths=-/etc/openvpn -/etc/darban -/etc/letsencrypt -/var/backups -/var/lib/darban -/run/darban -/run/darban-events -/run/darban-links -/run/darban-link-urls -/run/openvpn-server -/run/dbus -/etc/shadow -/etc/gshadow -/etc/ssh -/etc/ssl/private -/var/log
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+# Only the kernel's own sockets, for the counters: no network, and no unix socket, so neither systemd nor OpenVPN can be asked.
+RestrictAddressFamilies=AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=true
+LockPersonality=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

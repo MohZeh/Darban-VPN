@@ -293,7 +293,7 @@ printf '9\n4\n2\n' | darban | tee "$LOG/restore.log"
 cmp "$LOG/rel-server.conf" "$CONF" || { echo "FAIL: going back to $REL changed server.conf."; exit 1; }
 systemctl is-active --quiet darban-events.path
 systemctl is-active --quiet darban-sweep.timer
-for unit in darban-api.socket darban-geo.timer darban-geo.service darban-settings-boot.service; do
+for unit in darban-api.socket darban-geo.timer darban-geo.service darban-settings-boot.service darban-watch.path darban-watch.service darban-sweep.path; do
     [[ ! -e /etc/systemd/system/$unit ]] || { echo "FAIL: $REL does not know $unit, and it stayed."; exit 1; }
 done
 if account; then echo "FAIL: the account darban-link stayed, which $REL does not know."; exit 1; fi

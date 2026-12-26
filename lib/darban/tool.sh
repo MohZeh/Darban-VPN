@@ -411,7 +411,7 @@ act_restore_previous() {
     # ACT_PARTIAL: it is back, but the link service that ran did not come back, and the folder is kept for it.
     # PREVIOUS_STOPPED is 1 when it returns 1 and did not finish: files may have been replaced.
     # Records: restored_version <version>, or partial links <version> <what failed>.
-    local newest=$1 version=$2 without_events=$3 core_new='' links_back=1 links_ran=0
+    local newest=$1 version=$2 without_events=$3 core_new='' links_back=1 links_ran=0 unit
     PREVIOUS_STOPPED=0
     [[ -f $newest/sbin/darban ]] || { warn "$newest holds no version of this tool."; return "$ACT_NOT_FOUND"; }
     ca_lock || return 1
@@ -443,6 +443,15 @@ act_restore_previous() {
         systemctl disable --now darban-geo.timer >/dev/null 2>&1 || true
         rm -f -- "$UNIT_DIR/darban-geo.timer" "$UNIT_DIR/darban-geo.service"
     fi
+    # And for the watcher of the volumes, whose darban-core that version does not have: its counters go too, where they were its alone.
+    if [[ ! -e $newest/units/darban-watch.path ]]; then
+        for unit in darban-watch.path darban-sweep.path darban-watch.service; do
+            systemctl disable --now "$unit" >/dev/null 2>&1 || true
+            rm -f -- "$UNIT_DIR/$unit"
+        done
+        watch_counters no
+        rm -rf -- "$WATCH_DIR"
+    fi
     # And for the rollback at boot of a change of settings, which calls "darban settings".
     if [[ ! -e $newest/units/darban-settings-boot.service ]]; then
         systemctl disable darban-settings-boot.service >/dev/null 2>&1 || true
@@ -458,6 +467,8 @@ act_restore_previous() {
         return 1
     }
     systemctl daemon-reload
+    # The watcher of the volumes goes on as the version restored, when it runs.
+    systemctl try-restart darban-watch.service >/dev/null 2>&1 || true
     # A link service that runs goes on with the program of the version restored, which serves the same link files. It
     # must be running again afterwards: a restart that failed, or one whose service stopped at once, is a result of its
     # own, and the stored copy stays (N30-09).

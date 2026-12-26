@@ -1,0 +1,9 @@
+[Unit]
+Description=Darban OVPN volumes of the connected users: start the watcher while there is somebody to watch
+
+[Path]
+PathExists=/run/darban-watch/users.json
+Unit=darban-watch.service
+
+[Install]
+WantedBy=multi-user.target
