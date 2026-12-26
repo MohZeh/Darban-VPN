@@ -6845,6 +6845,7 @@ events_here() {
     mkdir -p "$E/events/tmp" "$E/events/new" "$E/events/work" "$E/events/bad" "$E/units"
     : > "$E/events/.mounted"
     : > "$E/units/darban-events.path"
+    : > "$E/units/darban-watch.path"
     printf 'script-security 2\nclient-connect %s\nclient-disconnect %s\n' "$E/libexec/darban-ovpn-event" "$E/libexec/darban-ovpn-event" >> "$SERVER_CONF"
 }
 event() {
@@ -7659,6 +7660,22 @@ test_restore_previous_turns_events_off_for_an_older_version() {
     ok_if 'the units of connection events are gone' test -z "$(find "$E/units" -name 'darban-events*' -o -name 'darban-watch*' -o -name 'darban-sweep*' -o -name 'darban-expire*' -o -name 'run-darban*')"
     ok_if 'the script stays' test -x "$E/libexec/darban-ovpn-event"
     grep -q 'client-connect' "$SERVER_CONF"; rc_is 'and its lines' 0 "$?"
+}
+test_the_event_script_leaves_the_address_to_a_version_that_reads_it() {
+    # The script stays when an older version comes back, whose pattern takes no line that ends with the address in the tunnel.
+    local kind
+    events_here
+    for kind in connect disconnect; do
+        event "$kind" alice ifconfig_pool_remote_ip=10.8.0.2
+        grep -q ' @10\.8\.0\.2$' "$E"/events/new/*; rc_is "$kind: the line has the address" 0 "$?"
+        rm -f "$E"/events/new/*
+        rm -f "$E/units/darban-watch.path"
+        event "$kind" alice ifconfig_pool_remote_ip=10.8.0.2
+        ok_if "$kind: an older version gets its line" test -n "$(queue_left)"
+        lacks "$kind: without the address" '@' "$(cat "$E"/events/new/*)"
+        rm -f "$E"/events/new/*
+        : > "$E/units/darban-watch.path"
+    done
 }
 
 # ---------- connection events: round 17 ----------

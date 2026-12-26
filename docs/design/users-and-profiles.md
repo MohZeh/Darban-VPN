@@ -268,10 +268,13 @@ that belongs to somebody else by now costs one check too many, and never a conne
 - **Its life.** `darban-watch.path` starts it when the file of the users is there, and it ends when the file is gone. Both path units are installed, kept for *Restore
   previous version* and removed with the other units of the events; an update starts a running watcher again. The check starts a path unit that failed. `/run` is empty after a reboot, so nothing is
   watched until somebody connects, and a restored backup brings nothing of it.
+- **An older version.** The script of the events stays when one is restored, and v1.0.1 takes no event with an address in the tunnel. So the script writes
+  the address only while `darban-watch.path` is installed.
 - **Without DCO** the counters are loaded only while a user with a limit is connected, and only the watcher reads them: OpenVPN's event has every byte
   there. The check removes them when nobody is left to watch. The Acceptance run does it with `disable-dco`, over UDP.
-- **The time.** Up to 5 seconds until the reading, then the check and the end of the session: about 8 seconds, and about 100 MB at 100 Mbit/s. The
-  Acceptance run measures both, over UDP and TCP, and the Scale run what the watcher costs with 253 addresses.
+- **The time.** Up to 5 seconds until the reading, then the check and the end of the session, so about 8 seconds at the most. The Acceptance run
+  measures it from the limit to the last byte. On Ubuntu 24.04 and 26.04 it was 3.9 to 4.0 seconds over UDP, 2.9 to 3.1 over TCP and 4.0 to
+  4.5 over UDP without DCO: 36 to 57 MB at 100 Mbit/s. The client moved 0.45 to 2 Gbit/s there, and passed the limit by 230 to 990 MB.
 - **The cost.** With 253 limited users connected and nobody near a limit, the watcher and every `nft` it runs together take less than 1% of one
   processor core; the Scale run fails otherwise. It measured 0.12% to 0.17%, 6 to 8 ms for each reading.
   The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 25% to

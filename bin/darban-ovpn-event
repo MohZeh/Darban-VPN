@@ -17,6 +17,9 @@ queue=/run/darban-events
 direct=/etc/openvpn/server/darban-direct.routes
 direct_small=/etc/openvpn/server/darban-direct-small.routes
 denied=/etc/openvpn/server/darban-denied
+# A unit of the versions that read the address in the tunnel. This script stays when an older version is restored or the tool is
+# removed, and an older version takes no line with that address: it would miss the connection, and leave its link open.
+reads_address=/etc/systemd/system/darban-watch.path
 direct_routes() {
     # direct_routes <file OpenVPN reads>: the routes, to a client that can take them. Only root can write the lists,
     # and still only lines shaped as one route each are passed on, so nothing else ever reaches a client.
@@ -84,7 +87,7 @@ if [[ $kind == disconnect ]]; then
     [[ ${time_unix-} =~ ^[0-9]{1,12}$ ]] && start=$time_unix
 fi
 # The address it has in the tunnel, for the counters of the kernel.
-[[ ${ifconfig_pool_remote_ip-} =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && address=" @$ifconfig_pool_remote_ip"
+[[ -e $reads_address && ${ifconfig_pool_remote_ip-} =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && address=" @$ifconfig_pool_remote_ip"
 # A queue nobody reads stops growing here; the count needs no program.
 pending=("$queue"/new/*)
 (( ${#pending[@]} < 1000 )) || exit 0
