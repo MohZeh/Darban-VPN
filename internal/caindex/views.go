@@ -23,6 +23,9 @@ type Options struct {
 	WarnDays     int64
 	CRL          string // a CRL whose signature the caller has verified
 	Pending      bool   // list: the pending names too
+	Published    string // dropped: the CRL OpenVPN reads now
+	Live         string // history: the PKI of this server, beside the backup's
+	SameCA       bool   // history: the PKI of this server is of the backup's CA
 }
 
 func (o Options) isServer(row Row) bool {
@@ -365,12 +368,9 @@ func CheckCRL(idx *Index, o Options) error {
 	if _, known := state[server]; !known {
 		return indexError("CA database does not contain the server certificate (serial %s): it is empty, restored from an old backup, or from another CA.", server)
 	}
-	serials, err := CRLSerials(o.CRL)
-	if err == ErrCRLSerial {
-		return indexError("Malformed serial in CRL.")
-	}
+	serials, err := serialsOn(o.CRL)
 	if err != nil {
-		return indexError("Could not read the serials of the CRL.")
+		return err
 	}
 	included := map[string]bool{}
 	for _, serial := range serials {

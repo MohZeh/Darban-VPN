@@ -13,12 +13,14 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -744,6 +746,51 @@ func TestParseCRLRefusesAWrongStructure(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		case c.want != "" && (err == nil || err.Error() != c.want || list != nil):
 			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestSignedSerials(t *testing.T) {
+	ca, other := newCA(t, "TestCA"), newCA(t, "OtherCA")
+	dir := t.TempDir()
+	last, next := epochNow.Add(-time.Hour), epochNow.Add(time.Hour)
+	caFile := write(t, dir, "ca.crt", ca.pem)
+	both := write(t, dir, "both.crt", ca.pem, other.pem)
+	good := write(t, dir, "good.pem", makeCRL(t, ca, last, next, 0x0B, 0x1C0))
+	for what, file := range map[string]string{"version 2": good, "version 1": write(t, dir, "v1.pem", makeV1CRL(t, ca, last, next, 0x0B, 0x1C0))} {
+		for _, by := range []string{caFile, both} {
+			got, err := SignedSerials(file, by)
+			slices.Sort(got)
+			if err != nil || strings.Join(got, " ") != "1C0 B" {
+				t.Errorf("%s: %q, %v", what, got, err)
+			}
+		}
+	}
+	if got, err := Serials(good); err != nil || len(got) != 2 {
+		t.Errorf("serials: %q, %v", got, err)
+	}
+	if got, err := SignedSerials(write(t, dir, "none-revoked.pem", makeCRL(t, ca, last, next)), caFile); err != nil || len(got) != 0 {
+		t.Errorf("a CRL that revokes nothing: %q, %v", got, err)
+	}
+	for what, file := range map[string]string{
+		"another CA": write(t, dir, "other.pem", makeCRL(t, other, last, next, 0x0B)), "text": write(t, dir, "text.pem", []byte("no crl\n")),
+		"empty": write(t, dir, "empty.pem"), "not DER": write(t, dir, "der.pem", pemOf(t, "X509 CRL", []byte("not der"))),
+		"missing": filepath.Join(dir, "none.pem"),
+	} {
+		if got, err := SignedSerials(file, caFile); !errors.Is(err, ErrNotSigned) || got != nil {
+			t.Errorf("%s is no evidence: %q, %v", what, got, err)
+		}
+	}
+	// What is there and cannot be read is not the same as no evidence.
+	if got, err := SignedSerials(dir, caFile); err == nil || errors.Is(err, ErrNotSigned) || got != nil {
+		t.Errorf("a CRL that cannot be read: %q, %v", got, err)
+	}
+	if got, err := SignedSerials(good, filepath.Join(dir, "none.crt")); err == nil || errors.Is(err, ErrNotSigned) || got != nil {
+		t.Errorf("a CA file that cannot be read: %q, %v", got, err)
+	}
+	for _, file := range []string{dir, filepath.Join(dir, "text.pem"), filepath.Join(dir, "none.pem")} {
+		if got, err := Serials(file); err == nil || got != nil {
+			t.Errorf("serials of %s: %q, %v", file, got, err)
 		}
 	}
 }

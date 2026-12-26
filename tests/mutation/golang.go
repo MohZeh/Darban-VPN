@@ -26,13 +26,17 @@ type target struct {
 
 var targets = []*target{
 	{"internal/certcheck", map[string][]string{
-		"crl.go":       {"parseCRL", "signedBy", "signatureAlgorithms"},
+		"crl.go":       {"parseCRL", "signedBy", "signedByAny", "signatureAlgorithms"},
 		"certcheck.go": {"crl"},
+		// What Dropped compares, and whether the published CRL is evidence at all.
+		"ends.go": {"SignedSerials", "Serials", "texts"},
 	}},
 	{"internal/caindex", map[string][]string{
 		"views.go": {"CheckCRL"},
 		// What CheckCRL compares with the database: a serial lost here is a revoked client nobody misses.
 		"certs.go": {"CRLSerials"},
+		// What the published CRL revokes and a new one no longer does, and what a CRL revokes and the database does not.
+		"compare.go": {"Dropped", "Unknown", "serialsOn", "bySerial", "ended"},
 	}},
 }
 

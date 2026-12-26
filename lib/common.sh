@@ -921,13 +921,11 @@ darban_crl_serials() {
     [[ -z $DCR_SERIALS ]] || printf '%s\n' "$DCR_SERIALS"
 }
 darban_crl_has_serial() {
-    local file=$1 sought current
+    # darban_crl_has_serial <crl> <serial>: false too when the CRL cannot be read.
+    local sought nl=$'\n'
     sought=$(darban_norm_serial "$2") || return 1
-    while IFS= read -r current; do
-        current=$(darban_norm_serial "$current") || return 1
-        [[ $current == "$sought" ]] && return 0
-    done < <(darban_crl_serials "$file")
-    return 1
+    darban_crl_facts "$1" --serials || return 1
+    [[ $nl$DCR_SERIALS$nl == *"$nl$sought$nl"* ]]
 }
 darban_crl_signature_ok() {
     # Only a CRL really signed by this CA counts as evidence of what was revoked; its dates may have passed.
@@ -947,62 +945,30 @@ darban_index_rows() {
         *) darban_error "Could not read the CA database: $index"; return 1 ;;
     esac
 }
-darban_index_load() {
-    # Fills the caller's associative arrays row_state and row_expiry, keyed by normalized serial.
-    local rows state expiry serial norm
-    rows=$(darban_index_rows) || return 1
-    while IFS=$'\t' read -r state expiry serial; do
-        [[ -n $serial ]] || continue
-        norm=$(darban_norm_serial "$serial") || { darban_error 'Malformed serial in CA database.'; return 1; }
-        row_state["$norm"]=$state
-        row_expiry["$norm"]=$expiry
-    done <<<"$rows"
-}
-darban_index_row_expired() {
-    # True only when the caller's row_expiry knows this serial and its certificate has already expired.
-    local epoch
-    [[ -v row_expiry[$1] ]] || return 1
-    epoch=$(darban_index_expiry_epoch "${row_expiry[$1]}" 2>/dev/null) || return 1
-    (( epoch <= $2 ))
+darban_crl_compared() {
+    # darban_crl_compared <unknown|dropped> <crl> [options]: the serials of that comparison of darban-core (internal/caindex),
+    # one a line. It reads each file once. Without its word that it compared them this fails, so what could not be compared
+    # is never called the same.
+    local view=$1 out kind value compared=0
+    [[ -x $DARBAN_CORE ]] || return 1
+    out=$("$DARBAN_CORE" index --pki "$DARBAN_PKI" --view "$view" --crl "$2" "${@:3}" --now "$(date -u +%s)") || return 1
+    while IFS=$'\t' read -r kind value; do
+        case $kind in
+            compared) compared=1 ;;
+            "$view") printf '%s\n' "$value" ;;
+        esac
+    done <<<"$out"
+    (( compared ))
 }
 darban_crl_unknown_serials() {
     # Serials this CRL revokes although the CA database does not say so, unless the certificate has expired.
     # Any output means the database is older than the CRL, e.g. a restored index.txt.
-    local file=$1 list serial norm now
-    local -A row_state=() row_expiry=()
-    darban_index_load || return 1
-    list=$(darban_crl_serials "$file") || { darban_error 'Could not read the serials of the CRL.'; return 1; }
-    now=$(date -u +%s)
-    while IFS= read -r serial; do
-        [[ -n $serial ]] || continue
-        norm=$(darban_norm_serial "$serial") || { darban_error 'Malformed serial in CRL.'; return 1; }
-        [[ ${row_state[$norm]:-} == R ]] && continue
-        darban_index_row_expired "$norm" "$now" && continue
-        printf '%s\n' "$norm"
-    done <<<"$list"
+    darban_crl_compared unknown "$1"
 }
 darban_crl_dropped_serials() {
     # Serials the published CRL revokes but the new CRL no longer does, unless the certificate has expired.
     # A published file this CA did not sign is no evidence, so it can never block a repair.
-    local new=$1 current kept serial norm now
-    local -A row_state=() row_expiry=() included=()
-    darban_crl_signature_ok "$DARBAN_CRL" || return 0
-    current=$(darban_crl_serials "$DARBAN_CRL") || return 1
-    kept=$(darban_crl_serials "$new") || return 1
-    darban_index_load || return 1
-    now=$(date -u +%s)
-    while IFS= read -r serial; do
-        [[ -n $serial ]] || continue
-        norm=$(darban_norm_serial "$serial") || return 1
-        included["$norm"]=1
-    done <<<"$kept"
-    while IFS= read -r serial; do
-        [[ -n $serial ]] || continue
-        norm=$(darban_norm_serial "$serial") || return 1
-        [[ -v included[$norm] ]] && continue
-        darban_index_row_expired "$norm" "$now" && continue
-        printf '%s\n' "$norm"
-    done <<<"$current"
+    darban_crl_compared dropped "$1" --published "$DARBAN_CRL"
 }
 darban_rollback_hint() {
     printf 'The CA database looks older than the published CRL (restored backup?). Restore the current %s. Only if un-revoking is really intended: darban-crl-maintain --renew --allow-crl-shrink\n' "$DARBAN_PKI/index.txt"

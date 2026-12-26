@@ -11,29 +11,17 @@ lib/common.sh	darban_crl_configured	(NF>2 && $3 !~ /^#/)	0	test_crl_verify_must_
 
 # What a CRL says
 lib/common.sh	darban_crl_facts	 DCR_SERIALS=''		test_the_serials_of_a_crl_are_read_exactly	the serials of the CRL read before are kept
-lib/common.sh	darban_crl_has_serial	$current == "$sought"	-n $current	test_the_serials_of_a_crl_are_read_exactly	any serial on the CRL counts as the one sought
-lib/common.sh	darban_crl_has_serial	== "$sought"	== "$sought"*	test_the_serials_of_a_crl_are_read_exactly	a serial that only begins like the one sought counts
-lib/common.sh	darban_crl_has_serial	done < <(darban_crl_serials "$file")	done < <(darban_crl_serials "$file"); return 0	test_the_serials_of_a_crl_are_read_exactly	a CRL without the serial counts as one that lists it
+lib/common.sh	darban_crl_has_serial	[[ $nl$DCR_SERIALS$nl == *"$nl$sought$nl"* ]]	[[ -n $DCR_SERIALS ]]	test_the_serials_of_a_crl_are_read_exactly	any serial on the CRL counts as the one sought
+lib/common.sh	darban_crl_has_serial	"$nl$sought$nl"*	"$nl$sought"*	test_the_serials_of_a_crl_are_read_exactly	a serial that only begins like the one sought counts
+lib/common.sh	darban_crl_has_serial	--serials || return 1	--serials || return 0	test_the_serials_of_a_crl_are_read_exactly	a CRL that cannot be read counts as one that lists it
 lib/common.sh	darban_crl_signature_ok	 && [[ $DCR_SIGNATURE == ok ]]		test_a_restore_rejects_bad_crl_signatures	a CRL whose signature is bad is taken as evidence
 
-# Which certificates may leave the CRL: only one that has expired
-lib/common.sh	darban_index_row_expired	epoch <= $2	epoch >= $2	test_only_an_expired_certificate_may_leave_the_crl	a certificate still valid counts as expired
-lib/common.sh	darban_index_row_expired	2>/dev/null) || return 1	2>/dev/null) || return 0	test_only_an_expired_certificate_may_leave_the_crl	an end date that cannot be read counts as expired
-lib/common.sh	darban_index_row_expired	[[ -v row_expiry[$1] ]] || return 1	[[ -v row_expiry[$1] ]] || return 0	test_only_an_expired_certificate_may_leave_the_crl	a certificate the CA database does not know counts as expired
-
-# What the CRL revokes and the CA database does not: asked before a client is revoked
-lib/common.sh	darban_crl_unknown_serials	[[ ${row_state[$norm]:-} == R ]]	[[ -n ${row_state[$norm]:-} ]]	test_index_rollback_cannot_unrevoke	a certificate the database calls valid is not reported
-lib/common.sh	darban_crl_unknown_serials	darban_index_row_expired "$norm" "$now" && continue	continue	test_index_rollback_cannot_unrevoke	nothing is reported
-lib/common.sh	darban_crl_unknown_serials	darban_index_load || return 1	darban_index_load || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a database that cannot be read counts as one that agrees
-lib/common.sh	darban_crl_unknown_serials	Could not read the serials of the CRL.'; return 1;	Could not read the serials of the CRL.'; return 0;	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a CRL that cannot be read counts as one that agrees
-
-# What the published CRL revokes and a new one no longer does
-lib/common.sh	darban_crl_dropped_serials	darban_crl_signature_ok "$DARBAN_CRL" || return 0	return 0	test_index_rollback_cannot_unrevoke	no serial is ever missed
-lib/common.sh	darban_crl_dropped_serials	current=$(darban_crl_serials "$DARBAN_CRL") || return 1	current=$(darban_crl_serials "$DARBAN_CRL") || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a published CRL that cannot be read counts as empty
-lib/common.sh	darban_crl_dropped_serials	kept=$(darban_crl_serials "$new") || return 1	kept=$(darban_crl_serials "$new") || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a new CRL that cannot be read drops nothing
-lib/common.sh	darban_crl_dropped_serials	darban_index_load || return 1	darban_index_load || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	with a database that cannot be read, nothing is dropped
-lib/common.sh	darban_crl_dropped_serials	[[ -v included[$norm] ]] && continue	continue	test_index_rollback_cannot_unrevoke	no serial is ever missed, once the two are read
-lib/common.sh	darban_crl_dropped_serials	darban_index_row_expired "$norm" "$now" && continue	[[ -v row_expiry[$norm] ]] && continue	test_index_rollback_cannot_unrevoke	a certificate still valid may leave the CRL
+# What a CRL revokes and the CA database does not, asked before a client is revoked, and what the published CRL revokes and
+# a new one no longer does: compared in darban-core (Unknown and Dropped, in golang.go)
+lib/common.sh	darban_crl_compared	"$view") printf '%s\n' "$value" ;;	"$view") ;;	test_index_rollback_cannot_unrevoke	nothing is ever reported, once the two are compared
+lib/common.sh	darban_crl_compared	"$(date -u +%s)") || return 1	"$(date -u +%s)") || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a comparison that failed counts as one that found nothing
+lib/common.sh	darban_crl_compared	(( compared ))	return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	an answer that does not say it compared counts as one that found nothing
+lib/common.sh	darban_crl_compared	[[ -x $DARBAN_CORE ]] || return 1	[[ -x $DARBAN_CORE ]] || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	without darban-core nothing is found
 
 # Whether a CRL is good
 lib/common.sh	darban_verify_crl	compared with the CA database. Install the tool again."; return 1;	compared with the CA database. Install the tool again."; return 0;	test_crl_check_names_each_problem	without darban-core every CRL is good

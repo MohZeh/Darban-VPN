@@ -3,7 +3,7 @@
 // (internal/records). Errors go to standard error as "ERROR: ...", with exit status 1; a usage error exits with 2.
 //
 //	darban-core version
-//	darban-core index --pki DIR --view list|table|stats|pending|crl [options]
+//	darban-core index --pki DIR --view list|table|stats|pending|crl|unknown|dropped|history [options]
 //	darban-core index --pki DIR --view serials -- SERIAL...
 //	darban-core json < RECORDS
 //	darban-core cli status|result [options] < RECORDS
@@ -87,6 +87,9 @@ Views of the CA database (index.txt), its certificates and the CRL, as records f
   stats    the number of valid, revoked, expired and soon expiring clients
   pending  revoked clients the CRL does not list yet
   crl      whether the CRL and the database agree (exit 1 and the reason when not)
+  unknown  what a CRL revokes and the database does not
+  dropped  what the published CRL revokes and a new one no longer does
+  history  what this server's CA issued and revoked that the CA database of a backup, --pki, does not know
   serials  the state of each certificate named by its serial, by its place among them
   json     darban list --json: the clients as one JSON document (internal/clijson)
   expiring darban expiring: the certificates, and with --users the users' time limits, ending within --days days,
@@ -100,6 +103,10 @@ Options:
   --pending              list: the records of pending too, none when its CRL cannot be read
   --warn-days N          stats: a client expiring within N days counts as soon (default 30)
   --crl FILE             pending, crl, list with --pending: a CRL whose signature was verified
+                         dropped: the new CRL; history: this server's, whose signature was verified
+  --published FILE       dropped: the CRL OpenVPN reads now
+  --live DIR             history: the PKI of this server
+  --same-ca              history: that PKI is of the CA of the backup
   --profiles DIR         table: the folder of the profiles kept on the server
   --online FILE          table: the clients connected now, one a line; - is standard input
   --management FILE      table: the clients connected now, asked of the management interface of this server.conf
@@ -228,6 +235,9 @@ func index(args []string, stdout io.Writer) error {
 	flags.StringVar(&o.Ledger, "ledger", "", "")
 	flags.Int64Var(&o.WarnDays, "warn-days", 30, "")
 	flags.StringVar(&o.CRL, "crl", "", "")
+	flags.StringVar(&o.Published, "published", "", "")
+	flags.StringVar(&o.Live, "live", "", "")
+	flags.BoolVar(&o.SameCA, "same-ca", false, "")
 	flags.BoolVar(&o.Pending, "pending", false, "")
 	flags.StringVar(&t.Profiles, "profiles", "", "")
 	flags.StringVar(&online, "online", "", "")
@@ -268,8 +278,16 @@ func index(args []string, stdout io.Writer) error {
 		if (caKey == "") != (caCert == "") {
 			return errUsage
 		}
-	case "crl":
+	case "crl", "unknown":
 		if o.CRL == "" {
+			return errUsage
+		}
+	case "dropped":
+		if o.CRL == "" || o.Published == "" {
+			return errUsage
+		}
+	case "history":
+		if o.Live == "" {
 			return errUsage
 		}
 	default:
@@ -335,6 +353,19 @@ func index(args []string, stdout io.Writer) error {
 		}
 	case "crl":
 		return caindex.CheckCRL(idx, o)
+	case "unknown":
+		if err := caindex.Unknown(w, idx, o); err != nil {
+			return err
+		}
+	case "dropped":
+		// As pending: the caller has its own words for a CRL that cannot be read.
+		if err := caindex.Dropped(w, idx, o); err != nil {
+			return errSilent
+		}
+	case "history":
+		if err := caindex.History(w, idx, o); err != nil {
+			return errSilent
+		}
 	default:
 		return errUsage
 	}

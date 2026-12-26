@@ -53,6 +53,8 @@ fresh() {
     # A client made in a test has a random ID: cn_of (tests/lib-ids.sh) finds it by its name.
     CN_OF_CORE=$E/lib/darban-core CN_OF_LEDGER=$E/varlib/clients CN_OF_PKI=$PKI
     EASYRSA_PKI=$PKI EASYRSA_BATCH=1
+    # Where the files of the setup outside the server's folders are, for every test that places the scripts of a removal.
+    SETUP_ROOT=$E/setup-root
     # The management lock is under /run on a server; the tests keep it in their own folder.
     DARBAN_MGMT_LOCK=$E/mgmt.lock
     export PATH SERVER_CONF STUB_LOG E EASYRSA_PKI EASYRSA_BATCH DARBAN_MGMT_LOCK
@@ -274,26 +276,40 @@ test_the_serials_of_a_crl_are_read_exactly() {
     out=$(lib_run 'darban_crl_has_serial "$2" "$3"' "$dir/two.pem" "$bob"); rc_is 'a serial on the CRL is found' 0 "$?"
     out=$(lib_run 'darban_crl_has_serial "$2" "$3"' "$dir/two.pem" "$alice"); rc_is 'one that is not there is not' 1 "$?"
     out=$(lib_run 'darban_crl_has_serial "$2" "$3"' "$dir/two.pem" "${bob:0:5}"); rc_is 'nor is the beginning of one that is' 1 "$?"
+    echo garbage >"$dir/none.pem"
+    out=$(lib_run 'darban_crl_has_serial "$2" "$3"' "$dir/none.pem" "$bob"); rc_is 'nor is one of a CRL that cannot be read' 1 "$?"
     out=$(lib_run 'darban_crl_facts "$2" --serials; darban_crl_facts "$2" --serials; printf "%s\n" "$DCR_SERIALS" | wc -l' "$dir/two.pem")
     rc_is 'a second reading holds nothing of the first' 2 "${out//[[:space:]]/}"
 }
 
 test_only_an_expired_certificate_may_leave_the_crl() {
-    local out what serial want code
-    code='declare -A row_expiry=([A1]=200101000000Z [B2]=491231235959Z [C3]=never); darban_index_row_expired "$2" 1800000000'
-    while read -r serial want what; do
-        out=$(lib_run "$code" "$serial"); rc_is "$what" "$want" "$?"
+    # The database with another end for a certificate that the CRL lists, in both comparisons.
+    local out what end want code alice dir=$E/expired
+    mkdir -p "$dir"
+    alice=$(lib_run 'darban_norm_serial "$2"' "$(serial_of "$PKI/issued/alice.crt")")
+    crl_of "$dir/without.pem"
+    cp "$PKI/index.txt" "$dir/index.before"
+    easyrsa revoke alice >/dev/null 2>&1
+    crl_of "$CRL"
+    while read -r end want what; do
+        awk -F '\t' -v end="$end" 'BEGIN {OFS="\t"} $6=="/CN=alice" {if (end == "gone") next; $2=end} {print}' "$dir/index.before" >"$PKI/index.txt"
+        if [[ $want == named ]]; then want=$alice; else want=''; fi
+        for code in 'darban_crl_unknown_serials "$DARBAN_CRL"' 'darban_crl_dropped_serials "$2"'; do
+            out=$(lib_run "$code" "$dir/without.pem"); rc_is "$what: ${code%% *} compares" 0 "$?"
+            rc_is "$what: ${code%% *}" "$want" "$out"
+        done
     done <<'CASES'
-A1 0 one that has ended is expired
-B2 1 one that has not is not
-C3 1 nor is one whose end cannot be read
-D4 1 nor one the database does not know
+200101000000Z allowed one that has ended may
+491231235959Z named one that has not may not
+never named nor may one whose end cannot be read
+gone named nor one the database does not know
 CASES
 }
 
-# A darban-core that reads everything as the real one, but the serials of a CRL only until $E/no-serials is there.
+# A darban-core that reads everything as the real one, but the serials of a CRL, to list or to compare them, only until
+# $E/no-serials is there.
 core_without_serials() {
-    printf '#!/usr/bin/env bash\nif [[ " $* " == *" --serials "* && -e "%s" && " $* " == *" $(cat "%s") "* ]]; then exit 1; fi\nexec "%s" "$@"\n' "$E/no-serials" "$E/no-serials" "$E/lib/darban-core" >"$E/core-stub"
+    printf '#!/usr/bin/env bash\nif [[ " $* " == *" --"@(serials|published|view unknown)" "* && -e "%s" && " $* " == *" $(cat "%s") "* ]]; then exit 1; fi\nexec "%s" "$@"\n' "$E/no-serials" "$E/no-serials" "$E/lib/darban-core" >"$E/core-stub"
     chmod 755 "$E/core-stub"
 }
 
@@ -312,6 +328,10 @@ test_a_comparison_of_crls_that_fails_is_never_an_agreement() {
         printf '%s' "$dir/new.pem" >"$E/no-serials"
         out=$(lib_run 'DARBAN_CORE=$E/core-stub; '"$code"' "$2"' "$dir/new.pem"); rc_not0 "$code: a CRL whose serials cannot be read" "$?"
         rm -f "$E/no-serials"
+        # An answer that does not say the two were compared, and no darban-core at all.
+        printf '#!/usr/bin/env bash\nexit 0\n' >"$E/core-silent"; chmod 755 "$E/core-silent"
+        out=$(lib_run 'DARBAN_CORE=$E/core-silent; '"$code"' "$2"' "$dir/new.pem"); rc_not0 "$code: an answer that says nothing" "$?"
+        out=$(lib_run 'DARBAN_CORE=$E/none; '"$code"' "$2"' "$dir/new.pem"); rc_not0 "$code: without darban-core" "$?"
     done
     printf '%s' "$CRL" >"$E/no-serials"
     out=$(lib_run 'DARBAN_CORE=$E/core-stub; darban_crl_dropped_serials "$2"' "$dir/new.pem"); rc_not0 'the published CRL whose serials cannot be read' "$?"
@@ -1155,7 +1175,7 @@ test_uninstall_removes_only_the_tool() {
 prepare_blank_server() {
     # A fresh Ubuntu stand-in, 24.04 unless a test changes it: no server.conf, no PKI, and stubs for what the setup calls.
     # Easy-RSA is the same stand-in as elsewhere, restored from a template PKI at init-pki.
-    local conf_dir=$E/setup-root
+    local conf_dir=$SETUP_ROOT
     mv "$PKI" "$E/pki-template"
     rm -f "$SERVER_CONF" "$CRL" "$E/server/server.crt" "$E/server/tls-crypt.key" "$E/cfg/domain" "$E/cfg/config"
     mkdir -p "$conf_dir/keyrings" "$conf_dir/sources" "$conf_dir/sysctl" "$conf_dir/modules" "$conf_dir/units" "$E/setup"
@@ -1229,7 +1249,6 @@ STUB
         -e "s#^TOOL=.*#TOOL=$E/fake-sbin/darban#" -e "s#^TOOL_LIB=.*#TOOL_LIB=$conf_dir/lib#" -e "s#^SETUP_LOG=.*#SETUP_LOG=$E/setup.log#" \
         -e "s#^TUN_DEV=.*#TUN_DEV=\${FAKE_TUN:-/dev/null}#" "$REPO/setup/server-setup.sh" > "$E/setup/server-setup.sh"
     cp "$REPO/setup/remove-server.sh" "$REPO/setup/uninstall.sh" "$E/setup/"
-    SETUP_ROOT=$conf_dir
 }
 setup_run() { bash "$E/setup/server-setup.sh" "$@" 2>&1 </dev/null; }
 
@@ -11423,6 +11442,48 @@ test_a_client_record_a_stopped_restore_left_half_written_is_written_whole() {
     : > "$E/varlib/clients/carol"
     has 'the resume finishes the restore' 'The restore is finished.' "$(restore_run --resume)"
     grep -qx 'first_seen=5' "$E/varlib/clients/carol"; rc_is 'and the record is written whole' 0 "$?"
+}
+
+test_a_restore_stopped_once_its_names_are_noted_goes_back_whole() {
+    # The names of the users, of what they used and of the client records are in the journal, each kind in one write, before
+    # the first copy. Stopped there, or with some of them copied, a rollback leaves none of them, and a resume all.
+    local fp late file files point how
+    template_server
+    events_here
+    backup_key_set
+    mgr user create Late --volume 1000 >/dev/null
+    late=$(user_id Late)
+    fp=$(ca_fp)
+    mkdir -p "$E/varlib/clients"; printf 'first_seen=5\n' > "$E/varlib/clients/carol"; printf 'first_seen=6\n' > "$E/varlib/clients/dave"
+    printf 'open %s %s 0 200\n' "$(cn_of Late)" "$(date -u +%s)" | users_of count >/dev/null
+    mgr backup-auto test >/dev/null
+    (cd "$E" && opened_backup "$E/backup.tar")
+    files=("$E/varlib/clients/carol" "$E/varlib/clients/dave" "$E/varlib/users/$late.json" "$E/varlib/usage/$late.json")
+    for file in "${files[@]}"; do ok_if "the server has ${file##*/varlib/}" test -s "$file"; done
+    for how in rollback resume; do
+        for point in ledger-noted users-noted; do
+            rm -f "${files[@]}" "$E/varlib/users/profiles.index"
+            printf '2\n' | DARBAN_TEST_RESTORE_STOP=after:$point bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" >/dev/null 2>&1
+            rc_is "$how, $point: stopped" 99 "$?"
+            grep -Eq '^added_ledger=(.* )?carol dave( .*)?$' "$E/varlib/restore.journal"; rc_is "$how, $point: the records are noted together" 0 "$?"
+            if [[ $point == users-noted ]]; then
+                grep -q "^added_users=.*$late" "$E/varlib/restore.journal" && grep -q "^added_usage=.*$late" "$E/varlib/restore.journal"
+                rc_is "$how, $point: and the user, with what they used" 0 "$?"
+                ok_if "$how, $point: before the user is copied" test ! -e "${files[2]}" -a ! -e "${files[3]}"
+                # What a stop half way through the first copy leaves.
+                : > "${files[2]}"
+            else
+                ok_if "$how, $point: before a record is copied" test ! -e "${files[0]}" -a ! -e "${files[1]}"
+                : > "${files[0]}"
+            fi
+            restore_run "--$how" >/dev/null; rc_is "$how, $point: it finishes" 0 "$?"
+            ok_if "$how, $point: no journal is left" test ! -e "$E/varlib/restore.journal"
+            for file in "${files[@]}"; do
+                if [[ $how == rollback ]]; then ok_if "$how, $point: ${file##*/varlib/} is not here" test ! -e "$file"
+                else ok_if "$how, $point: ${file##*/varlib/} is whole" test -s "$file"; fi
+            done
+        done
+    done
 }
 
 test_a_rollback_stopped_half_way_is_finished_by_the_next() {

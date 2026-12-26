@@ -12,7 +12,7 @@
 #   crl       gen-crl and publishing the CRL, the connection events, and the client-connect script
 # The part "all" does the setup and the data once and runs the three in this order, on the same server: commands
 # (the list must count exactly the valid clients, and the menu adds one), crl (it changes no row of the index, the
-# files it leaves are the same ones the setup made), and menu last (it creates clients, so no other part sees them).
+# files it leaves are the same ones the setup made), and menu last (it creates clients and revokes some, so no other part sees them).
 # Each part keeps its own summary table, rows and comparison. After the parts, a backup of the whole server is made
 # and checked as a restore checks it, in the table of the last part.
 set -Eeuo pipefail
@@ -220,7 +220,7 @@ ratio() {
 }
 compare() {
     # compare <key> <what> <prepare function or ''> <command of this change> <command of the base>: base, new, base,
-    # new... up to 3 runs each, 2 when a run takes 20 seconds or more. Over the limit after 3 runs each, up to 12 each;
+    # new... up to 3 runs each, 2 when a run takes 20 seconds or more, 1 when it takes a minute. Over the limit after 3 runs each, up to 12 each;
     # a run of 20 seconds or more ends that too. @RUN@ in a command becomes the name of the run, such as base1, for a
     # name that must differ between runs.
     local key=$1 what=$2 prepare=$3 run side command start took rc most=3 best_new best_base shown result first=''
@@ -240,7 +240,7 @@ compare() {
                 return 1
             fi
             if [[ $side == base ]]; then base_runs+=("$took"); else new_runs+=("$took"); fi
-            if (( took >= 20000000 )); then most=2; fi
+            if (( took >= 60000000 )); then most=1; elif (( took >= 20000000 && most > 2 )); then most=2; fi
         done
         best_base=$(printf '%s\n' "${base_runs[@]}" | sort -n | head -n 1)
         best_new=$(printf '%s\n' "${new_runs[@]}" | sort -n | head -n 1)
@@ -286,10 +286,10 @@ staged=0
 stage_base || staged=$?
 case $staged in
     0) COMPARE=1
-       CMP_NOTE="Base commit ${BASE_SHA:-unknown}: its manager is staged beside this change's, on this runner, with the same server, CA and data. Each command runs base, new, base, new, up to 3 runs each (2 when a run takes 20 s or more), and the best run of each is compared. Over 1.100 after 3 runs each, it goes on up to 12 runs each, or until new/base is 1.050 or less, and the result says so. Only new/base over 1.100 in the end fails the job."
+       CMP_NOTE="Base commit ${BASE_SHA:-unknown}: its manager is staged beside this change's, on this runner, with the same server, CA and data. Each command runs base, new, base, new, up to 3 runs each (2 when a run takes 20 s or more, 1 when it takes a minute), and the best run of each is compared. Over 1.100 after 3 runs each, it goes on up to 12 runs each, or until new/base is 1.050 or less, and the result says so. Only new/base over 1.100 in the end fails the job."
        for CUR in "${PARTS[@]}"; do
            CMPNOTE_BY[$CUR]=$CMP_NOTE
-           if [[ $CUR == crl ]]; then CMPNOTE_BY[$CUR]+=" gen-crl, publishing the CRL and the client-connect script are not the manager (Easy-RSA, lib/common.sh, bin/darban-ovpn-event), so only the events worker is compared."; fi
+           if [[ $CUR == crl ]]; then CMPNOTE_BY[$CUR]+=" gen-crl and the client-connect script are not the manager (Easy-RSA, bin/darban-ovpn-event), so they are not compared."; fi
        done
        CUR=${PARTS[0]}
        echo "Comparing with the base commit ${BASE_SHA:-unknown}, staged in $BASE_DIR." ;;
@@ -673,6 +673,42 @@ if want crl; then
     done
     measure gen-crl "gen-crl (Easy-RSA, $revoked revoked)" 3 "$GEN_CRL"
     measure publish-crl 'publish the new CRL (verify and install it)' 3 "$PUBLISH_CRL"
+    compare publish-crl 'publish the new CRL (verify and install it)' '' "$PUBLISH_CRL" "source $BASE_DIR/lib/common.sh && darban_publish_crl $PKI/crl.pem"
+    # Two parts of a restore, each a function of the manager. The first decides whether a backup is older than the CA, with
+    # the CA folder of this server as the backup's: a preview runs it once, a restore twice, the second time under the CA lock.
+    # The second puts back the users of a backup and what they used, on folders of its own, while OpenVPN would be off.
+    cat >"$WORK/manager-call.sh" <<'EOS'
+# manager-call.sh <manager> <code>: the code, with every function of that manager.
+source <(sed '$d' "$1")
+set +eu
+load_config
+eval "$2"
+EOS
+    mkdir -p "$WORK/history/pki" "$WORK/put/files/users" "$WORK/put/files/usage"
+    cp -- "$PKI/ca.crt" "$PKI/index.txt" "$WORK/history/pki/"
+    for (( n = 1; n <= CLIENTS; n++ )); do
+        printf -v name '%032x.json' "$n"
+        printf '{}\n' | tee "$WORK/put/files/users/$name" >"$WORK/put/files/usage/$name"
+    done
+    prepare_put() { rm -rf -- "$WORK/put/live"; mkdir -m 700 "$WORK/put/live"; printf 'id=scale\n' >"$WORK/put/live/restore.journal"; }
+    cat >"$WORK/history.code" <<EOS
+restore_history $WORK/history && [[ \$RESTORE_SAME_CA == yes && \$RESTORE_HISTORY == known && -z \$RESTORE_UNDONE ]]
+EOS
+    cat >"$WORK/put.code" <<EOS
+USERS_DIR=$WORK/put/live/users USAGE_DIR=$WORK/put/live/usage DARBAN_RESTORE_JOURNAL=$WORK/put/live/restore.journal
+restore_put_users $WORK/put/files/users && [[ \$(ls \$USERS_DIR \$USAGE_DIR | grep -c json) == $(( 2 * CLIENTS )) ]]
+EOS
+    manager=$(command -v darban)
+    history_what="a restore: compare a backup's $ROWS certificates with the CA here"
+    measure restore-history "$history_what" 3 "bash $WORK/manager-call.sh $manager \"\$(<$WORK/history.code)\""
+    compare restore-history "$history_what" '' "bash $WORK/manager-call.sh $manager \"\$(<$WORK/history.code)\"" \
+        "bash $WORK/manager-call.sh $BASE_DIR/darban \"\$(<$WORK/history.code)\""
+    put_what="a restore: put back $CLIENTS users and what they used"
+    prepare_put
+    measure restore-put-users "$put_what" 1 "bash $WORK/manager-call.sh $manager \"\$(<$WORK/put.code)\""
+    compare restore-put-users "$put_what" prepare_put "bash $WORK/manager-call.sh $manager \"\$(<$WORK/put.code)\"" \
+        "bash $WORK/manager-call.sh $BASE_DIR/darban \"\$(<$WORK/put.code)\""
+    rm -rf -- "$WORK/history" "$WORK/put"
     record events-written "$CONNECTED connection events written by the client-connect script" "$events_written" 1
     record events-applied "$CONNECTED connection events after a restart, from the first written to all applied" "$events_took" 1
     # The worker alone, on 253 events already waiting in the queue: the path unit stays off meanwhile, as the
@@ -773,6 +809,27 @@ if want menu; then
         made=$( { cmp_files; find "$WORK/kept-cmp" -maxdepth 1; } | sort -u | grep -c '\.ovpn$' || true)
         (( made >= 4 )) || { echo "FAIL: the compared runs made $made profiles, not one each."; exit 1; }
     fi
+    # A whole revocation, as the owner waits for it: the checks before it, Easy-RSA, a new CRL and its publication. Each run
+    # revokes another client of the setup, the last one first.
+    revoke_next=$CLIENTS
+    prepare_revoke() {
+        local id serial
+        printf -v id 'scale-%04d' "$revoke_next"
+        printf -v serial 'C0%030X' "$revoke_next"
+        # The copy by serial that build-client-full leaves and the setup above did not make.
+        mkdir -p "$PKI/certs_by_serial"
+        cp -- "$PKI/issued/$id.crt" "$PKI/certs_by_serial/$serial.pem"
+        printf '%s\n' "$id" >"$WORK/revoke.id"
+        revoke_next=$(( revoke_next - 1 ))
+        darban sweep >/dev/null
+    }
+    revoke_what="revoke one client, with about $revoked revoked before"
+    prepare_revoke
+    measure revoke "$revoke_what" 1 "darban profile revoke \"\$(<$WORK/revoke.id)\" --yes"
+    compare revoke "$revoke_what" prepare_revoke "darban profile revoke \"\$(<$WORK/revoke.id)\" --yes" \
+        "bash $BASE_DIR/darban profile revoke \"\$(<$WORK/revoke.id)\" --yes"
+    left=$(awk -F '\t' '$1 == "V" && $6 ~ /^\/CN=scale-[0-9]+$/ {n++} END {print n + 0}' "$PKI/index.txt")
+    [[ $left == "$revoke_next" ]] || { echo "FAIL: $left clients of the setup are still valid, not $revoke_next: a run did not revoke its client."; exit 1; }
 fi
 
 # ---------- a backup of all of it ----------
