@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,16 @@ func call(f *fixture, args ...string) (int, string, string) {
 	var out, errText bytes.Buffer
 	rc := Run(full, strings.NewReader(f.stdin), &out, &errText)
 	return rc, out.String(), errText.String()
+}
+
+func TestEveryOptionOfACommandIsKnown(t *testing.T) {
+	for name, spec := range commands {
+		for _, option := range slices.Concat(spec[0], spec[1]) {
+			if !slices.Contains(optionNames, option) {
+				t.Errorf("%s: --%s is in no list of the options", name, option)
+			}
+		}
+	}
 }
 
 // darban-core users, as the menu calls it.

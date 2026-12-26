@@ -211,7 +211,7 @@ var commands = map[string][2][]string{
 
 var optionNames = []string{"dir", "identity", "backup", "pki", "ledger", "server-serial", "search", "status", "page", "per-page",
 	"shares", "id", "name", "plan", "profile", "bytes", "days", "start", "reset", "kind", "profiles",
-	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime", "list"}
+	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime", "list", "meter"}
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
