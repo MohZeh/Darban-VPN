@@ -134,7 +134,7 @@ in_vm 'ip -d link show tun0' | grep -w ovpn >/dev/null
 echo 'PASS: after the reboot the service, NAT, timer and forwarding are back, and the server uses DCO.'
 # T27 and T59: the queue of connection events is a tmpfs again, made ready at boot, and its jobs run.
 in_vm 'test "$(findmnt -n -o FSTYPE /run/darban-events)" = tmpfs && test -e /run/darban-events/.mounted'
-in_vm 'systemctl is-active --quiet darban-events.path && systemctl is-active --quiet darban-sweep.timer'
+in_vm 'systemctl is-active --quiet darban-events.path && systemctl is-active --quiet darban-sweep.timer && systemctl is-active --quiet darban-watch.path && systemctl is-active --quiet darban-sweep.path'
 grep -q 'Connection events are seen' "$WORK/status.log"
 echo 'PASS: after the reboot the queue of connection events is mounted again, and its jobs run.'
 # The management interface answers after the boot, before any client connects: Connected now, the end of one

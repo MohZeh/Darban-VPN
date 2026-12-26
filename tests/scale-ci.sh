@@ -27,6 +27,7 @@ if [[ $PART == all ]]; then PARTS=(commands menu crl); else PARTS=("$PART"); fi
 declare -A ROWS_BY=() NOTE_BY=() CMP_BY=() CMPNOTE_BY=() FAILED_BY=()
 CUR=${PARTS[0]}
 ALL_FAILED=''
+WATCH_OVER=0
 want() { [[ $PART == all || $PART == "$1" ]]; }
 [[ $EUID == 0 ]] || { echo 'Run as root.' >&2; exit 2; }
 ROWS=10000
@@ -478,11 +479,111 @@ EOF
     [[ $counted == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the usage of $counted users was written, not of $CONNECTED."; exit 1; }
     marked=$(python3 -c 'import json, sys; print(sum(1 for m in json.load(open(sys.argv[1]))["marks"] if m.get("session")))' "$WORK/meter.json")
     [[ $marked == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the counters of $marked sessions were kept, not of $CONNECTED."; exit 1; }
-    nft delete table ip darban_scale_meter
     took=$(awk -F '\t' '$1 == "sweep" {print $3}' "$TSV")
     if [[ $took =~ ^[0-9]+\.[0-9]{3}$ ]] && (( 10#${took/./} < 1000 )); then goal='met'; else goal='**not met**'; fi
     NOTE_BY[commands]+=" Goal of G21, the five-minute check with $CLIENTS limited users and $CONNECTED connected in less than 1.000 s: $goal ($took s)."
     echo "GOAL: the five-minute check with $CLIENTS limited users and $CONNECTED connected in less than 1.000 s: $goal ($took s)"
+
+    # The watcher between two checks. The check stays off meanwhile, since it would find nobody connected.
+    systemctl stop darban-sweep.timer
+    for attempt in $(seq 1 60); do
+        if ! systemctl is-active --quiet darban-sweep.service; then break; fi
+        sleep 1
+    done
+    watch_gone() {
+        # watch_gone <when>: nobody is watched, so the watcher does not run; one that ran ends at its next reading.
+        local attempt
+        for attempt in $(seq 1 20); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+        if [[ -e /run/darban-watch/users.json ]] || systemctl is-active --quiet darban-watch.service; then echo "FAIL: the watcher of the volumes runs $1."; exit 1; fi
+    }
+    # Every user has a limit, and nobody is connected.
+    systemctl is-active --quiet darban-watch.path
+    systemctl start darban-sweep.service
+    watch_gone 'with no limited user connected'
+    echo "PASS: with $CLIENTS limited users and none of them connected the watcher does not run."
+    systemctl stop darban-sweep.path
+    watch_table() {
+        # watch_table <bytes>: the counters the watcher reads, with that many bytes each way for every address, as a new table.
+        nft -f - <<EOF
+table ip darban_volume
+delete table ip darban_volume
+table ip darban_volume {
+    set up { type ipv4_addr; size 1024; flags dynamic; counter; elements = { $(seq -f "10.8.0.%g counter packets 1000 bytes $1" -s ', ' 2 $((CONNECTED + 1))) } }
+    set down { type ipv4_addr; size 1024; flags dynamic; counter; elements = { $(seq -f "10.8.0.%g counter packets 1000 bytes $1" -s ', ' 2 $((CONNECTED + 1))) } }
+}
+EOF
+    }
+    cat >"$WORK/watched.sh" <<'EOF'
+# watched.sh <connections> <how many> <start of the sessions> <darban-core> <uptime>: the file of the watcher, as a check writes it. Prints how
+# many users it has.
+set -o pipefail
+head -n "$2" "$1" | awk -v start="$3" '{print "open", $1, start, 0, 1, "10.8.0." (NR + 1)}' \
+    | "$4" users denied --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --watch /run/darban-watch --asked "$5" \
+    | awk -F '\t' '$1 == "watched" {print $2}'
+EOF
+    # The file says it is newer than it is, so that the check in the worst case, which finds nobody connected, leaves it.
+    asked=$(awk '{printf "%d", $1 * 100 + 10000000}' /proc/uptime)
+    watch_file() { asked=$((asked + 1)); bash "$WORK/watched.sh" "$SHARED/connections" "$CONNECTED" "$session" "$CORE" "$asked"; }
+    # The processor time of the unit: the watcher and every nft it ran.
+    watch_cpu() {
+        local ns
+        ns=$(systemctl show -p CPUUsageNSec --value darban-watch.service)
+        [[ $ns =~ ^[0-9]+$ ]] || { echo "FAIL: no processor time of the watcher: $ns." >&2; exit 1; }
+        echo $((ns / 1000))
+    }
+
+    # As usual: as many users to watch, and nobody near a limit. A minute has 12 readings.
+    watch_table 1000000
+    watched=$(watch_file)
+    [[ $watched == "$CONNECTED" ]] || { echo "FAIL: ${watched:-no} users are watched, not $CONNECTED."; exit 1; }
+    for attempt in $(seq 1 20); do if systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+    sleep 3
+    start=$(now_us)
+    before=$(watch_cpu)
+    sleep 60
+    usual=$(( $(watch_cpu) - before ))
+    usual_took=$(( $(now_us) - start ))
+    systemctl is-active --quiet darban-watch.service || { journalctl -u darban-watch.service -n 20 --no-pager; echo 'FAIL: the watcher does not run.'; exit 1; }
+    (( usual > 0 )) || { echo 'FAIL: the watcher took no processor time.'; exit 1; }
+    if [[ -e /run/darban-watch/check-now ]]; then echo 'FAIL: the watcher asked for a check of users who move nothing.'; exit 1; fi
+
+    # The worst case: at every reading all of them are near their limits, so a check follows each. It counts them all, as measured above,
+    # and writes the file again. 12 rounds.
+    : >"$WORK/meter-last.json"
+    : >"$WORK/checks.times"
+    start=$(now_us)
+    before=$(watch_cpu)
+    for run in $(seq 1 12); do
+        watch_table 450000000000000
+        for attempt in $(seq 1 120); do if [[ -e /run/darban-watch/check-now ]]; then break; fi; sleep 0.1; done
+        [[ -e /run/darban-watch/check-now ]] || { journalctl -u darban-watch.service -n 20 --no-pager; echo "FAIL: the watcher asked for no check in round $run, with every user near the limit."; exit 1; }
+        rm -f /run/darban-watch/check-now
+        asked=$((asked + 1))
+        ( TIMEFORMAT='%U %S'; time { bash "$WORK/count-and-sweep.sh" "$SHARED/connections" "$CONNECTED" "$session" "$CORE" "$WORK/meter-last.json" \
+            && bash "$WORK/watched.sh" "$SHARED/connections" "$CONNECTED" "$session" "$CORE" "$asked"; } >"$WORK/check.log" 2>&1 ) 2>>"$WORK/checks.times" \
+            || { cat "$WORK/check.log"; echo 'FAIL: the check of the worst case failed.'; exit 1; }
+        [[ $(tail -n 1 "$WORK/check.log") == "$CONNECTED" ]] || { cat "$WORK/check.log"; echo "FAIL: after a check not all $CONNECTED users are watched."; exit 1; }
+    done
+    worst=$(( $(watch_cpu) - before ))
+    worst_took=$(( $(now_us) - start ))
+    checks=$(awk '{t += $1 + $2} END {printf "%d", t * 1000000}' "$WORK/checks.times")
+    memory=$(systemctl show -p MemoryPeak --value darban-watch.service)
+    rm -f /run/darban-watch/users.json
+    watch_gone 'after the last user left'
+    nft delete table ip darban_volume
+    rm -f /run/darban-watch/check-now
+    systemctl start darban-sweep.path
+
+    if (( usual * 100 < usual_took )); then goal='met'; else goal='**not met**' WATCH_OVER=1; fi
+    note=$(awk -v users="$CONNECTED" -v u="$usual" -v ut="$usual_took" -v w="$worst" -v wt="$worst_took" -v c="$checks" -v memory="$memory" -v goal="$goal" 'BEGIN {
+        printf "The watcher of the volumes with %d limited users connected, with every nft it runs. As usual, nobody near a limit: %.3f%% of one core, %.1f ms for each reading; goal, less than 1%%: %s.", users, u * 100 / ut, u * 5000 / ut, goal
+        printf " Worst case, all near their limits and a check after every reading: the watcher %.3f%%, the checks %.1f%% (%d ms each), together %.1f%% of one core.", w * 100 / wt, c * 100 / wt, c / 12000, (w + c) * 100 / wt
+        if (memory ~ /^[0-9]+$/) printf " Memory at the most: %.0f MB.", memory / 1e6
+    }')
+    NOTE_BY[commands]+=" $note"
+    echo "MEASURED: $note"
+    nft delete table ip darban_scale_meter
+    systemctl start darban-sweep.timer
     volumes 0
 fi
 
@@ -639,5 +740,6 @@ echo "MEMORY: backup of $members members, $archive_kib KiB: pack took at most $p
 NOTE_BY[$CUR]+=" The backup ($counts): $members members, $archive_kib KiB; the most memory darban-core held: $pack_kib KiB to pack it, $check_kib KiB to check it."
 rm -rf -- "$store" "$WORK/stage"
 
+if (( WATCH_OVER )); then echo 'FAIL: the watcher of the volumes takes 1% of a core or more with nobody near a limit.'; exit 1; fi
 if [[ -n $ALL_FAILED ]]; then echo "FAIL: more than 10% slower than the base: $ALL_FAILED."; exit 1; fi
 echo "PASS: every measurement of the ${PARTS[*]} part(s) ran."

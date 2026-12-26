@@ -293,15 +293,19 @@ printf '9\n4\n2\n' | darban | tee "$LOG/restore.log"
 cmp "$LOG/rel-server.conf" "$CONF" || { echo "FAIL: going back to $REL changed server.conf."; exit 1; }
 systemctl is-active --quiet darban-events.path
 systemctl is-active --quiet darban-sweep.timer
-for unit in darban-api.socket darban-geo.timer darban-geo.service darban-settings-boot.service; do
+for unit in darban-api.socket darban-geo.timer darban-geo.service darban-settings-boot.service darban-watch.path darban-watch.service darban-sweep.path; do
     [[ ! -e /etc/systemd/system/$unit ]] || { echo "FAIL: $REL does not know $unit, and it stayed."; exit 1; }
 done
 if account; then echo "FAIL: the account darban-link stayed, which $REL does not know."; exit 1; fi
 [[ $(link_code "$url") == 200 ]] || { echo "FAIL: a link of this code does not open on $REL."; journalctl -u darban-links.service -n 20 --no-pager; exit 1; }
+rm -f -- /run/darban-events/bad/*
 connect "$LOG/rel2.ovpn" "$LOG/rel2-back.log"
 gone_within "$url" 40
 disconnect
 for name in rel1 rel3; do connect "$LOG/$name.ovpn" "$LOG/$name-back.log"; disconnect; done
+# The event script of this code stays: every line it writes must be one that version reads.
+for attempt in $(seq 1 20); do if [[ -z $(find /run/darban-events/new /run/darban-events/work -mindepth 1) ]]; then break; fi; sleep 1; done
+[[ -z $(ls -A /run/darban-events/bad) ]] || { head -n 3 /run/darban-events/bad/*; echo "FAIL: $REL does not read the connection events of the script that stays."; exit 1; }
 refused "$LOG/rel4.ovpn" "$LOG/rel4-back.log" 'certificate revoked' || { echo "FAIL: back on $REL, a revoked client connects."; exit 1; }
 disconnect
 echo "PASS: back on $REL without a restart: every client connects, a revoked one does not, and a link of this code opens and ends."

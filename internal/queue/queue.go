@@ -33,7 +33,7 @@ const maxLine = 512
 
 // lineForm is an entry as bin/darban-ovpn-event writes it. Its fields: the kind, the client, the boot, the hundredths of a
 // second since boot, the microseconds of the clock, the address, the serial, the bytes received and sent, the seconds, the
-// start, the share when the profile names one, and at an end the address in the tunnel, after an @.
+// start, the share when the profile names one, and the address in the tunnel, after an @.
 var lineForm = regexp.MustCompile(`^darban-event 1 (connect|disconnect) ([A-Za-z0-9][A-Za-z0-9._@+-]{0,127}) ([0-9a-f-]{36}) ([0-9]{1,12}) ([0-9]{16}) ([0-9A-Fa-f.:]{2,45}|-) ([0-9A-Fa-f:]{1,64}|-) ([0-9]{1,20}|-) ([0-9]{1,20}|-) ([0-9]{1,10}|-) ([0-9]{1,12}|-)( [0-9a-f]{16})?( @[0-9]{1,3}(?:\.[0-9]{1,3}){3})?$`)
 
 // nameForm is the name of an entry in work/, which only root gives.

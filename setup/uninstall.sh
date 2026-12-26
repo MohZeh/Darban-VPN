@@ -62,7 +62,7 @@ if declare -F darban_events_units_remove >/dev/null; then
     darban_events_units_remove "$UNITS"
 else
     systemctl stop darban-expire.timer >/dev/null 2>&1 || true
-    for unit in darban-events.path darban-sweep.timer darban-events.service darban-sweep.service darban-expire.service darban-events-setup.service 'run-darban\x2devents.mount'; do
+    for unit in darban-events.path darban-watch.path darban-sweep.path darban-sweep.timer darban-watch.service darban-events.service darban-sweep.service darban-expire.service darban-events-setup.service 'run-darban\x2devents.mount'; do
         systemctl disable --now "$unit" >/dev/null 2>&1 || true
         rm -f -- "$UNITS/$unit"
     done

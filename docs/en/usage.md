@@ -81,7 +81,7 @@ In the same place, `+10` adds 10 GB, `0` is no volume limit, and `n` never start
 
 When the volume is used up, the user is refused and disconnected as when [the days end](#give-a-user-a-number-of-days), and nothing is revoked. With more volume the same profiles connect at once. After a reset they connect within five minutes.
 
-**How exact it is:** the tool looks every five minutes, so a user can pass the limit by what their devices move in that time: about 3.8 GB at 100 Mbit/s without a pause. That is in the usage too. What a connection moves in its last minutes, after the last look, can be counted a little low, normally by about 5%. If the server stops suddenly, up to five minutes of usage can be lost.
+**How exact it is:** the tool watches a connected user every five seconds, and usually disconnects them within 5 seconds after the volume is used up. What their devices move in that time passes the limit: up to about 60 MB at 100 Mbit/s without a pause, and more on a faster line. That is in the usage too. What a connection moves in its last minutes, after the last look, can be counted a little low, normally by about 5%. If the server stops suddenly, up to five minutes of usage can be lost.
 
 `sudo darban status` warns when something stands in the way of the limit, and names a usage file that cannot be read, with what to do.
 

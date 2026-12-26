@@ -67,7 +67,7 @@ func (l *limited) seen(profile string, ago, off int64) Seen {
 
 func (l *limited) connected(t *testing.T, seen ...Seen) []Started {
 	t.Helper()
-	got, err := l.store.Connected(bootUp, seen)
+	got, _, err := l.store.Connected(bootUp, seen, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestTwoProfilesAtTheSameMoment(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			got, err := l.store.Connected(bootUp, []Seen{l.seen(profile, int64(10*i), 0)})
+			got, _, err := l.store.Connected(bootUp, []Seen{l.seen(profile, int64(10*i), 0)}, "")
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -167,11 +167,11 @@ func TestAConnectionThatBeginsNothing(t *testing.T) {
 	// One that cannot be read does not stop the other.
 	broken := create(t, l.store, root, NewUser{Name: "broken", Profiles: []NewProfile{{ID: cn(t)}}})
 	writeFile(t, l.store.userPath(broken.ID), "{")
-	got, err := l.store.Connected(bootUp, []Seen{{Profile: cn(t)}, {Profile: broken.Profiles[0].ID}, {Profile: l.one}})
+	got, _, err := l.store.Connected(bootUp, []Seen{{Profile: cn(t)}, {Profile: broken.Profiles[0].ID}, {Profile: l.one}}, "")
 	if err == nil || len(got) != 1 || got[0].ID != l.user {
 		t.Errorf("with a user that cannot be read: %+v, %v", got, err)
 	}
-	if got, err := newFixture(t).store.Connected(bootUp, []Seen{{Profile: l.one}}); err != nil || len(got) != 0 {
+	if got, _, err := newFixture(t).store.Connected(bootUp, []Seen{{Profile: l.one}}, ""); err != nil || len(got) != 0 {
 		t.Errorf("with no store: %+v, %v", got, err)
 	}
 }

@@ -307,7 +307,7 @@ sed -e "s#^DARBAN_LIB=.*#DARBAN_LIB=$E/lib#" -e "s#^DARBAN_PKI=.*#DARBAN_PKI=$P#
     -e "s#^DARBAN_API_MARK=.*#DARBAN_API_MARK=$E/varlib/api-group#" \
     -e "s#^DARBAN_LINK_DIR=.*#DARBAN_LINK_DIR=$E/links#" -e "s#^DARBAN_LINK_URLS=.*#DARBAN_LINK_URLS=$E/link-urls#" \
     -e "s#^DARBAN_LINK_CERTS=.*#DARBAN_LINK_CERTS=$E/cfg/link-cert#" -e "s#^DARBAN_LINK_MARK=.*#DARBAN_LINK_MARK=$E/link-group#" \
-    -e "s#^DARBAN_SHARE_DIR=.*#DARBAN_SHARE_DIR=$E/run/darban-port-share#" -e "s#^DARBAN_SHARE_RULE=.*#DARBAN_SHARE_RULE=$E/tmpfiles/darban-port-share.conf#" \
+    -e "s#^DARBAN_WATCH_DIR=.*#DARBAN_WATCH_DIR=$E/run/darban-watch#" -e "s#^DARBAN_SHARE_DIR=.*#DARBAN_SHARE_DIR=$E/run/darban-port-share#" -e "s#^DARBAN_SHARE_RULE=.*#DARBAN_SHARE_RULE=$E/tmpfiles/darban-port-share.conf#" \
     "$SRC/lib/common.sh" > "$E/lib/common.sh"
 echo 'darban_require_root() { :; }' >> "$E/lib/common.sh"
 # The tests are not root, so no file can have the owners of a server: each is right, unless $E/link-wrong/<name> is there.
@@ -359,7 +359,7 @@ while read -r _ file; do
 done < <(grep '^source ' "$E/manager.sh")
 # The event script as install.sh places it, writing into this fake server's queue, and giving its routes.
 mkdir -p "$E/libexec"
-sed -e "s#^queue=.*#queue=$E/events#" -e "s#^denied=.*#denied=$E/server/darban-denied#" -e "s#^direct=.*#direct=$E/server/darban-direct.routes#" -e "s#^direct_small=.*#direct_small=$E/server/darban-direct-small.routes#" "$SRC/bin/darban-ovpn-event" > "$E/libexec/darban-ovpn-event"
+sed -e "s#^queue=.*#queue=$E/events#" -e "s#^denied=.*#denied=$E/server/darban-denied#" -e "s#^reads_address=.*#reads_address=$E/units/darban-watch.path#" -e "s#^direct=.*#direct=$E/server/darban-direct.routes#" -e "s#^direct_small=.*#direct_small=$E/server/darban-direct-small.routes#" "$SRC/bin/darban-ovpn-event" > "$E/libexec/darban-ovpn-event"
 chmod 755 "$E/libexec/darban-ovpn-event"
 # The sender of backups as install.sh places it, reading the settings of this fake server. In the real one the path is fixed.
 sed -e "s#^CONF=.*#CONF=$E/cfg/backup-send.conf#" "$SRC/bin/darban-backup-send" > "$E/libexec/darban-backup-send"

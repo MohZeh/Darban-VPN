@@ -44,6 +44,9 @@ USAGE_DIR=${USERS_DIR%/*}/usage
 # What the kernel's counters said at the last look, in the tmpfs of the events: root's, and gone with a reboot as they are. Only
 # darban-core users count writes it.
 USAGE_METER=$EVENT_DIR/meter.json
+# The folder of the watcher of the volumes: users.json, whom it watches, which darban-core users writes; check-now, a request for the
+# five-minute check at once; and counters, the mark that the kernel's counters are loaded for the watcher alone.
+WATCH_DIR=$DARBAN_WATCH_DIR
 # The device of the VPN, as the kernel shows it.
 VPN_DEVICE=/sys/class/net/tun0
 # The users whose time was up at the last look, "<ID> <when it ended>" each, and those whose volume was used up, "<ID> volume

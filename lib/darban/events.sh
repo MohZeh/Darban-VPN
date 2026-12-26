@@ -199,7 +199,7 @@ events_take() {
                 # after that is not: the owner may have set the start anew meanwhile.
                 # shellcheck disable=SC2206 # no field has a space or a glob character
                 event=($fields)
-                if [[ ${event[0]} == connect && $look == first ]]; then seen+="${event[1]} ${event[3]} ${event[4]}"$'\n'; fi
+                if [[ ${event[0]} == connect && $look == first ]]; then seen+="${event[1]} ${event[3]} ${event[4]} ${event[12]:--}"$'\n'; fi
                 if [[ ${event[0]} == disconnect ]]; then
                     counted+=("${#names[@]}") moved+="ended ${event[1]} ${event[10]} ${event[7]} ${event[8]} ${event[12]:--}"$'\n'
                 fi ;;
@@ -251,17 +251,23 @@ events_take() {
     fi
 }
 users_connected() {
-    # users_connected <lines>: the connections OpenVPN accepted, "<name> <cs> <us>" each, as their events have them, the
+    # users_connected <lines>: the connections OpenVPN accepted, "<name> <cs> <us> <address in the tunnel>" each, as their events have them, the
     # oldest first; or "<name>" alone for a client that is connected now. The first connection of each user whose days wait
     # for it is recorded, once (darban-core users connected, under the users' lock): when the days began. Nobody else is
     # written. What cannot be recorded now is not tried again from the event: the five-minute check sees a client that is
     # still connected, and for one that is not the next connection counts.
-    local up out user at
+    # The connections of a user with a volume limit join those the watcher watches, on a server where a session can be ended.
+    local up out kind user at
+    local -a watch=()
     [[ -d $USERS_DIR ]] || return 0
     up=$(uptime_cs) || return 0
-    out=$(users_core connected --uptime "$up" 2>/dev/null <<<"$1") || true
-    while IFS=$'\t' read -r _ user at; do
-        if [[ -n $user ]]; then audit "user's days began: $user, first connection at $(utc_minute "$at")"; fi
+    if engine_sessions_available; then watch=(--watch "$WATCH_DIR"); fi
+    out=$(users_core connected --uptime "$up" "${watch[@]}" 2>/dev/null <<<"$1") || true
+    while IFS=$'\t' read -r kind user at; do
+        case $kind in
+            started) audit "user's days began: $user, first connection at $(utc_minute "$at")" ;;
+            watched) watch_counters yes || true ;;
+        esac
     done <<<"$out"
 }
 events_worker_lock() {
@@ -454,15 +460,24 @@ sweep_limits() {
     # up or whose volume is used up since the last check is refused from now on. The open session of every profile that must be refused ends, also that of a suspended user
     # whose session could not be ended when they were suspended. The list of the connections OpenVPN refuses is made again
     # when it is not what the users say: a lost file never lets a suspended user in for long. One read of the
-    # users and no CA lock when nothing is to be done. Fills rows, asked and answered of sweep: OpenVPN is asked once.
-    local out name ended
+    # users and no CA lock when nothing is to be done. Fills rows, asked and answered of sweep: OpenVPN is asked once. An answer also
+    # says whom the watcher watches until the next check.
+    local out name ended moved at
     local -a USAGE_LATER=()
     [[ -d $USERS_DIR ]] || return 0
+    at=$(uptime_cs) || at=0
     sweep_ask
+    moved=$(usage_open <<<"$rows")
     # Usage that cannot be written now is in OpenVPN's next answer too. The counters after the answer: what they say then is the mark
     # from which the rest of a session is counted when it ends.
-    usage_count "$(usage_open <<<"$rows"; usage_meter "$answered")" || true
-    out=$(users_denied 2>/dev/null) || return 0
+    usage_count "$(printf '%s\n' "$moved"; usage_meter "$answered")" || true
+    if [[ $answered == all ]]; then
+        out=$(users_denied_watch "$at" "$moved" 2>/dev/null) || return 0
+        if [[ $'\n'$out == *$'\nwatched\t'* ]]; then watch_counters yes || true; else watch_counters no; fi
+    else
+        # What the watcher has stays: it is as old as the last answer.
+        out=$(users_denied 2>/dev/null) || return 0
+    fi
     if [[ -n $rows ]]; then
         name=$(limits_connected waiting "$out" "$rows") || name=''
         if [[ -n $name ]]; then users_connected "$name"; fi
@@ -506,11 +521,19 @@ sweep_queue() {
 sweep() {
     # darban sweep (darban-sweep.timer: a minute after boot, then every five minutes; darban-expire.timer: when the
     # next kept file is due). Quick when there is nothing to do.
-    local rows='' asked=0 answered=all files=0
-    # The watcher of the queue, failed for example under a burst of starts, is started again.
-    if events_units_installed && systemctl is-failed --quiet darban-events.path 2>/dev/null; then
-        systemctl reset-failed darban-events.path 2>/dev/null || true
-        if systemctl start darban-events.path 2>/dev/null; then audit 'connection events: the queue watcher had failed, and was started again'; fi
+    local rows='' asked=0 answered=all files=0 unit
+    # The watcher of the queue, failed for example under a burst of starts, is started again, and so are those of the volumes.
+    if events_units_installed; then
+        if systemctl is-failed --quiet darban-events.path 2>/dev/null; then
+            systemctl reset-failed darban-events.path 2>/dev/null || true
+            if systemctl start darban-events.path 2>/dev/null; then audit 'connection events: the queue watcher had failed, and was started again'; fi
+        fi
+        for unit in darban-watch.path darban-sweep.path; do
+            if systemctl is-failed --quiet "$unit" 2>/dev/null; then
+                systemctl reset-failed "$unit" "${unit%.path}.service" 2>/dev/null || true
+                if systemctl start "$unit" 2>/dev/null; then audit "volume limits: $unit had failed, and was started again"; fi
+            fi
+        done
     fi
     events_run || true
     # First, so that the list of the refused connections is made from the users as the CA has them.
@@ -588,6 +611,12 @@ users_ca_health() {
     if [[ -n $foreign ]]; then check warn "Profiles from another CA, which no longer connect: $(safe_text "$(printf '%s' "$foreign" | join_lines)"). To remove them from the lists $S_ARROW menu 2"; fi
     if [[ -n $unsure ]]; then check warn "Profiles the CA does not have, which may still connect: $(safe_text "$(printf '%s' "$unsure" | join_lines)"). Removing one makes OpenVPN refuse it $S_ARROW menu 2"; fi
 }
+watch_ready() {
+    # What makes a volume limit act between two checks is on: the two path units, and where the kernel's counters are loaded only
+    # for the watcher, those too.
+    systemctl is-active --quiet darban-watch.path 2>/dev/null && systemctl is-active --quiet darban-sweep.path 2>/dev/null || return 1
+    [[ ! -e $WATCH_DIR/users.json ]] || ! engine_moves_itself || nft list table ip darban_volume >/dev/null 2>&1
+}
 volume_health() {
     # volume_health <what darban-core users denied said> <rows of engine_sessions>: what stands in the way of the volume limits;
     # nothing when no user has one.
@@ -603,6 +632,9 @@ volume_health() {
     fi
     if engine_kernel_moves && ! nft list table ip darban_volume >/dev/null 2>&1; then
         check warn "$metered user(s) have a volume limit, and the kernel's counters of this tool are not loaded, so what a connection moves in its last minutes may not be counted. The next five-minute check loads them; if this stays $S_ARROW sudo systemctl start darban-sweep.service, then sudo nft list table ip darban_volume"
+    fi
+    if ! watch_ready; then
+        check warn "$metered user(s) have a volume limit, and nothing watches it between two five-minute checks, so a user can pass it by what their devices move in that time $S_ARROW sudo systemctl enable --now darban-watch.path darban-sweep.path, then sudo systemctl start darban-sweep.service"
     fi
     if ! engine_sessions_available; then
         check warn "$metered user(s) have a volume limit, and what an open connection moves is counted only when it ends: counting before needs $(engine_sessions_need) $S_ARROW sudo systemctl restart $DARBAN_UNIT"

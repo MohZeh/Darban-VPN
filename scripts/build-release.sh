@@ -34,7 +34,7 @@ pack() {
     for arch in "$@"; do
         tar "${common[@]}" --mode=700 -rf "$tarfile" -C "$work/core" "bin/darban-core-$arch"
     done
-    tar "${common[@]}" --mode=644 -rf "$tarfile" lib/common.sh lib/ui.sh "${modules[@]}" systemd/darban-crl.service systemd/darban-backup.service systemd/darban-geo.service systemd/darban-geo.timer systemd/darban-crl.timer systemd/darban-links.service systemd/darban-events.mount systemd/darban-events-setup.service systemd/darban-events.path systemd/darban-events.service systemd/darban-sweep.timer systemd/darban-sweep.service systemd/darban-expire.service systemd/darban-settings-boot.service systemd/darban-api.socket systemd/darban-api@.service README.md README.fa.md CHANGELOG.md LICENSE VERSION
+    tar "${common[@]}" --mode=644 -rf "$tarfile" lib/common.sh lib/ui.sh "${modules[@]}" systemd/darban-crl.service systemd/darban-backup.service systemd/darban-geo.service systemd/darban-geo.timer systemd/darban-crl.timer systemd/darban-links.service systemd/darban-events.mount systemd/darban-events-setup.service systemd/darban-events.path systemd/darban-events.service systemd/darban-sweep.timer systemd/darban-sweep.service systemd/darban-sweep.path systemd/darban-watch.path systemd/darban-watch.service systemd/darban-expire.service systemd/darban-settings-boot.service systemd/darban-api.socket systemd/darban-api@.service README.md README.fa.md CHANGELOG.md LICENSE VERSION
     gzip -9n -c "$tarfile" > "$out/$archive"
 }
 # One archive for each architecture, which get.sh downloads; and one with both, which the get.sh of v1.0 downloads

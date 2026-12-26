@@ -659,6 +659,11 @@ users_denied() {
     # a user whose file cannot be read.
     users_core denied --list "${1:-$DARBAN_DENIED}" --pki "$DARBAN_PKI"
 }
+users_denied_watch() {
+    # users_denied_watch <when OpenVPN was asked, uptime_cs> <usage_open of its answer>: as users_denied, and the file of the watcher
+    # is written from the answer: "watched <N>" says how many users it has.
+    users_core denied --list "$DARBAN_DENIED" --pki "$DARBAN_PKI" --watch "$WATCH_DIR" --asked "$1" <<<"$2"
+}
 denied_sync() {
     # denied_sync [the list as it was, when it is not in its place]: the profiles of the users who are suspended, whose time is up, or whose volume is
     # used up, are the ones OpenVPN refuses at connect: the list is written from the users, whole, so a connection is never judged by a half-written one. Sets
@@ -848,12 +853,10 @@ usage_ask() {
     if engine_sessions_available; then MGMT_TIMEOUT=3 engine_sessions 2>/dev/null | usage_open || true; fi
 }
 usage_open() { awk -F '\t' '$4 ~ /^[0-9]+$/ {print "open", $1, $4, $5, $6, ($8 == "" ? "-" : $8)}'; }
-usage_meter_load() {
+usage_table_load() {
     # The counters of the kernel for what each address in the tunnel sent and got, in a table of their own: loading nat.nft
-    # deletes the other one. All begin at 0, and an empty file says so to darban-core. They refuse nothing, and count nothing
-    # but the VPN.
+    # deletes the other one. All begin at 0. They refuse nothing, and count nothing but the VPN.
     local dev=${VPN_DEVICE##*/}
-    [[ -e $EVENT_DIR/.mounted ]] || return 1
     nft -f - >/dev/null 2>&1 <<EOF || return 1
     table ip darban_volume
     delete table ip darban_volume
@@ -864,6 +867,11 @@ usage_meter_load() {
         chain got { type filter hook postrouting priority filter; policy accept; oifname "$dev" update @down { ip daddr }; }
     }
 EOF
+}
+usage_meter_load() {
+    # The counters for the rest of each session: an empty file says to darban-core that all begin at 0.
+    [[ -e $EVENT_DIR/.mounted ]] || return 1
+    usage_table_load || return 1
     if [[ ! -e $USAGE_METER ]]; then : >"$USAGE_METER"; fi
 }
 usage_meter_on() {
@@ -878,6 +886,25 @@ usage_meter() {
     usage_meter_on || return 0
     if out=$(nft -j list table ip darban_volume 2>/dev/null) && [[ -n $out ]]; then printf 'meter %s %s\n' "$1" "${out//$'\n'/ }"
     elif engine_kernel_moves; then usage_meter_load || true; fi
+}
+watch_counters() {
+    # watch_counters <yes|no>: somebody is watched now, or nobody. Where OpenVPN moves the bytes itself, the counters are loaded only
+    # for the watcher: they are there while it has somebody, and nothing is counted by them. Elsewhere they are always there (usage_meter_on).
+    engine_moves_itself || return 0
+    if [[ $1 == yes ]]; then
+        if [[ -e $WATCH_DIR/counters ]] && nft list table ip darban_volume >/dev/null 2>&1; then return 0; fi
+        # What a server with DCO kept of counters that are no more.
+        rm -f -- "$USAGE_METER"
+        { usage_table_load && : >"$WATCH_DIR/counters"; } 2>/dev/null
+    elif [[ -e $WATCH_DIR/counters ]]; then
+        nft delete table ip darban_volume >/dev/null 2>&1 || true
+        rm -f -- "$WATCH_DIR/counters"
+    fi
+}
+watch_ask() {
+    # The five-minute check at once, after a change of a volume while somebody is connected: it writes whom the watcher watches, and
+    # with how much left. darban-sweep.path starts it. Without that, the next check does it.
+    { install -d -m 700 "$WATCH_DIR" && : >"$WATCH_DIR/check-now"; } 2>/dev/null || true
 }
 usage_rest() {
     # What usage_count needs besides the ends of sessions to find what OpenVPN did not say of them: who is there now, then the
@@ -944,6 +971,7 @@ act_user_volume() {
     if (( rc == 0 )); then
         if [[ $CHANGED_VERSION != "$version" ]]; then audit "volume of user $user changed: $verb ${2:-}"; fi
         users_limits_act open_session "$user" || rc=$?
+        if [[ -n $moved ]]; then watch_ask; fi
         user_volume_say "$user" "$volume"
     fi
     ca_unlock
@@ -1018,6 +1046,7 @@ act_batch() {
         for id in $LIMITS_LEFT; do status[$id]=partial; done
         behind=1
     fi
+    if [[ -n $moved ]]; then watch_ask; fi
     for id in "$@"; do record item "$id" "${status[$id]}" "${why[$id]:--}"; done
     ca_unlock
     if (( behind )); then return "$ACT_PARTIAL"; fi
@@ -1220,6 +1249,7 @@ act_user_addon() {
     audit "add-on $plan put on user $user"
     # Its days or its bytes may let the user in again: they connect at once, not at the next check.
     users_limits_act open_session "$user" || rc=$?
+    if [[ -n $moved ]]; then watch_ask; fi
     backup_auto "add-on put on user $user"
     ca_unlock
     backup_hooks_start
