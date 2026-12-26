@@ -311,7 +311,8 @@ func TestWhoami(t *testing.T) {
 		"account.totp_confirm", "account.totp_disable", "account.totp_enroll", "auth.login", "auth.logout", "auth.setup",
 		"dns.lists", "events.since", "hello", "jobs.get", "jobs.list", "overview.addresses",
 		"overview.attention", "overview.health", "plans.get", "plans.list", "sessions.list",
-		"settings.get", "settings.pending", "shares.list", "status", "users.expiring", "users.get", "users.list", "whoami"}) {
+		"settings.get", "settings.pending", "shares.list", "status", "usage.server", "usage.user", "users.expiring", "users.get",
+		"users.list", "whoami"}) {
 		t.Errorf("a viewer: %v", me.Verbs)
 	}
 }
