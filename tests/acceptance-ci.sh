@@ -660,6 +660,66 @@ print(f'- Volume limit over {proto}: the last byte came {late:.1f} s after the v
       f'{(after - volume) / 1e6:.1f} MB more than the volume; at 100 Mbit/s that time is {late * 12.5:.0f} MB. Goal: about 8 s and 100 MB.')
 sys.exit(late > 20 or after < volume)
 PY
+vol_cut() {
+    # vol_cut <name for the files> <how it is called> <profile>: the limit in the middle of a connection, without the five-minute check: the
+    # watcher sees it, and asks for the check. The client moves what it can, both ways, and the volume is about 20 seconds of that.
+    darban user set-volume "$vol_user" 1000000000000 >/dev/null
+    vol_check
+    vol_before=$(vol_usage 3)
+    t1_connect_ns "$3" "$LOG/vol-cut-$1.log" 30 || { echo "FAIL: no connection over $2 to use up the volume."; exit 1; }
+    vol_address=$(ip netns exec "$NS-t" ip -4 -o address show dev tun7 | awk '{sub(/\/.*/, "", $4); print $4; exit}')
+    for _ in $(seq 1 20); do if grep -F "\"$vol_address\"" /run/darban-watch/users.json >/dev/null 2>&1; then break; fi; sleep 0.5; done
+    grep -F "\"$vol_address\"" /run/darban-watch/users.json >/dev/null || { echo "FAIL: over $2 a connected user with a limit is not watched."; journalctl -u darban-events.service -n 20 --no-pager; exit 1; }
+    # The counters are loaded right after the file is written.
+    if [[ $1 == no-dco ]]; then for _ in $(seq 1 10); do if [[ -e /run/darban-watch/counters ]]; then break; fi; sleep 0.5; done; fi
+    if [[ $1 == no-dco && ! -e /run/darban-watch/counters ]]; then echo 'FAIL: without DCO the counters are not loaded for the watcher.'; exit 1; fi
+    for _ in $(seq 1 10); do if systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+    vol_pid=$(systemctl show -p MainPID --value darban-watch.service)
+    [[ $vol_pid =~ ^[1-9][0-9]*$ ]] || { echo 'FAIL: the watcher does not run.'; systemctl status darban-watch.path darban-watch.service --no-pager || true; exit 1; }
+    # What the watcher does not need is not there for it, and it has the one capability.
+    [[ $(awk '$1 == "CapBnd:" {print $2}' "/proc/$vol_pid/status") == 0000000000001000 ]] || { echo 'FAIL: the watcher has more than CAP_NET_ADMIN.'; exit 1; }
+    for path in /etc/openvpn /etc/darban /var/lib/darban /run/darban-events /run/openvpn-server /etc/ssh /var/log; do
+        [[ -d $path && -n $(ls -A "$path") ]] || continue
+        [[ -z $(nsenter -t "$vol_pid" -m -- ls -A "$path" 2>/dev/null) ]] || { echo "FAIL: the watcher sees what is in $path."; exit 1; }
+    done
+    if [[ $1 == UDP ]]; then
+        # A watcher that starts long after the last answer does not know what was moved since: it asks for the check.
+        sleep 6
+        vol_counted() { python3 -c 'import json; print(json.load(open("/run/darban-watch/users.json"))["counted"])'; }
+        vol_old=$(vol_counted)
+        rm -f /run/darban-watch/asked-at-start
+        systemctl restart darban-watch.service
+        for _ in $(seq 1 20); do if (( $(vol_counted) > vol_old )); then break; fi; sleep 0.5; done
+        (( $(vol_counted) > vol_old )) || { journalctl -u darban-watch.service -u darban-sweep.service -n 20 --no-pager; echo 'FAIL: a watcher that started again asked for no check.'; exit 1; }
+        echo 'PASS: a watcher that starts again asks for the check.'
+    fi
+    python3 -I "$LOG/vol-limit.py" sample "$vol_address" "$LOG/vol-cut-$1.samples" &
+    vol_sampler=$!
+    sleep 1
+    ip netns exec "$NS-t" timeout 150 ping -q -f -s 1300 "$vol_server" >"$LOG/vol-flood.log" 2>&1 &
+    vol_flood=$!
+    sleep 5
+    vol_speed=$(awk 'NR == 1 {t = $1; b = $3} {n = $1; m = $3} END {printf "%d", (m - b) / (n - t - 1)}' "$LOG/vol-cut-$1.samples")
+    (( vol_speed > 100000 )) || { cat "$LOG/vol-flood.log"; echo "FAIL: over $2 the client moves only $vol_speed bytes a second."; exit 1; }
+    vol_limit=$(( vol_before + vol_speed * 25 ))
+    darban user set-volume "$vol_user" "$vol_limit" >/dev/null
+    for _ in $(seq 1 180); do if [[ $(vol_usage 5) == used_up ]]; then break; fi; sleep 0.5; done
+    [[ $(vol_usage 5) == used_up ]] || { echo "FAIL: over $2 the volume is not used up after 90 s: $(vol_usage 3) of $vol_limit bytes."; cat /run/darban-watch/users.json || true; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
+    for _ in $(seq 1 40); do if ! vol_open; then break; fi; sleep 0.5; done
+    if vol_open; then echo "FAIL: over $2 the session stays open after the volume."; exit 1; fi
+    sleep 5
+    kill "$vol_flood" 2>/dev/null || true
+    wait "$vol_flood" || true
+    : >"$LOG/vol-cut-$1.samples.stop"
+    wait "$vol_sampler"
+    t1_disconnect_ns
+    vol_said=$(python3 -I "$LOG/vol-limit.py" say "$LOG/vol-cut-$1.samples" "$vol_before" "$vol_limit" "$(vol_usage 3)" "$2") \
+        || { echo "FAIL: ${vol_said:-the samples cannot be read}"; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
+    t1_summary "$vol_said"
+    for _ in $(seq 1 20); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+    if systemctl is-active --quiet darban-watch.service || [[ -e /run/darban-watch/users.json ]]; then echo 'FAIL: the watcher goes on without anybody to watch.'; exit 1; fi
+    echo "PASS: over $2 the watcher ends a session in the middle, soon after the volume is used up, and then ends itself."
+}
 systemctl stop darban-sweep.timer
 sed 's/^remote 127\.0\.0\.1 /remote 198.18.0.9 /' "$LOG/t1both-tcp.ovpn" >"$LOG/t1ns-tcp.ovpn"
 for vol_proto in UDP TCP; do
@@ -706,53 +766,28 @@ for vol_proto in UDP TCP; do
     t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-4.log" 30 || { echo 'FAIL: the same profile does not connect with more volume.'; tail -n 20 "$LOG/vol-$vol_proto-4.log"; exit 1; }
     t1_disconnect_ns
 
-    # The limit in the middle of a connection, without the five-minute check: the watcher sees it, and asks for the check. The
-    # client moves what it can, both ways, and the volume is about 20 seconds of that.
-    darban user set-volume "$vol_user" 1000000000000 >/dev/null
-    vol_check
-    vol_before=$(vol_usage 3)
-    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-5.log" 30 || { echo "FAIL: no connection over $vol_proto to use up the volume."; exit 1; }
-    vol_address=$(ip netns exec "$NS-t" ip -4 -o address show dev tun7 | awk '{sub(/\/.*/, "", $4); print $4; exit}')
-    for _ in $(seq 1 20); do if grep -F "\"$vol_address\"" /run/darban-watch/users.json >/dev/null 2>&1; then break; fi; sleep 0.5; done
-    grep -F "\"$vol_address\"" /run/darban-watch/users.json >/dev/null || { echo "FAIL: over $vol_proto a connected user with a limit is not watched."; journalctl -u darban-events.service -n 20 --no-pager; exit 1; }
-    for _ in $(seq 1 10); do if systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
-    vol_pid=$(systemctl show -p MainPID --value darban-watch.service)
-    [[ $vol_pid =~ ^[1-9][0-9]*$ ]] || { echo 'FAIL: the watcher does not run.'; systemctl status darban-watch.path darban-watch.service --no-pager || true; exit 1; }
-    # What the watcher does not need is not there for it, and it has the one capability.
-    [[ $(awk '$1 == "CapBnd:" {print $2}' "/proc/$vol_pid/status") == 0000000000001000 ]] || { echo 'FAIL: the watcher has more than CAP_NET_ADMIN.'; exit 1; }
-    for path in /etc/openvpn /etc/darban /var/lib/darban /run/darban-events /run/openvpn-server /etc/ssh /var/log; do
-        [[ -d $path && -n $(ls -A "$path") ]] || continue
-        [[ -z $(nsenter -t "$vol_pid" -m -- ls -A "$path" 2>/dev/null) ]] || { echo "FAIL: the watcher sees what is in $path."; exit 1; }
-    done
-    python3 -I "$LOG/vol-limit.py" sample "$vol_address" "$LOG/vol-$vol_proto.samples" &
-    vol_sampler=$!
-    sleep 1
-    ip netns exec "$NS-t" timeout 150 ping -q -f -s 1300 "$vol_server" >"$LOG/vol-flood.log" 2>&1 &
-    vol_flood=$!
-    sleep 5
-    vol_speed=$(awk 'NR == 1 {t = $1; b = $3} {n = $1; m = $3} END {printf "%d", (m - b) / (n - t - 1)}' "$LOG/vol-$vol_proto.samples")
-    (( vol_speed > 100000 )) || { cat "$LOG/vol-flood.log"; echo "FAIL: over $vol_proto the client moves only $vol_speed bytes a second."; exit 1; }
-    vol_limit=$(( vol_before + vol_speed * 25 ))
-    darban user set-volume "$vol_user" "$vol_limit" >/dev/null
-    for _ in $(seq 1 180); do if [[ $(vol_usage 5) == used_up ]]; then break; fi; sleep 0.5; done
-    [[ $(vol_usage 5) == used_up ]] || { echo "FAIL: over $vol_proto the volume is not used up after 90 s: $(vol_usage 3) of $vol_limit bytes."; cat /run/darban-watch/users.json || true; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
-    for _ in $(seq 1 40); do if ! vol_open; then break; fi; sleep 0.5; done
-    if vol_open; then echo "FAIL: over $vol_proto the session stays open after the volume."; exit 1; fi
-    sleep 5
-    kill "$vol_flood" 2>/dev/null || true
-    wait "$vol_flood" || true
-    : >"$LOG/vol-$vol_proto.samples.stop"
-    wait "$vol_sampler"
-    t1_disconnect_ns
-    vol_said=$(python3 -I "$LOG/vol-limit.py" say "$LOG/vol-$vol_proto.samples" "$vol_before" "$vol_limit" "$(vol_usage 3)" "$vol_proto") \
-        || { echo "FAIL: ${vol_said:-the samples cannot be read}"; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
-    t1_summary "$vol_said"
-    for _ in $(seq 1 20); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
-    if systemctl is-active --quiet darban-watch.service || [[ -e /run/darban-watch/users.json ]]; then echo 'FAIL: the watcher goes on without anybody to watch.'; exit 1; fi
-    echo "PASS: over $vol_proto the watcher ends a session in the middle, soon after the volume is used up, and then ends itself."
+    vol_cut "$vol_proto" "$vol_proto" "$vol_profile"
     t1_summary "- Usage over $vol_proto: $vol_used bytes counted for 368,400 inside the tunnel, in two sessions, one of which no check saw."
     echo "PASS: over $vol_proto the usage of a user is counted, and once the volume is used up the check ends the session and the profile is refused until there is more."
 done
+# The same once where OpenVPN moves the bytes itself: the counters are loaded for the watcher alone, and go with the last user it watches.
+if [[ -e /sys/class/net/tun0/tun_flags ]]; then
+    echo 'NOTE: this server has no DCO, so the limits above were without it.'
+else
+    vol_start=$SECONDS
+    cp -p -- "$CONF" "$LOG/vol-server.conf"
+    printf 'disable-dco\n' >>"$CONF"
+    systemctl restart "$UNIT"
+    for _ in $(seq 1 20); do if [[ -e /sys/class/net/tun0/tun_flags ]]; then break; fi; sleep 0.5; done
+    [[ -e /sys/class/net/tun0/tun_flags ]] || { echo 'FAIL: with disable-dco OpenVPN does not move the bytes itself.'; exit 1; }
+    vol_cut no-dco 'UDP without DCO' "$LOG/t1ns.ovpn"
+    if [[ -e /run/darban-watch/counters ]] || nft list table ip darban_volume >/dev/null 2>&1; then echo 'FAIL: without DCO the counters stay after the last user with a limit.'; exit 1; fi
+    cp -p -- "$LOG/vol-server.conf" "$CONF"
+    systemctl restart "$UNIT"
+    for _ in $(seq 1 20); do if [[ -e /sys/class/net/tun0 && ! -e /sys/class/net/tun0/tun_flags ]]; then break; fi; sleep 0.5; done
+    [[ -e /sys/class/net/tun0 && ! -e /sys/class/net/tun0/tun_flags ]] || { echo 'FAIL: the server does not use DCO again.'; exit 1; }
+    echo "PASS: without DCO the watcher does the same, and its counters go with the last user ($((SECONDS - vol_start)) s for this part)."
+fi
 darban user set-volume "$vol_user" 0 >/dev/null
 systemctl start darban-sweep.timer
 

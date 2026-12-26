@@ -256,6 +256,9 @@ that belongs to somebody else by now costs one check too many, and never a conne
 - **A check that changes nothing** for the user, because OpenVPN did not answer or the usage could not be written, is asked for again after 10
   seconds, then 20, 40 and so on up to 5 minutes. The same holds while the counters or the file cannot be read. Another user who reaches the border is not
   held up by it.
+- **A start after a gap.** What was moved since the last answer is only in the watcher's memory. When it starts, after an update or a failure, and
+  that answer is more than 5 seconds old, it asks for the check once. The file `asked-at-start` there says when, and no start asks
+  again for a minute, so a watcher that fails again and again makes no fast loop.
 - **How it asks.** It makes the file `/run/darban-watch/check-now`. `darban-sweep.path` starts `darban-sweep.service` while the file is there, and the
   service removes it before anything else. A request made while a check runs therefore starts the next one after it, and systemd never runs the same service
   twice at once. A run by hand, or the one for a kept file, may meet it, as before: an older answer never replaces a newer one in the file.
@@ -266,7 +269,7 @@ that belongs to somebody else by now costs one check too many, and never a conne
   previous version* and removed with the other units of the events; an update starts a running watcher again. The check starts a path unit that failed. `/run` is empty after a reboot, so nothing is
   watched until somebody connects, and a restored backup brings nothing of it.
 - **Without DCO** the counters are loaded only while a user with a limit is connected, and only the watcher reads them: OpenVPN's event has every byte
-  there. The check removes them when nobody is left to watch.
+  there. The check removes them when nobody is left to watch. The Acceptance run does it with `disable-dco`, over UDP.
 - **The time.** Up to 5 seconds until the reading, then the check and the end of the session: about 8 seconds, and about 100 MB at 100 Mbit/s. The
   Acceptance run measures both, over UDP and TCP, and the Scale run what the watcher costs with 253 addresses.
 - **The cost.** With 253 limited users connected and nobody near a limit, the watcher and every `nft` it runs together take less than 1% of one

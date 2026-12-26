@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/MohZeh/Darban-VPN/internal/usage"
@@ -18,7 +20,8 @@ import (
 const Usage = `
 watch --dir DIR
   while DIR/users.json names somebody, reads the counters of "table ip darban_volume" every 5 seconds, and makes DIR/check-now when
-  a user has moved most of what was left to them: the five-minute check then runs at once. Ends when the file is gone. The check
+  a user has moved most of what was left to them, or once at a start long after the last answer: the five-minute check then runs at once.
+  Ends when the file is gone. The check
   and the job of the connection events write the file (darban-core users denied and connected, with --watch DIR)
 `
 
@@ -32,6 +35,10 @@ const (
 	// firstWait and lastWait are how many readings lie between two requests that change nothing: 10 seconds, then twice as many
 	// each time, up to 5 minutes.
 	firstWait, lastWait = 2, 60
+	// startName is the file that says when a watcher last asked for the check because it had just started, in hundredths of a second
+	// since boot, and startWait how long none does so again: a watcher that fails again and again asks once in a minute.
+	startName = "asked-at-start"
+	startWait = 6000
 )
 
 // border is what a user with left bytes moves, as the counters say it, before the check is asked for. The packet filter counts up to
@@ -142,6 +149,48 @@ func request(dir string) error {
 	return f.Close()
 }
 
+// uptime is the time since boot, as the file has its times.
+func uptime() (int64, error) {
+	data, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return 0, err
+	}
+	first, _, _ := strings.Cut(string(data), " ")
+	seconds, err := strconv.ParseFloat(first, 64)
+	if err != nil {
+		return 0, fmt.Errorf("/proc/uptime: %w", err)
+	}
+	return int64(seconds * 100), nil
+}
+
+// missed reports whether a watcher that starts at up asks for the check: what was moved since the numbers of f is known to nobody when
+// they are older than one reading, as after an update or a failure. A file without an answer yet is as old as its first connection.
+func missed(dir string, f *File, up int64) (bool, error) {
+	since := f.Counted
+	if since == 0 {
+		since = up
+		for _, u := range f.Users {
+			for _, a := range u.Addresses {
+				since = min(since, a.At)
+			}
+		}
+	}
+	if up-since <= int64(Every/(10*time.Millisecond)) {
+		return false, nil
+	}
+	path := filepath.Join(dir, startName)
+	if data, err := os.ReadFile(path); err == nil {
+		if last, err := strconv.ParseInt(string(data), 10, 64); err == nil && last <= up && up-last < startWait {
+			return false, nil
+		}
+	}
+	// Without the mark nothing would hold the next one back.
+	if err := os.WriteFile(path, strconv.AppendInt(nil, up, 10), 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // Run is darban-core watch.
 func Run(args []string, stderr io.Writer) int {
 	flags := flag.NewFlagSet("watch", flag.ContinueOnError)
@@ -153,19 +202,27 @@ func Run(args []string, stderr io.Writer) int {
 	}
 	ticks := time.NewTicker(Every)
 	defer ticks.Stop()
-	run(*dir, &Watcher{Read: counters}, ticks.C, stderr)
+	run(*dir, &Watcher{Read: counters}, ticks.C, uptime, stderr)
 	return 0
 }
 
 // run looks once now and once for each tick, until the file is gone.
-func run(dir string, w *Watcher, ticks <-chan time.Time, stderr io.Writer) {
+func run(dir string, w *Watcher, ticks <-chan time.Time, uptime func() (int64, error), stderr io.Writer) {
 	said := ""
-	for {
+	for first := true; ; first = false {
 		f, err := Read(dir)
 		if f == nil && err == nil {
 			return
 		}
 		ask, err := w.Look(f, err)
+		if first && f != nil {
+			up, late := uptime()
+			start := false
+			if late == nil {
+				start, late = missed(dir, f, up)
+			}
+			ask, err = ask || start, errors.Join(err, late)
+		}
 		if ask {
 			err = errors.Join(err, request(dir))
 		}

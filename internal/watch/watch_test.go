@@ -275,7 +275,7 @@ func TestItEndsWithTheFileAndAsksWithAnother(t *testing.T) {
 	e := newEye()
 	ticks, done := make(chan time.Time), make(chan struct{})
 	var said bytes.Buffer
-	go func() { run(dir, &e.w, ticks, &said); close(done) }()
+	go func() { run(dir, &e.w, ticks, func() (int64, error) { return 100, nil }, &said); close(done) }()
 	ticks <- time.Time{} // it looked once
 	ticks <- time.Time{} // and once more
 	if _, err := os.Lstat(filepath.Join(dir, RequestName)); err == nil {
@@ -310,5 +310,62 @@ func TestItEndsWithTheFileAndAsksWithAnother(t *testing.T) {
 	}
 	if got := Run(nil, &said); got != 2 {
 		t.Errorf("without a folder: %d", got)
+	}
+}
+
+// A watcher that starts late does not know what was moved since the last answer: it asks once, and one that fails again and again
+// does not ask each time.
+func TestAStartAfterAGapAsksOnce(t *testing.T) {
+	dir := t.TempDir()
+	try := func(what string, f *File, up int64, want bool) {
+		t.Helper()
+		if got, err := missed(dir, f, up); err != nil || got != want {
+			t.Errorf("%s: %v %v, want %v", what, got, err, want)
+		}
+	}
+	joined := &File{Users: []User{{ID: ann, Left: mib, Addresses: []Address{{"10.8.0.2", 90000}, {"10.8.0.3", 90400}}}}}
+	try("right after an answer", file(90000, mib, "10.8.0.2"), 90500, false)
+	try("right after the first connection", joined, 90500, false)
+	try("an answer of a time to come", file(99000, mib, "10.8.0.2"), 90500, false)
+	try("long after an answer", file(90000, mib, "10.8.0.2"), 90501, true)
+	try("again", file(90000, mib, "10.8.0.2"), 91000, false)
+	try("long after the first connection, and again", joined, 96500, false)
+	try("a minute later", joined, 96501, true)
+	for _, mark := range []string{"", "x", "999999999"} {
+		if err := os.WriteFile(filepath.Join(dir, startName), []byte(mark), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		try("with the mark "+mark, joined, 97000, true)
+	}
+	if got, err := missed(filepath.Join(dir, "none"), joined, 97000); got || err == nil {
+		t.Errorf("without a mark: %v %v", got, err)
+	}
+
+	// The loop does so at its first look only.
+	dir = t.TempDir()
+	put(t, dir, 1, map[string]string{one: ann}, map[string]uint64{ann: 10 * mib})
+	e := newEye()
+	ticks, done := make(chan time.Time), make(chan struct{})
+	var said bytes.Buffer
+	up := int64(10000)
+	go func() {
+		run(dir, &e.w, ticks, func() (int64, error) { up += 10000; return up, nil }, &said)
+		close(done)
+	}()
+	ticks <- time.Time{}
+	if err := os.Remove(filepath.Join(dir, RequestName)); err != nil {
+		t.Errorf("a late start asked for nothing: %v", err)
+	}
+	ticks <- time.Time{}
+	if err := os.Remove(Path(dir)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ticks <- time.Time{}:
+	case <-done:
+	}
+	<-done
+	if _, err := os.Lstat(filepath.Join(dir, RequestName)); err == nil || said.Len() != 0 {
+		t.Errorf("it asked again, or said %q", said.String())
 	}
 }
