@@ -19,7 +19,7 @@ import (
 // Usage is the help of darban-core watch.
 const Usage = `
 watch --dir DIR
-  while DIR/users.json names somebody, reads the counters of "table ip darban_volume" every 5 seconds, and makes DIR/check-now when
+  while DIR/users.json names somebody, reads the counters of "table ip darban_volume" every 10 seconds, and makes DIR/check-now when
   a user has moved most of what was left to them, or once at a start long after the last answer: the five-minute check then runs at once.
   Ends when the file is gone. The check
   and the job of the connection events write the file (darban-core users denied and connected, with --watch DIR)
@@ -27,14 +27,16 @@ watch --dir DIR
 
 const (
 	// Every is the time between two readings.
-	Every = 5 * time.Second
+	Every = 10 * time.Second
+	// readTime is how long nft may take for one. A longer time between two readings is no reason to wait longer for it.
+	readTime = 4 * time.Second
 	// RequestName is the file that asks for the check, in the watcher's folder. darban-sweep.path waits for it.
 	RequestName = "check-now"
 	// floor is the least a user moves before the check is asked for: whoever has less left passes the limit by no more than this.
 	floor = 1 << 20
 	// firstWait and lastWait are how many readings lie between two requests that change nothing: 10 seconds, then twice as many
 	// each time, up to 5 minutes.
-	firstWait, lastWait = 2, 60
+	firstWait, lastWait = 1, 30
 	// startName is the file that says when a watcher last asked for the check because it had just started, in hundredths of a second
 	// since boot, and startWait how long none does so again: a watcher that fails again and again asks once in a minute.
 	startName = "asked-at-start"
@@ -131,7 +133,7 @@ func (w *Watcher) Look(f *File, fileErr error) (bool, error) {
 
 // counters reads the counters with nft.
 func counters() (usage.Reading, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), Every-time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), readTime)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "nft", "-j", "list", "table", "ip", usage.MeterTable).Output()
 	if err != nil {

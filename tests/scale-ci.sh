@@ -553,7 +553,7 @@ EOF
     watch_gone() {
         # watch_gone <when>: nobody is watched, so the watcher does not run; one that ran ends at its next reading.
         local attempt
-        for attempt in $(seq 1 20); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+        for attempt in $(seq 1 30); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
         if [[ -e /run/darban-watch/users.json ]] || systemctl is-active --quiet darban-watch.service; then echo "FAIL: the watcher of the volumes runs $1."; exit 1; fi
     }
     # Every user has a limit, and nobody is connected.
@@ -592,7 +592,7 @@ EOF
         echo $((ns / 1000))
     }
 
-    # As usual: as many users to watch, and nobody near a limit. A minute has 12 readings.
+    # As usual: as many users to watch, and nobody near a limit. Two minutes have 12 readings.
     watch_table 1000000
     watched=$(watch_file)
     [[ $watched == "$CONNECTED" ]] || { echo "FAIL: ${watched:-no} users are watched, not $CONNECTED."; exit 1; }
@@ -600,7 +600,7 @@ EOF
     sleep 3
     start=$(now_us)
     before=$(watch_cpu)
-    sleep 60
+    sleep 120
     usual=$(( $(watch_cpu) - before ))
     usual_took=$(( $(now_us) - start ))
     systemctl is-active --quiet darban-watch.service || { journalctl -u darban-watch.service -n 20 --no-pager; echo 'FAIL: the watcher does not run.'; exit 1; }
@@ -615,7 +615,7 @@ EOF
     before=$(watch_cpu)
     for run in $(seq 1 12); do
         watch_table 450000000000000
-        for attempt in $(seq 1 120); do if [[ -e /run/darban-watch/check-now ]]; then break; fi; sleep 0.1; done
+        for attempt in $(seq 1 200); do if [[ -e /run/darban-watch/check-now ]]; then break; fi; sleep 0.1; done
         [[ -e /run/darban-watch/check-now ]] || { journalctl -u darban-watch.service -n 20 --no-pager; echo "FAIL: the watcher asked for no check in round $run, with every user near the limit."; exit 1; }
         rm -f /run/darban-watch/check-now
         asked=$((asked + 1))
@@ -636,7 +636,7 @@ EOF
 
     if (( usual * 100 < usual_took )); then goal='met'; else goal='**not met**' WATCH_OVER=1; fi
     note=$(awk -v users="$CONNECTED" -v u="$usual" -v ut="$usual_took" -v w="$worst" -v wt="$worst_took" -v c="$checks" -v memory="$memory" -v goal="$goal" 'BEGIN {
-        printf "The watcher of the volumes with %d limited users connected, with every nft it runs. As usual, nobody near a limit: %.3f%% of one core, %.1f ms for each reading; goal, less than 1%%: %s.", users, u * 100 / ut, u * 5000 / ut, goal
+        printf "The watcher of the volumes with %d limited users connected, with every nft it runs. As usual, nobody near a limit: %.3f%% of one core, %.1f ms for each reading; goal, less than 1%%: %s.", users, u * 100 / ut, u * 10000 / ut, goal
         printf " Worst case, all near their limits and a check after every reading: the watcher %.3f%%, the checks %.1f%% (%d ms each), together %.1f%% of one core.", w * 100 / wt, c * 100 / wt, c / 12000, (w + c) * 100 / wt
         if (memory ~ /^[0-9]+$/) printf " Memory at the most: %.0f MB.", memory / 1e6
     }')

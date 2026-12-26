@@ -657,12 +657,13 @@ start = next(t for t, n in rows if n > first)
 speed = (after - before) / (end - start)
 late = max(0.0, end - passed)
 print(f'- Volume limit over {proto}: the last byte came {late:.1f} s after the volume was used up, at {speed * 8 / 1e6:.0f} Mbit/s, with '
-      f'{(after - volume) / 1e6:.1f} MB more than the volume; at 100 Mbit/s that time is {late * 12.5:.0f} MB. Goal: about 8 s and 100 MB.')
+      f'{(after - volume) / 1e6:.1f} MB more than the volume; at 100 Mbit/s that time is {late * 12.5:.0f} MB. Goal: about 13 s and 160 MB.')
 sys.exit(late > 20 or after < volume)
 PY
 vol_cut() {
     # vol_cut <name for the files> <how it is called> <profile>: the limit in the middle of a connection, without the five-minute check: the
-    # watcher sees it, and asks for the check. The client moves what it can, both ways, and the volume is about 20 seconds of that.
+    # watcher sees it, and asks for the check. The client moves what it can, both ways, and the volume is about 45 seconds of that,
+    # so four readings or more.
     darban user set-volume "$vol_user" 1000000000000 >/dev/null
     vol_check
     vol_before=$(vol_usage 3)
@@ -690,7 +691,7 @@ vol_cut() {
     done
     if [[ $1 == UDP ]]; then
         # A watcher that starts long after the last answer does not know what was moved since: it asks for the check.
-        sleep 6
+        sleep 11
         vol_counted() { python3 -c 'import json; print(json.load(open("/run/darban-watch/users.json"))["counted"])'; }
         vol_old=$(vol_counted)
         rm -f /run/darban-watch/asked-at-start
@@ -702,15 +703,15 @@ vol_cut() {
     python3 -I "$LOG/vol-limit.py" sample "$vol_address" "$LOG/vol-cut-$1.samples" &
     vol_sampler=$!
     sleep 1
-    ip netns exec "$NS-t" timeout 150 ping -q -f -s 1300 "$vol_server" >"$LOG/vol-flood.log" 2>&1 &
+    ip netns exec "$NS-t" timeout 180 ping -q -f -s 1300 "$vol_server" >"$LOG/vol-flood.log" 2>&1 &
     vol_flood=$!
     sleep 5
     vol_speed=$(awk 'NR == 1 {t = $1; b = $3} {n = $1; m = $3} END {printf "%d", (m - b) / (n - t - 1)}' "$LOG/vol-cut-$1.samples")
     (( vol_speed > 100000 )) || { cat "$LOG/vol-flood.log"; echo "FAIL: over $2 the client moves only $vol_speed bytes a second."; exit 1; }
-    vol_limit=$(( vol_before + vol_speed * 25 ))
+    vol_limit=$(( vol_before + vol_speed * 50 ))
     darban user set-volume "$vol_user" "$vol_limit" >/dev/null
-    for _ in $(seq 1 180); do if [[ $(vol_usage 5) == used_up ]]; then break; fi; sleep 0.5; done
-    [[ $(vol_usage 5) == used_up ]] || { echo "FAIL: over $2 the volume is not used up after 90 s: $(vol_usage 3) of $vol_limit bytes."; cat /run/darban-watch/users.json || true; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
+    for _ in $(seq 1 240); do if [[ $(vol_usage 5) == used_up ]]; then break; fi; sleep 0.5; done
+    [[ $(vol_usage 5) == used_up ]] || { echo "FAIL: over $2 the volume is not used up after 120 s: $(vol_usage 3) of $vol_limit bytes."; cat /run/darban-watch/users.json || true; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
     for _ in $(seq 1 40); do if ! vol_open; then break; fi; sleep 0.5; done
     if vol_open; then echo "FAIL: over $2 the session stays open after the volume."; exit 1; fi
     sleep 5
@@ -722,7 +723,8 @@ vol_cut() {
     vol_said=$(python3 -I "$LOG/vol-limit.py" say "$LOG/vol-cut-$1.samples" "$vol_before" "$vol_limit" "$(vol_usage 3)" "$2") \
         || { echo "FAIL: ${vol_said:-the samples cannot be read}"; journalctl -u darban-watch.service -u darban-sweep.service -n 40 --no-pager; exit 1; }
     t1_summary "$vol_said"
-    for _ in $(seq 1 20); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+    # It ends at its next reading.
+    for _ in $(seq 1 30); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
     if systemctl is-active --quiet darban-watch.service || [[ -e /run/darban-watch/users.json ]]; then echo 'FAIL: the watcher goes on without anybody to watch.'; exit 1; fi
     echo "PASS: over $2 the watcher ends a session in the middle, soon after the volume is used up, and then ends itself."
 }

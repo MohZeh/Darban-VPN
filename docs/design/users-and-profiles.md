@@ -239,7 +239,7 @@ A change of the volume or of the reset acts at once, in `users_limits_act`, as a
 #### Between two checks: the watcher
 
 While a user with a volume limit is connected, `darban-core watch` (`darban-watch.service`, `internal/watch`) reads the counters of
-`table ip darban_volume` every 5 seconds. When a user has moved most of what was left to them, it asks for the five-minute check at once. It
+`table ip darban_volume` every 10 seconds. When a user has moved most of what was left to them, it asks for the five-minute check at once. It
 decides nothing else: the check counts by what OpenVPN says and by the profile's name, and refuses and ends sessions as always. So an address
 that belongs to somebody else by now costs one check too many, and never a connection.
 
@@ -249,15 +249,15 @@ that belongs to somebody else by now costs one check too many, and never a conne
 - **The border.** It asks when the addresses of a user moved 80% of what was left to them, and at least 1 MiB, since the last check. The packet filter
   counts up to 16% less than OpenVPN, for the smallest packets, so at 80% the limit is not passed yet, whatever the packets. A higher
   border would miss it by up to one more reading; a lower one only asks more often. At any border a user passes the limit by at most what they move in one reading
-  and one check, so the border needs no other value for 5 seconds than for 2.
-- **How often it asks.** Never more than once in 5 seconds, which is the reading itself, so the interval adds nothing to the time. Each check that
+  and one check, so the border does not depend on the time between two readings.
+- **How often it asks.** Never more than once in 10 seconds, which is the reading itself, so the interval adds nothing to the time. Each check that
   ends nothing leaves at most a fifth of what was left, down to the 1 MiB: a user with 1 TB asks for about ten checks in all. The highest load is
-  one check every 5 seconds, while users who are near their limits take turns.
+  one check every 10 seconds, while users who are near their limits take turns.
 - **A check that changes nothing** for the user, because OpenVPN did not answer or the usage could not be written, is asked for again after 10
   seconds, then 20, 40 and so on up to 5 minutes. The same holds while the counters or the file cannot be read. Another user who reaches the border is not
   held up by it.
 - **A start after a gap.** What was moved since the last answer is only in the watcher's memory. When it starts, after an update or a failure, and
-  that answer is more than 5 seconds old, it asks for the check once. The file `asked-at-start` there says when, and no start asks
+  that answer is more than 10 seconds old, it asks for the check once. The file `asked-at-start` there says when, and no start asks
   again for a minute, so a watcher that fails again and again makes no fast loop.
 - **How it asks.** It makes the file `/run/darban-watch/check-now`. `darban-sweep.path` starts `darban-sweep.service` while the file is there, and the
   service removes it before anything else. A request made while a check runs therefore starts the next one after it, and systemd never runs the same service
@@ -272,10 +272,10 @@ that belongs to somebody else by now costs one check too many, and never a conne
   the address only while `darban-watch.path` is installed.
 - **Without DCO** the counters are loaded only while a user with a limit is connected, and only the watcher reads them: OpenVPN's event has every byte
   there. The check removes them when nobody is left to watch. The Acceptance run does it with `disable-dco`, over UDP.
-- **The time.** Up to 5 seconds until the reading, then the check and the end of the session, so about 8 seconds at the most. The Acceptance run
-  measures it from the limit to the last byte. In the first runs, on Ubuntu 24.04 and 26.04, it was 3.9 to 4.0 seconds over UDP, 2.8 to 3.1 over
-  TCP and 4.0 to 4.7 over UDP without DCO: 35 to 59 MB at 100 Mbit/s. The client moved 0.27 to 2 Gbit/s there, and passed the limit by 160
-  to 990 MB.
+- **The time.** Up to 10 seconds until the reading, then the check and the end of the session, so about 13 seconds at the most: 160 MB at 100 Mbit/s. The
+  Acceptance run measures it from the limit to the last byte.
+- **Why 10 seconds.** The owner chose it. Reading every 5 seconds ended a session 2.8 to 4.7 seconds after the limit in the Acceptance runs, about 8 at the
+  most, for twice the load.
 - **The cost.** With 253 limited users connected and nobody near a limit, the watcher and every `nft` it runs together take less than 1% of one
   processor core; the Scale run fails otherwise. It measured 0.11% to 0.17%, 6 to 8 ms for each reading.
   The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 24% to
