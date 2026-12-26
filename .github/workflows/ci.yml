@@ -409,7 +409,8 @@ jobs:
   # every pull request: only one labelled scale, the weekly run of main, and a manual run with scale. A label added
   # later counts from the next push. For a pull request, the same job also runs the manager of its base commit on the
   # same runner and data, in turn with its own, since runners differ by up to about 40% between jobs: the job fails
-  # when a command of the change is more than 10% slower than the base. Both numbers and the ratio go to the summary.
+  # when a command of the change is more than 10% slower than the base. One over that limit is first measured more
+  # times, so chance alone rarely decides. Both numbers, the ratio and the number of runs go to the summary.
   scale:
     name: Scale (Ubuntu ${{ matrix.ubuntu }}, ${{ matrix.clients }} clients)
     needs: scope
@@ -420,7 +421,7 @@ jobs:
         ubuntu: ['24.04', '26.04']
         clients: [253, 1000]
     runs-on: ubuntu-${{ matrix.ubuntu }}
-    # The comparison with the base runs each command up to six times more.
+    # The comparison with the base runs each command up to six times more, and up to 24 times one over the limit.
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
