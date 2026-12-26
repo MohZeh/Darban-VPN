@@ -12,7 +12,7 @@
 #   crl       gen-crl and publishing the CRL, the connection events, and the client-connect script
 # The part "all" does the setup and the data once and runs the three in this order, on the same server: commands
 # (the list must count exactly the valid clients, and the menu adds one), crl (it changes no row of the index, the
-# files it leaves are the same ones the setup made), and menu last (it creates clients, so no other part sees them).
+# files it leaves are the same ones the setup made), and menu last (it creates clients and revokes some, so no other part sees them).
 # Each part keeps its own summary table, rows and comparison. After the parts, a backup of the whole server is made
 # and checked as a restore checks it, in the table of the last part.
 set -Eeuo pipefail
@@ -809,6 +809,27 @@ if want menu; then
         made=$( { cmp_files; find "$WORK/kept-cmp" -maxdepth 1; } | sort -u | grep -c '\.ovpn$' || true)
         (( made >= 4 )) || { echo "FAIL: the compared runs made $made profiles, not one each."; exit 1; }
     fi
+    # A whole revocation, as the owner waits for it: the checks before it, Easy-RSA, a new CRL and its publication. Each run
+    # revokes another client of the setup, the last one first.
+    revoke_next=$CLIENTS
+    prepare_revoke() {
+        local id serial
+        printf -v id 'scale-%04d' "$revoke_next"
+        printf -v serial 'C0%030X' "$revoke_next"
+        # The copy by serial that build-client-full leaves and the setup above did not make.
+        mkdir -p "$PKI/certs_by_serial"
+        cp -- "$PKI/issued/$id.crt" "$PKI/certs_by_serial/$serial.pem"
+        printf '%s\n' "$id" >"$WORK/revoke.id"
+        revoke_next=$(( revoke_next - 1 ))
+        darban sweep >/dev/null
+    }
+    revoke_what="revoke one client, with about $revoked revoked before"
+    prepare_revoke
+    measure revoke "$revoke_what" 1 "darban profile revoke \"\$(<$WORK/revoke.id)\" --yes"
+    compare revoke "$revoke_what" prepare_revoke "darban profile revoke \"\$(<$WORK/revoke.id)\" --yes" \
+        "bash $BASE_DIR/darban profile revoke \"\$(<$WORK/revoke.id)\" --yes"
+    left=$(awk -F '\t' '$1 == "V" && $6 ~ /^\/CN=scale-[0-9]+$/ {n++} END {print n + 0}' "$PKI/index.txt")
+    [[ $left == "$revoke_next" ]] || { echo "FAIL: $left clients of the setup are still valid, not $revoke_next: a run did not revoke its client."; exit 1; }
 fi
 
 # ---------- a backup of all of it ----------

@@ -30,6 +30,7 @@ func TestVersion(t *testing.T) {
 func TestUsageErrors(t *testing.T) {
 	for _, args := range [][]string{{}, {"nonsense"}, {"index"}, {"index", "--pki", "/x"}, {"index", "--pki", "/x", "--view", "crl"},
 		{"index", "--pki", "/x", "--view", "dropped", "--crl", "/y"}, {"index", "--pki", "/x", "--view", "dropped", "--published", "/y"}, {"index", "--pki", "/x", "--view", "history"},
+		{"index", "--pki", "/x", "--view", "unknown"},
 		{"index", "--pki", "/x", "--view", "list", "--now", "soon"}, {"index", "--pki", "/x", "--view", "list", "extra"}} {
 		if rc, out, errText := call(args...); rc != 2 || out != "" || !strings.Contains(errText, "Usage:") {
 			t.Errorf("%q: rc %d, out %q", args, rc, out)
@@ -69,6 +70,9 @@ func TestViews(t *testing.T) {
 	}
 	if rc, _, errText := call("index", "--pki", dir, "--view", "crl", "--crl", filepath.Join(dir, "none.pem"), "--server-serial", "0A"); rc != 1 || errText != "ERROR: Could not read the serials of the CRL.\n" {
 		t.Errorf("crl: %d %q", rc, errText)
+	}
+	if rc, out, errText := call("index", "--pki", dir, "--view", "unknown", "--crl", filepath.Join(dir, "none.pem")); rc != 1 || out != "" || errText != "ERROR: Could not read the serials of the CRL.\n" {
+		t.Fatalf("unknown without a CRL: %d %q %q", rc, out, errText)
 	}
 	// The caller has its own words for a comparison that could not be made: only the exit status says it.
 	if rc, out, errText := call("index", "--pki", dir, "--view", "dropped", "--crl", filepath.Join(dir, "none.pem"), "--published", dir); rc != 1 || out != "" || errText != "" {

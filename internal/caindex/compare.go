@@ -32,24 +32,64 @@ func Dropped(w *records.Writer, idx *Index, o Options) error {
 	if err != nil {
 		return err
 	}
-	included, expiry := map[string]bool{}, map[string]string{}
+	included, rows := map[string]bool{}, idx.bySerial()
 	for _, serial := range kept {
 		included[serial] = true
-	}
-	for _, row := range idx.Rows {
-		expiry[row.Norm] = row.Expiry
 	}
 	w.Write("compared", "signed")
 	for _, serial := range published {
 		if included[serial] {
 			continue
 		}
-		if end, ok := ExpiryEpoch(expiry[serial]); ok && end <= o.Now {
+		if rows[serial].ended(o.Now) {
 			continue
 		}
 		w.Write("dropped", serial)
 	}
 	return nil
+}
+
+// Unknown compares a CRL (o.CRL, whose signature the caller has verified) with the database, for
+// darban_crl_unknown_serials in lib/common.sh, and writes
+//
+//	compared  signed
+//	unknown   <serial>
+//
+// One unknown for each serial the CRL revokes and the database does not call revoked, in the order of the CRL, unless its
+// certificate has expired: the database is then older than the CRL, as one put back from an old copy. A CRL that cannot
+// be read is an error, worded as the manager words it.
+func Unknown(w *records.Writer, idx *Index, o Options) error {
+	listed, err := certcheck.Serials(o.CRL)
+	if err != nil {
+		return indexError("Could not read the serials of the CRL.")
+	}
+	rows := idx.bySerial()
+	w.Write("compared", "signed")
+	for _, serial := range listed {
+		if rows[serial].State == "R" {
+			continue
+		}
+		if rows[serial].ended(o.Now) {
+			continue
+		}
+		w.Write("unknown", serial)
+	}
+	return nil
+}
+
+// bySerial are the records of the database by serial. One it does not have is the zero Row: not revoked, and not ended.
+func (idx *Index) bySerial() map[string]Row {
+	rows := make(map[string]Row, len(idx.Rows))
+	for _, row := range idx.Rows {
+		rows[row.Norm] = row
+	}
+	return rows
+}
+
+// ended is whether the certificate has expired. One whose end cannot be read has not.
+func (row Row) ended(now int64) bool {
+	end, ok := ExpiryEpoch(row.Expiry)
+	return ok && end <= now
 }
 
 // History compares the database of a backup with this server's (o.Live), for restore_history in lib/darban/restore.sh,
@@ -77,10 +117,7 @@ func History(w *records.Writer, backup *Index, o Options) error {
 	if err != nil {
 		data = nil
 	}
-	known := make(map[string]Row, len(backup.Rows))
-	for _, row := range backup.Rows {
-		known[row.Norm] = row
-	}
+	known := backup.bySerial()
 	liveNames := namesIn(data)
 	noted := map[string]bool{}
 	undone := func(serial string) {

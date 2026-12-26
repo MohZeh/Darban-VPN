@@ -69,6 +69,45 @@ func TestDropped(t *testing.T) {
 	check("an expired one first, then a valid one", "compared signed; dropped 11; dropped 14", []int64{0x13, 0x11, 0x13, 0x14}, nil)
 }
 
+func TestUnknown(t *testing.T) {
+	ends := func(at int64) string { return time.Unix(at, 0).UTC().Format("060102150405Z") }
+	p := newPKI(t)
+	p.row("V", "291231235959Z", "10", "/CN=server")
+	p.row("V", "291231235959Z", "11", "/CN=valid")
+	p.row("R", "291231235959Z", "0012", "/CN=revoked")
+	p.row("R", "bad", "13", "/CN=revoked-no-date")
+	p.row("E", ends(now), "14", "/CN=ended-now")
+	p.row("E", ends(now+1), "15", "/CN=ends-in-a-second")
+	p.row("V", "bad", "16", "/CN=no-date")
+	idx := p.index()
+	check := func(what, want string, serials ...int64) {
+		t.Helper()
+		o := Options{Now: now, CRL: p.crl(serials...)}
+		got, err := compared(t, func(w *records.Writer) error { return Unknown(w, idx, o) })
+		if err != nil || got != want {
+			t.Errorf("%s: got %q, %v, want %q", what, got, err, want)
+		}
+	}
+	check("a CRL that revokes nothing", "compared signed")
+	check("what the database revokes", "compared signed", 0x12, 0x13)
+	check("one that is valid there", "compared signed; unknown 11", 0x12, 0x11)
+	check("one that has ended", "compared signed", 0x14, 0x12)
+	check("one that ends in a second", "compared signed; unknown 15", 0x15)
+	check("one whose end cannot be read", "compared signed; unknown 16", 0x16)
+	check("one the database does not have", "compared signed; unknown AB", 0xAB)
+	check("the known and the ended first", "compared signed; unknown 11; unknown 15", 0x12, 0x11, 0x14, 0x15)
+
+	p.write("garbage.pem", "garbage\n")
+	for what, crl := range map[string]string{
+		"missing": filepath.Join(p.dir, "none.pem"), "garbage": filepath.Join(p.dir, "garbage.pem"), "with a malformed serial": p.crl(-5),
+	} {
+		got, err := compared(t, func(w *records.Writer) error { return Unknown(w, idx, Options{Now: now, CRL: crl}) })
+		if err == nil || err.Error() != "Could not read the serials of the CRL." || got != "" {
+			t.Errorf("a CRL that is %s: got %q, %v", what, got, err)
+		}
+	}
+}
+
 func TestDroppedWithoutEvidence(t *testing.T) {
 	p, other := newPKI(t), newPKI(t)
 	p.caFile()
