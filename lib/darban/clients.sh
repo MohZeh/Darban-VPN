@@ -904,7 +904,7 @@ watch_counters() {
 watch_ask() {
     # The five-minute check at once, after a change of a volume while somebody is connected: it writes whom the watcher watches, and
     # with how much left. darban-sweep.path starts it. Without that, the next check does it.
-    { mkdir -p -m 700 -- "$WATCH_DIR" && : >"$WATCH_DIR/check-now"; } 2>/dev/null || true
+    { install -d -m 700 "$WATCH_DIR" && : >"$WATCH_DIR/check-now"; } 2>/dev/null || true
 }
 usage_rest() {
     # What usage_count needs besides the ends of sessions to find what OpenVPN did not say of them: who is there now, then the

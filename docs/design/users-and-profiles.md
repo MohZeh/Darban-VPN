@@ -270,7 +270,9 @@ that belongs to somebody else by now costs one check too many, and never a conne
 - **The time.** Up to 5 seconds until the reading, then the check and the end of the session: about 8 seconds, and about 100 MB at 100 Mbit/s. The
   Acceptance run measures both, over UDP and TCP, and the Scale run what the watcher costs with 253 addresses.
 - **The cost.** With 253 limited users connected and nobody near a limit, the watcher and every `nft` it runs together take less than 1% of one
-  processor core; the Scale run fails otherwise. It also gives the numbers of the worst case, a check after every reading, which have no limit.
+  processor core; the Scale run fails otherwise. It measured 0.12% to 0.17%, 6 to 8 ms for each reading.
+  The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 25% to
+  36% of one core.
 
 #### What can be forged
 
