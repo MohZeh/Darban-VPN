@@ -277,9 +277,9 @@ that belongs to somebody else by now costs one check too many, and never a conne
 - **Why 10 seconds.** The owner chose it. Reading every 5 seconds ended a session 2.8 to 4.7 seconds after the limit in the Acceptance runs, about 8 at the
   most, for twice the load.
 - **The cost.** With 253 limited users connected and nobody near a limit, the watcher and every `nft` it runs together take less than 1% of one
-  processor core; the Scale run fails otherwise. It measured 0.11% to 0.17%, 6 to 8 ms for each reading.
-  The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 24% to
-  36% of one core.
+  processor core; the Scale run fails otherwise. It measured 0.06% to 0.09%, 6 to 9 ms for each reading.
+  The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 13% to
+  21% of one core.
 
 #### What can be forged
 
@@ -350,6 +350,13 @@ no process. No format changed for them, so nothing of a backup, an update or a w
 - **After an update from a version that did not count,** and after going back to a version that keeps this format, there is nothing to change: the first begins empty, the
   second reads the same files.
 - **Bounds.** 24 hours and 30 days for each profile are in the 768 KiB of a file ([above](#where-it-lives)), and `hours` and `days` of the verbs are at most that.
+- **The cost,** as a program gets the answers in the Scale run, with every hour and day in the files:
+
+  | Verb | 253 users | 1,000 users |
+  | --- | ---: | ---: |
+  | `usage.server` | 46 to 61 ms | 64 to 79 ms |
+  | `usage.user` | 38 to 49 ms | 42 to 50 ms |
+  | `overview.attention`, whole, with a limit on every user | 0.25 to 0.35 s | 0.26 to 0.37 s |
 
 **Near the limit.** `overview.attention` lists an active user from 90% of their volume on, as `user_volume`, with when the count starts again. Whoever has used all of it is there
 too, as `ended`. The owner sets the part with `user_volume_percent`, 50 to 99, in Settings, item 11. It changes nothing for the user. It is read when a program
@@ -379,8 +386,8 @@ At most 253 clients are connected, since the VPN network is a /24. Measured part
 | Reading the files of usage, with 30 days | 16 to 25 ms (a quarter of the 1,000) | 62 to 100 ms |
 | Writing those of 253 connected users, 16 at a time | 26 to 60 ms | the same |
 
-With the start of the added processes and the question to OpenVPN, about 0.2 to 0.35 s. The Scale run measures the whole, and its limit
-is one second. A slow disk makes the writes longer; only the usage lock waits for them.
+The Scale run measures the whole, with 24 hours and 30 days in the file of every user, and its limit is one second. It took 0.37 to 0.52 s with 253
+users and 0.37 to 0.54 s with 1,000. A slow disk makes the writes longer; only the usage lock waits for them.
 
 ### Who is an active user
 
