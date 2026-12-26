@@ -39,6 +39,7 @@ Press `2` **Users and profiles**. It lists the users, 20 to a page. Type a user'
 - remove a profile. It is revoked first, then hidden from the lists. A profile marked `unlisted` is one whose certificate this CA does not have, for example after [a restore](advanced.md#users-after-a-restore); removing it hides it, and it cannot connect from then on.
 - change the days: how long the user may connect ([below](#give-a-user-a-number-of-days)).
 - change the volume: how much the user may download and upload ([below](#give-a-user-a-volume)).
+- renew the user: new days and a new volume ([below](#renew-a-user)).
 
 Type `c` in the list to see the certificates. The table shows who is valid, when each certificate expires, and when each device was last seen: `now`, `12 min ago`, or `never`, which means not since [connection events](advanced.md#connection-events) were turned on. The end of a session counts when the server closes it, which can be up to about two minutes after the device went away. Revoked clients are hidden, and the tool offers to show them. `sudo darban list` prints the same table.
 
@@ -85,6 +86,24 @@ When the volume is used up, the user is refused and disconnected as when [the da
 
 `sudo darban status` warns when something stands in the way of the limit, and names a usage file that cannot be read, with what to do.
 
+## Renew a user
+
+When a person pays for another month, or their days or volume ran out:
+
+1. Open the user in `2` **Users and profiles**, and press `9` **Renew the user**.
+2. Choose what they get. Enter is the same again: the user's plan, or the days and the volume they had. You can also choose another plan, or type other days and another volume.
+3. If days or volume are left, the tool asks what becomes of them: **start fresh**, and they are lost, or **add what is left**. With 5 days and 10 GB left, 30 days and 50 GB more become 35 days and 60 GB.
+4. The tool shows what the user will have and what is lost. Enter renews.
+
+The count of the volume starts again. The profiles stay as they are, so the person needs no new file and can connect at once, also after the days ended.
+
+- A user whose days are over has nothing left to add, not even volume.
+- With a volume that starts again every 30 days, the volume you add from before counts in the first 30 days only.
+- A suspended user stays suspended until you resume them.
+- A renewal makes no new certificate. If one ends before the new days do, the tool says so with its name and the date: add a new profile before then.
+
+In **7 Settings**, `12` **Renewal before the end** sets what Enter means in step 3. It is **start fresh** at first.
+
 ## Send a profile again
 
 For example, after a new phone or a changed server address:
@@ -124,6 +143,8 @@ The same menu holds the sharing settings: `3` **Shares expire after**, for links
 `10` **Users ending soon** is for a web panel or a bot: from how many days before their time ends a user is shown there as needing attention, from `1` to `30`. The default is `3`. It changes nothing for the user, and applies at once.
 
 `11` **Users near their volume** is the same for the volume: from how much of it used a user is shown there, from `50` to `99` percent. The default is `90`.
+
+`12` **Renewal before the end** is what a [renewal](#renew-a-user) does with the days and the volume that are left, when you or a program do not say: start fresh, the default, or add what is left.
 
 ## Update the tool
 
@@ -171,6 +192,8 @@ sudo darban user add-volume USER BYTES [--reference TEXT] [--caller CALLER]
 sudo darban user set-volume USER BYTES [--if-version N] [--caller CALLER]
 sudo darban user set-reset USER never|30d [--if-version N] [--caller CALLER]
 sudo darban user addon USER PLAN [--reference TEXT] [--caller CALLER]
+sudo darban user renew USER [--plan ID] [--volume BYTES] [--days N] [--reset never|30d] [--start first|created] \
+    [--remaining fresh|add] [--reference TEXT] [--if-version N] [--caller CALLER]
 sudo darban user suspend USER
 sudo darban user resume USER
 sudo darban batch suspend USER...
@@ -195,6 +218,7 @@ sudo darban expiring [--days N]
 - **First profile and caller.** `--profile-name` names the user's first profile. `--caller` is for the machine interface: who asked (`root`, the default, `person:ID` or `program:ID`), checked again under the lock.
 - **Doing it once.** `--reference` takes a text of your own, 1 to 64 letters, digits and `. _ : -`. The same command again with it changes nothing and succeeds, also months later, so a script that does not know whether its command ran can just run it again. Any other command with that text is refused. Each user keeps the last 1,000.
 - **Add-ons.** `user addon` puts an add-on plan on a user: its bytes and days are added to the user's limits as they are when the command runs, and each profile it gives is a new certificate. A user with no volume limit, or no time limit, has nothing to add the add-on's bytes or days to, and the command refuses. Everything is checked before any certificate is issued.
+- **Renewal.** `user renew` gives new days and a new volume, and starts the count of the volume again. It takes a base plan, or both `--volume` and `--days`; a value given with a plan wins over the plan's. `--remaining` says what becomes of what is left, `fresh` or `add`; without it the setting `renew_remaining` holds. It acts at once, like a change of the days. See [Renew a user](#renew-a-user).
 - **Suspend and resume.** `user suspend` refuses every profile of the user at connect, ends their open sessions and removes their open links, and revokes nothing. `user resume` lets the profiles that are not revoked connect again; it brings no link back. Both can be run again: the second run changes nothing, or finishes what the first left (the result then says what, with exit status 3). A session that could not be ended at that moment ends at the next five-minute check.
 - **Groups.** `batch` runs one action on 1 to 50 users at once, each by ID and once, under one lock, and says what it did for each user. A user that fails does not stop the others; the exit status is 3 when any user is not done. A suspension writes the list of refused connections once for the whole group, before it ends any session. Without the management interface of OpenVPN a suspension is partial, because a session that is open cannot be ended or known to be absent: the users are suspended and refused at connect all the same, and each says so. There is no group revoke and no group renew.
 - **A certificate signed, and its issue unfinished.** If issuing fails after the CA signed, the result is partial, never failed: the certificate is valid, and its user is not made. Revoke it from menu 4 if it is not wanted.

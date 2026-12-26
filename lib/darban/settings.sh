@@ -160,6 +160,29 @@ act_set_user_volume_percent() {
     audit "users need attention near their volume limit changed: $USER_VOLUME_PERCENT percent"
     saved "a user needs attention from $USER_VOLUME_PERCENT% of the volume" 'at once'
 }
+scr_set_renew_remaining() {
+    local now other
+    now=$(renew_remaining)
+    if [[ $now == fresh ]]; then other=add; else other=fresh; fi
+    kv Current "a renewal $(renew_remaining_label "$now")"
+    info 'When you renew a user who still has days and volume left. Start fresh: the user gets exactly the new days and volume, and'
+    info 'what is left is lost. Add what is left: 5 days and 10 GB left, renewed with 30 days and 50 GB, give 35 days and 60 GB.'
+    info 'It is what Enter means at each renewal, and what a program gets that does not say. Each renewal can choose the other.'
+    say
+    choose_one 'What does a renewal do with what is left?' "No change: it $(renew_remaining_label "$now")" "From now on it $(renew_remaining_label "$other")" || { cancelled; return 0; }
+    if (( CHOSEN == 1 )); then cancelled; return 0; fi
+    act_set_renew_remaining "$other"
+}
+act_set_renew_remaining() {
+    # act_set_renew_remaining <fresh|add>: what a renewal does with the days and the volume that are left, when it does not say
+    # itself. Record: setting renew_remaining <fresh|add>.
+    if [[ -z $1 ]] || ! valid_renew_remaining "$1"; then warn 'renew_remaining is fresh or add.'; return "$ACT_INVALID"; fi
+    RENEW_REMAINING=$1
+    save_setting 'Could not save the setting.' || return
+    record setting renew_remaining "$RENEW_REMAINING"
+    audit "what a renewal does with what is left changed: $RENEW_REMAINING"
+    saved "a renewal $(renew_remaining_label "$RENEW_REMAINING")" 'at once'
+}
 scr_set_link_port() {
     kv Current "$(link_port_summary)"
     local free='' candidate

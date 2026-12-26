@@ -74,7 +74,7 @@ func timed(u v1.User) v1.User {
 			u.Time = v1.TimeEnded
 		}
 	}
-	u.Left = ptr(u.Volume - *u.Used)
+	u.Left = ptr(u.Volume + u.Carried - *u.Used)
 	if u.Reset == v1.Reset30 {
 		u.Resets = u.Started + 30*86400
 	}
@@ -155,8 +155,11 @@ var examples = map[string]ex{
 		Expires: now + 86400}}}},
 	"shares.end": {v1.SharesEndParams{Share: shareID}, v1.Removed{ID: shareID}},
 
-	"users.renew": {v1.UsersRenewParams{UserRef: v1.UserRef{User: userID, IfVersion: 7}, Plan: planID},
-		userWith(func(u *v1.User) { u.Version, u.Started, u.Used = 8, now, ptr(uint64(0)) })},
+	"users.renew": {v1.UsersRenewParams{UserRef: v1.UserRef{User: userID, IfVersion: 7}, Plan: planID, Remaining: v1.RemainingAdd,
+		Reference: "request-1031"}, userWith(func(u *v1.User) {
+		u.Version, u.Started, u.Used, u.Duration, u.Carried = 8, now, ptr(uint64(0)), 41, 30*gib
+		u.Renewal = &v1.Renewal{Time: now, Remaining: v1.RemainingAdd, Days: 11, Volume: 30 * gib}
+	})},
 	"users.suspend":     {v1.UserRef{User: userID}, userWith(func(u *v1.User) { u.Version, u.Status = 8, v1.UserSuspended })},
 	"users.resume":      {v1.UserRef{User: userID}, userWith(func(u *v1.User) { u.Version = 9 })},
 	"groups.suspend":    {v1.GroupParams{Users: []string{userID, user2ID}}, groupOK(userID, user2ID)},

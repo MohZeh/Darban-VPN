@@ -416,3 +416,12 @@ the contract only grows (README.md).
   count starts again, left out with the reset `never`; `ended` is true once the volume is used up.
 - The setting `user_volume_percent` is new: from what part of their volume `user_volume` lists a user, 50 to 99, 90 when it is not
   set. It applies at once (`settings.set`).
+- The renewal of a user (G10, #114). `users.renew` has a handler now. No verb and no code is added.
+  - Its params have `remaining`, `fresh` or `add`: what becomes of the days and the volume that are left. Left out, the setting
+    `renew_remaining` holds. They have `reference` too, as `users.add_days` has it. Without a plan both `volume` and `duration` are
+    needed.
+  - `User` has `renewal`, the last renewal: `time`, `remaining`, and the `days` and the `volume` that were carried over. The days are in
+    `duration`; the volume is not in `volume`, since it counts in the first period only.
+  - `User` and `UserUsage` have `carried`, how much of that volume counts now, left out when it is nothing. `left` has it in it.
+  - It acts at once on who may connect, so it may be `partial`, with the values of `what` that `users.set_duration` has.
+- The setting `renew_remaining` is new: `fresh`, which it is when it is not set, or `add`. It applies at once (`settings.set`).

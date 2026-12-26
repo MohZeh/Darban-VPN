@@ -13,7 +13,9 @@
     "params": {
       "user": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47",
       "if_version": 7,
-      "plan": "3e7b1d9f2a4c46e8b0d5f3a7c9e1b240"
+      "plan": "3e7b1d9f2a4c46e8b0d5f3a7c9e1b240",
+      "remaining": "add",
+      "reference": "request-1031"
     }
   },
   "response": {
@@ -28,13 +30,20 @@
       "plan": "3e7b1d9f2a4c46e8b0d5f3a7c9e1b240",
       "volume": 53687091200,
       "reset": "never",
-      "duration": 30,
+      "duration": 41,
       "start": "first",
       "started": 1796083200,
       "time": "running",
-      "ends": 1798675200,
+      "ends": 1799625600,
       "used": 0,
-      "left": 53687091200,
+      "left": 85899345920,
+      "carried": 32212254720,
+      "renewal": {
+        "time": 1796083200,
+        "remaining": "add",
+        "days": 11,
+        "volume": 32212254720
+      },
       "program": "8f6d4b2a0c1e4395b7d9f1a3c5e70921",
       "profiles": [
         {

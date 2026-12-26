@@ -51,7 +51,8 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
   get --id USER
            prints "user ID STATUS PLAN VOLUME RESET DURATION START STARTED VERSION NAME", then
            "program USER PROGRAM", "time USER STATE ENDS" and "usage USER USED LEFT STATE RESETS" as list does, the last also
-           without a volume limit (LEFT is "-" then), then
+           without a volume limit (LEFT is "-" then), then "renewal USER TIME fresh|add DAYS BYTES NOW" when the user was
+           renewed: the days and the bytes that were carried over, and how many of those bytes count now, then
            "profile ID STATUS CA_ID NAME" for each profile that is not removed
   create --name NAME [--plan PLAN] [--bytes N] [--days N] [--reset R] [--start S] [--profile CN --ledger DIR]
          [--profile-name NAME] [--caller CALLER] [--reference TEXT [--digest HEX]]
@@ -75,6 +76,13 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
                                              N more days; both refuse a user with no limit to add to
            each prints "user ID VERSION", then "limit volume|duration NEW", also when the reference was used for it
            before, and nothing is added then
+  renew --id USER --default-remaining fresh|add [--plan PLAN] [--bytes N] [--days N] [--reset R] [--start S]
+        [--remaining fresh|add] [--reference TEXT] [--caller CALLER] [--if-version N]
+           new days and a new volume, and the count of the volume begins anew. A base plan, or both --bytes and --days; those,
+           --reset (never|30d) and --start (first|created: now) win over the plan's values. What is left of the days and the
+           volume is lost with fresh and added with add; --default-remaining is the server's setting, for a request that does not
+           say. Prints "user ID VERSION", then "limit volume|duration NEW" and the line "renewal" of get, also when the reference
+           was used for it before, and nothing is changed then
   addon-check --id USER --plan PLAN [--reference TEXT] [--caller CALLER]
            runs every check of addon, and writes nothing: prints "name NAME" for each profile the add-on gives, or
            "again USER" when the reference was used for it before
@@ -176,19 +184,21 @@ func refusal(err error) bool {
 
 // commands are the options each command takes besides --dir and --identity: those it needs, then those it may have.
 var commands = map[string][2][]string{
-	"migrate":        {{"pki", "ledger", "server-serial"}, nil},
-	"ca-seen":        {{"pki", "server-serial"}, nil},
-	"ca-check":       {{"pki", "server-serial"}, {"id"}},
-	"merge-check":    {{"backup"}, nil},
-	"list":           {nil, {"search", "status", "program", "page", "per-page", "shares"}},
-	"active":         {{"program"}, nil},
-	"get":            {{"id"}, nil},
-	"create":         {{"name"}, {"plan", "profile", "ledger", "bytes", "days", "reset", "start", "profile-name", "caller", "reference", "digest"}},
-	"create-check":   {{"name"}, {"plan", "bytes", "days", "reset", "start", "profile-name", "caller", "reference", "digest"}},
-	"add-volume":     {{"id", "bytes"}, {"caller", "reference"}},
-	"addon-check":    {{"id", "plan"}, {"caller", "reference"}},
-	"addon":          {{"id", "plan"}, {"caller", "reference", "certs", "names", "ledger"}},
-	"add-days":       {{"id", "days"}, {"caller", "reference"}},
+	"migrate":      {{"pki", "ledger", "server-serial"}, nil},
+	"ca-seen":      {{"pki", "server-serial"}, nil},
+	"ca-check":     {{"pki", "server-serial"}, {"id"}},
+	"merge-check":  {{"backup"}, nil},
+	"list":         {nil, {"search", "status", "program", "page", "per-page", "shares"}},
+	"active":       {{"program"}, nil},
+	"get":          {{"id"}, nil},
+	"create":       {{"name"}, {"plan", "profile", "ledger", "bytes", "days", "reset", "start", "profile-name", "caller", "reference", "digest"}},
+	"create-check": {{"name"}, {"plan", "bytes", "days", "reset", "start", "profile-name", "caller", "reference", "digest"}},
+	"add-volume":   {{"id", "bytes"}, {"caller", "reference"}},
+	"addon-check":  {{"id", "plan"}, {"caller", "reference"}},
+	"addon":        {{"id", "plan"}, {"caller", "reference", "certs", "names", "ledger"}},
+	"add-days":     {{"id", "days"}, {"caller", "reference"}},
+	"renew": {{"id", "default-remaining"}, {"plan", "bytes", "days", "reset", "start", "remaining", "reference", "caller",
+		"if-version"}},
 	"assign":         {{"id"}, {"program"}},
 	"rename":         {{"id", "name"}, nil},
 	"set-volume":     {{"id", "bytes"}, {"caller", "if-version"}},
@@ -215,7 +225,8 @@ var commands = map[string][2][]string{
 
 var optionNames = []string{"dir", "identity", "backup", "pki", "ledger", "server-serial", "search", "status", "page", "per-page",
 	"shares", "id", "name", "plan", "profile", "bytes", "days", "start", "reset", "kind", "profiles",
-	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime", "list", "meter", "watch", "asked"}
+	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime", "list", "meter", "watch", "asked",
+	"remaining", "default-remaining"}
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -314,6 +325,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 			resets = strconv.FormatInt(u.Resets, 10)
 		}
 		w.Write("usage", u.ID, show(u.Used), show(u.Left), state, resets)
+	}
+	renewed := func(u UserView) {
+		if r := u.Renewal; r != nil {
+			w.Write("renewal", u.ID, strconv.FormatInt(r.Time, 10), r.Remaining, strconv.Itoa(r.Days), strconv.FormatUint(r.Volume, 10),
+				strconv.FormatUint(u.Carried, 10))
+		}
 	}
 	unlisted := func(all []Unlisted) {
 		for _, p := range all {
@@ -429,28 +446,31 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		belongs(u)
 		days(u)
 		used(u)
+		renewed(u)
 		for _, p := range u.Profiles {
 			w.Write("profile", p.ID, p.Status, dash(p.CAID()), p.Name)
 		}
+	case "renew":
+		in := Renew{Plan: o("plan"), Reset: o("reset"), Start: o("start"), Remaining: o("remaining"), Default: o("default-remaining")}
+		if in.Volume, in.Duration, err = limitsGiven(o, given); err != nil {
+			return err
+		}
+		var u UserView
+		if u, err = store.Renew(by, o("id"), in, o("reference")); err != nil {
+			return err
+		}
+		w.Write("user", u.ID, strconv.FormatUint(u.Version, 10))
+		w.Write("limit", "volume", strconv.FormatUint(u.Volume, 10))
+		w.Write("limit", "duration", strconv.Itoa(u.Duration))
+		renewed(u)
 	case "create", "create-check":
 		in := NewUser{Name: o("name"), Plan: o("plan"), Reset: o("reset"), Start: o("start"), Reference: o("reference"),
 			Digest: o("digest"), ProfileName: o("profile-name")}
 		if given["digest"] && (!given["reference"] || !digestText.MatchString(o("digest"))) {
 			return errUsage
 		}
-		if given["bytes"] {
-			bytes, err := strconv.ParseUint(o("bytes"), 10, 64)
-			if err != nil {
-				return fmt.Errorf("%w: not a number of bytes: %q", identity.ErrInvalid, o("bytes"))
-			}
-			in.Volume = &bytes
-		}
-		if given["days"] {
-			days, err := number(o("days"))
-			if err != nil {
-				return err
-			}
-			in.Duration = &days
+		if in.Volume, in.Duration, err = limitsGiven(o, given); err != nil {
+			return err
 		}
 		if given["profile"] != given["ledger"] {
 			return errUsage
@@ -834,6 +854,27 @@ func newProfile(ledgerDir, cn, name string) (NewProfile, error) {
 		return NewProfile{}, err
 	}
 	return NewProfile{ID: cn, CAID: record.CAID, Name: name}, nil
+}
+
+// limitsGiven are --bytes and --days, nil for one that is not given.
+func limitsGiven(o func(string) string, given map[string]bool) (*uint64, *int, error) {
+	var volume *uint64
+	var duration *int
+	if given["bytes"] {
+		bytes, err := strconv.ParseUint(o("bytes"), 10, 64)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: not a number of bytes: %q", identity.ErrInvalid, o("bytes"))
+		}
+		volume = &bytes
+	}
+	if given["days"] {
+		days, err := number(o("days"))
+		if err != nil {
+			return nil, nil, err
+		}
+		duration = &days
+	}
+	return volume, duration, nil
 }
 
 func planValues(o func(string) string, given map[string]bool) (PlanValues, error) {

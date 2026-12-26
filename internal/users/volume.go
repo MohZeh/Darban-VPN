@@ -66,7 +66,10 @@ func (s *Store) beginUsage() {
 // terms are what u's limits say of the count: the reset is counted from the start of the days, or from the creation while
 // there is none.
 func (u *User) terms() usage.Terms {
-	t := usage.Terms{Limited: u.Volume > 0}
+	t := usage.Terms{Limited: u.Volume > 0, Waiting: u.waits()}
+	if u.Renewal != nil {
+		t.Renewal = u.Renewal.ID
+	}
 	if u.Reset == Reset30 {
 		t.Every, t.From = 30*day, u.Created
 		if u.Started > 0 {
@@ -74,6 +77,26 @@ func (u *User) terms() usage.Terms {
 		}
 	}
 	return t
+}
+
+// carried is how many bytes the last renewal carried over that count beside the volume now: r is u's record after Follow. They
+// count in the first period after the renewal only. That is the record's to say, so they come back with that period when the
+// clock turns out to have been ahead.
+func (u *User) carried(r *usage.Record) uint64 {
+	if u.Volume == 0 || u.Renewal == nil || r.Turns > 0 {
+		return 0
+	}
+	return u.Renewal.Volume
+}
+
+// ceiling is how much u may use in the period of r, 0 for no limit: the volume and what is carried over. Whoever compares the
+// usage with a limit asks this, or left, and never Volume.
+func (u *User) ceiling(r *usage.Record) uint64 { return u.Volume + u.carried(r) }
+
+// left is what is left of the ceiling of a user with a limit.
+func (u *User) left(r *usage.Record) uint64 {
+	c := u.ceiling(r)
+	return c - min(r.Used(), c)
 }
 
 // usage is what u has used, as it counts now. It reads u's file without a lock, since a file is only ever replaced whole, and
@@ -97,7 +120,7 @@ func (s *Store) usedUp(u *User) bool {
 		return false
 	}
 	r, err := s.usage(u)
-	return err == nil && r.Used() >= u.Volume
+	return err == nil && u.left(r) == 0
 }
 
 // mayAdd refuses a new profile for a user whose time is up, or whose volume is used up (H4).
@@ -127,16 +150,16 @@ func (s *Store) meter(v *UserView, u *User) {
 		return
 	}
 	used := r.Used()
-	v.Used, v.Resets = &used, r.Resets
+	v.Used, v.Resets, v.Carried = &used, r.Resets, u.carried(r)
 	if u.Volume > 0 {
-		left := u.Volume - min(used, u.Volume)
+		left := u.left(r)
 		v.Left, v.UsedUp = &left, left == 0
 	}
 }
 
 // followUsage makes u's file of usage what a change of the limits says, once u is written: before are the terms u had. A
-// period that ended before the change ends by the old ones. Should it fail, or the server stop in between, the next look at the
-// file does it (usage.Record.Follow), so its error is nobody's.
+// period that ended before the change ends by the old ones. A renewal begins the count anew here. Should it fail, or the server
+// stop in between, the next look at the file does it (usage.Record.Follow), so its error is nobody's.
 func (s *Store) followUsage(u *User, before usage.Terms) {
 	if u.terms() == before {
 		return
@@ -154,35 +177,6 @@ func (s *Store) followUsage(u *User, before usage.Terms) {
 	r.Follow(before, now)
 	r.Follow(u.terms(), now)
 	_, _ = s.writeUsage([]*usage.Record{r})
-}
-
-// RestartUsage begins the count of the user anew, from now, for a renewal (users.renew, #114): what was used before counts no
-// more. An open session goes on from the last number counted, so the caller counts what OpenVPN says now first (Count), with an
-// answer it asked for before it took any lock. The caller has passed the check.
-func (s *Store) RestartUsage(id string) error {
-	unlock, err := lock(s.lockPath())
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	u, err := s.readUser(id)
-	if err != nil {
-		return err
-	}
-	free, err := s.lockUsage()
-	if err != nil {
-		return err
-	}
-	defer free()
-	r, err := usage.Read(s.UsageDir(), id)
-	if err != nil || r == nil {
-		return err
-	}
-	now := s.now()
-	r.Restart(now)
-	r.Follow(u.terms(), now)
-	_, errs := s.writeUsage([]*usage.Record{r})
-	return errors.Join(errs...)
 }
 
 // writeUsage writes the records, side by side, and syncs the folder once. It gives the error of each, nil when none was

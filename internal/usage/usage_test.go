@@ -233,6 +233,7 @@ func TestTheLastHoursAndDays(t *testing.T) {
 func largest() *Record {
 	r := New(user, 253402300799)
 	r.Resets, r.Before, r.Limited, r.Boot = r.Began, r.Began, true, boot
+	r.Renewal, r.Turns = user, 1<<31-1
 	full := func(n int) []uint64 { return slices.Repeat([]uint64{MaxBytes}, n) }
 	for i := range MaxProfiles {
 		id := fmt.Sprintf("%0128d", i)

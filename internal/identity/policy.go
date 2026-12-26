@@ -298,9 +298,9 @@ var built = map[string]bool{
 	"users.addon": true,
 	// G7 and G20: more days or volume for one user, what ends soon, and the file of a profile.
 	"users.add_days": true, "users.add_volume": true, "users.expiring": true, "profiles.download": true,
-	// G10: suspend and resume, and the group actions.
+	// G10: suspend and resume, the group actions, and the renewal.
 	"users.suspend": true, "users.resume": true, "groups.suspend": true, "groups.resume": true,
-	"groups.add_days": true, "groups.add_volume": true,
+	"groups.add_days": true, "groups.add_volume": true, "users.renew": true,
 	// G16 and G17: every setting, the changes of group 3 through plan, apply and confirm; the name lists and the jobs
 	// that refresh the lists.
 	"settings.plan": true, "settings.apply": true, "settings.confirm": true, "settings.pending": true, "cert.get": true,

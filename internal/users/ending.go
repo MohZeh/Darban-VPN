@@ -26,7 +26,7 @@ func (s *Store) Ending(req identity.Request, now int64, within int) ([]Ending, e
 // Filling is an active user who has used most of their volume, or all of it.
 type Filling struct {
 	ID, Name string
-	// Part is how much of the volume is used, in thousandths, at most 1000: all of it.
+	// Part is how much of the volume, with what a renewal carried over, is used, in thousandths, at most 1000: all of it.
 	Part int
 	// Resets is when the count starts again, 0 for never.
 	Resets int64
@@ -107,8 +107,9 @@ func (s *Store) filling(u *User) (Filling, error) {
 	if err != nil {
 		return Filling{}, err
 	}
-	// Both are up to 2^60, so the product takes more than 64 bits.
-	hi, lo := bits.Mul64(min(r.Used(), u.Volume), 1000)
-	part, _ := bits.Div64(hi, lo, u.Volume)
+	// Both are up to 2^61, so the product takes more than 64 bits.
+	ceiling := u.ceiling(r)
+	hi, lo := bits.Mul64(min(r.Used(), ceiling), 1000)
+	part, _ := bits.Div64(hi, lo, ceiling)
 	return Filling{ID: u.ID, Name: u.Name, Part: int(part), Resets: r.Resets}, nil
 }

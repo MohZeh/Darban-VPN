@@ -82,13 +82,12 @@ until someone decides, and a test lists every verb with its mark.
 | `whole` | Only the reach `all`. | `status`, `jobs.*`, `settings.*`, `cert.get`, `dns.*`, `geo.refresh`, `plans.create`, `plans.update`, `plans.remove`, `audit.*`, `backup.now`, `backup.list`, `update.*`, `crl.fix`, `usage.server`, `overview.*` |
 | none | Never. | `auth.*`, `account.*`, `persons.*`, `programs.*`, `groups.*`, `users.assign`, `backup.set_key`, `backup.download`, `backup.download_part`, `restore.*` |
 
-`users.renew` has its mark but is not built, so it is refused as `not_available`.
-
 With the reach `own`:
 
 - A user belongs to the service that made it, or that the owner gave it to, with its profiles, links, connections, events and
   usage.
 - Any other object is `not_found`, as one that does not exist, and no list shows it (H5).
+- A service renews its own users (`users.renew`). One that does not count for `max_users`, because the days are over, is renewed only within it.
 - A user a person or root made is the server's own, and so is one whose program was removed. No service with the reach `own`
   finds it, also a later one with the same name.
 
@@ -140,7 +139,7 @@ removed and their days have not ended, suspended or not.
 A program asks for a user, and the connection is lost before the answer. It cannot know whether the user was made. With a
 `reference`, a text of its own, it just asks again: a day or a month later, the core makes no second user.
 
-`users.create`, `users.add_days`, `users.add_volume` and `users.addon` take one: 1 to 64 letters, digits and `. _ : -`, and
+`users.create`, `users.add_days`, `users.add_volume`, `users.addon` and `users.renew` take one: 1 to 64 letters, digits and `. _ : -`, and
 nothing that looks like a program's key.
 
 | Asked again with the same reference | Answer |

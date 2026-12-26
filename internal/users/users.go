@@ -108,7 +108,8 @@ type User struct {
 	Status  string `json:"status"`
 	Version uint64 `json:"version"`
 	Created int64  `json:"created"`
-	// Plan is the base plan the user was made from, if any: it gave the defaults below, which may differ from it now.
+	// Plan is the base plan the user was made from, or last renewed from, if any: it gave the defaults below, which may
+	// differ from it now.
 	Plan string `json:"plan,omitempty"`
 	// Volume is the bytes the user may move, download and upload together; 0 is no limit.
 	Volume uint64 `json:"volume"`
@@ -122,6 +123,8 @@ type User struct {
 	Profiles []Profile `json:"profiles"`
 	// References are the last requests that named a reference and changed the user, the oldest first (reference.go).
 	References []Reference `json:"references,omitempty"`
+	// Renewal is the last renewal, nil for a user who was never renewed (renew.go).
+	Renewal *Renewal `json:"renewal,omitempty"`
 }
 
 // Profile is one certificate of a user. Its ID is the common name of the certificate (G5): there is no other.
@@ -220,6 +223,11 @@ func (u *User) Validate() error {
 			return fmt.Errorf("profile %d: another profile of the user has the name", i+1)
 		}
 		names[strings.ToLower(p.Name)] = true
+	}
+	if u.Renewal != nil {
+		if err := u.Renewal.valid(); err != nil {
+			return err
+		}
 	}
 	return validReferences(u.References)
 }

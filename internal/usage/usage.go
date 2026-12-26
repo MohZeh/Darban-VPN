@@ -55,6 +55,10 @@ type Record struct {
 	// Before is when the period before this one began, 0 when it is not kept. It comes back when the clock turns out to
 	// have been ahead.
 	Before int64 `json:"before,omitempty"`
+	// Renewal is the ID of the last renewal of the user that this count began anew for, "" for none (Terms.Renewal). Turns is
+	// how many periods have passed since then: what a renewal carried over counts in the first one only.
+	Renewal string `json:"renewal,omitempty"`
+	Turns   int    `json:"turns,omitempty"`
 	// Boot is the boot of every session of the file.
 	Boot string `json:"boot,omitempty"`
 	// Hour and Day are the first hour and the first day of the lists of the profiles, counted from the epoch.
@@ -109,6 +113,8 @@ func (r *Record) Validate() error {
 		return errors.New("the user is not an ID")
 	case r.Began < 1 || r.Resets < 0 || r.Before < 0 || r.Hour < 0 || r.Day < 0:
 		return errors.New("a time is out of range")
+	case r.Renewal != "" && !userID.MatchString(r.Renewal) || r.Turns < 0:
+		return errors.New("the renewal is not an ID, or its periods are out of range")
 	case r.Boot != "" && !bootID.MatchString(r.Boot):
 		return errors.New("the boot is not an ID")
 	case r.Profiles == nil || len(r.Profiles) > MaxProfiles:
@@ -231,6 +237,11 @@ type Terms struct {
 	Limited bool
 	// Every is how many seconds a period lasts, counted from From; 0 is for ever.
 	Every, From int64
+	// Renewal is the ID of the user's last renewal, "" for none. It is random, and only compared for being the same: the
+	// user's file and this one may come from two moments, as in a backup, and a number could then be the same by chance.
+	Renewal string
+	// Waiting is a user whose days wait for the first connection. A period that ends meanwhile is not one of theirs.
+	Waiting bool
 }
 
 // next is the first reset after now, 0 for never.
@@ -246,21 +257,33 @@ func (t Terms) next(now int64) int64 {
 
 // Restart begins the count anew at now: what was used before counts no more, and is not kept for a clock that turns out to
 // have been ahead. The sessions stay, so an open one goes on from its last number, and so does the history. It is a first
-// limit, and a renewal.
+// limit, and a renewal. Follow asks for it.
 func (r *Record) Restart(now int64) {
 	for i := range r.Profiles {
 		r.Profiles[i].Used, r.Profiles[i].Before = 0, 0
 	}
-	r.Began, r.Before = max(now, 1), 0
+	r.Began, r.Before, r.Resets = max(now, 1), 0, 0
 }
 
 // Follow makes the period of r what the terms say at now. It may be asked at any time and as often as one likes, and gives
-// the same: the record on the disk may be older than the terms, so whoever reads one asks this first.
+// the same: the record on the disk may be older than the terms, so whoever reads one, or counts, asks this first.
 func (r *Record) Follow(t Terms, now int64) {
 	if t.Limited && !r.Limited {
 		r.Restart(now)
 	}
 	r.Limited = t.Limited
+	if t.Renewal != r.Renewal {
+		// Of a user who was never renewed the count goes on, whatever renewal the file knew.
+		if t.Renewal != "" {
+			r.Restart(now)
+			r.Turns = 0
+			if t.Every > 0 && !t.Waiting {
+				// Seen late, or in a file that was lost: the first period may be over.
+				r.Turns = int(max(now-t.From, 0) / t.Every)
+			}
+		}
+		r.Renewal = t.Renewal
+	}
 	switch {
 	case r.Before > 0 && now < r.Began:
 		// The clock was ahead when this period began: the one before it goes on, with what was counted since.
@@ -268,13 +291,17 @@ func (r *Record) Follow(t Terms, now int64) {
 			p := &r.Profiles[i]
 			p.Used, p.Before = sum(p.Before, p.Used), 0
 		}
-		r.Began, r.Before = r.Before, 0
+		r.Began, r.Before, r.Turns = r.Before, 0, max(r.Turns-1, 0)
 	case t.Every > 0 && r.Resets > 0 && now >= r.Resets:
 		for i := range r.Profiles {
 			p := &r.Profiles[i]
 			p.Before, p.Used = p.Used, 0
 		}
 		r.Before, r.Began = r.Began, max(r.Resets, min(t.next(now)-t.Every, now))
+		// The end of a period of these terms, and not one left from while the days waited.
+		if !t.Waiting && r.Resets > t.From && (r.Resets-t.From)%t.Every == 0 {
+			r.Turns++
+		}
 	}
 	r.Resets = t.next(now)
 }

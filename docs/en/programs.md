@@ -238,6 +238,25 @@ Two verbs give the history for a chart. They read only, with the scope `read`.
 - The days go on when the volume starts again, so their sum may be more than `used`. A removed profile stays in the days it was used.
 - The history begins at the update to the version that counts.
 
+### Renew a user
+
+When a customer pays again, `users.renew` gives the same user new days and a new volume, and starts the count of the volume again. The profiles stay, so the customer needs no new file, and connects at once also after the days ended.
+
+```json
+{
+  "verb": "users.renew",
+  "request_id": "0b5c1f7a",
+  "program": {"key": "drbp_..."},
+  "params": {"user": "USER_ID", "plan": "PLAN_ID", "remaining": "add", "reference": "order-1002"}
+}
+```
+
+- Give a base plan in `plan`, or both `volume` (bytes) and `duration` (days), with 0 for no limit. A value given beside a plan wins over the plan's.
+- `remaining` says what becomes of the days and the volume that are left: `fresh`, they are lost, or `add`, they are added. Without it the owner's setting holds. A user whose days are over has nothing left.
+- The answer is the user. `renewal` says which way was used and what was carried over, and `carried` how many of those bytes count now. With a volume that starts again every 30 days they count in the first 30 days only.
+- A user whose days are over takes a place of the cap again, so the answer may be `user_limit_reached`.
+- The server knows no price: ask for the renewal after the customer paid, with the order in `reference`.
+
 ### `request_id` and `reference`
 
 Networks break. The program cannot always know if a request arrived. Two things make a retry safe:
@@ -247,10 +266,11 @@ Networks break. The program cannot always know if a request arrived. Two things 
   hours. Use a new one for each new request.
 - **`reference`** is your ID of the thing you sell, such as an order number, on `users.create`. A second `users.create`
   with the same `reference` answers with the user the first one made, even days later and with another `request_id`. So a
-  customer who pays once gets one user, whatever happens in between.
+  customer who pays once gets one user, whatever happens in between. `users.renew`, `users.add_days`, `users.add_volume`
+  and `users.addon` take one too: one order renews a user once.
 
-Send a `request_id` with every request that changes something, and a `reference` with every `users.create` that comes from
-an order.
+Send a `request_id` with every request that changes something, and a `reference` with every `users.create` and
+`users.renew` that comes from an order.
 
 ### A full example
 

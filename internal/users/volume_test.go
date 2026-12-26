@@ -193,15 +193,10 @@ func TestTheVolumeStartsAgain(t *testing.T) {
 	m.used(t, "and it is counted on", 1701)
 
 	// A renewal, with the session open.
-	if err := m.store.RestartUsage(m.user); err != nil {
-		t.Fatal(err)
-	}
+	m.renew(t, value(1000, 0))
 	m.used(t, "renewed", 0)
 	m.count(t, m.now(m.one, 1711))
 	m.used(t, "after the renewal", 10)
-	if err := m.store.RestartUsage(strings.Repeat("f", 32)); err == nil {
-		t.Error("nobody is renewed")
-	}
 }
 
 // What a crash, a lost event or a restart of OpenVPN leaves: the last sample.

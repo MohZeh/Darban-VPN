@@ -77,7 +77,9 @@ type ProfileBytes struct {
 type History struct {
 	Used  uint64
 	Began int64
-	Days  []Day
+	// Carried is what a renewal carried over that counts beside the volume now (User.carried).
+	Carried uint64
+	Days    []Day
 }
 
 // UserHistory is the usage of u, with the last n days, at most usage.Days, the oldest first and the running one last. A
@@ -88,7 +90,7 @@ func (s *Store) UserHistory(u *User, n int) (History, error) {
 		return History{}, err
 	}
 	now := s.now()
-	h := History{Used: r.Used(), Days: make([]Day, n)}
+	h := History{Used: r.Used(), Carried: u.carried(r), Days: make([]Day, n)}
 	if len(r.Profiles) > 0 {
 		h.Began = r.Began
 	}

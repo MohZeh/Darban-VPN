@@ -350,6 +350,7 @@ func TestAFullUserFits(t *testing.T) {
 		p.ID, p.Name = fmt.Sprintf("%s%05d", strings.Repeat("x", 59), i), fmt.Sprintf("%s%05d", wide, i)
 		file.Profiles = append(file.Profiles, p)
 	}
+	file.Renewal = &Renewal{ID: strings.Repeat("a", 32), Time: 253402300799, Remaining: RemainingFresh, Days: MaxDays, Volume: MaxVolume}
 	for i := range MaxReferences {
 		file.References = append(file.References, Reference{Reference: fmt.Sprintf("%s%05d", strings.Repeat("r", 59), i),
 			Verb: verbAddVolume, Program: theirsID, Digest: strings.Repeat("f", 64), Time: 1800000000})

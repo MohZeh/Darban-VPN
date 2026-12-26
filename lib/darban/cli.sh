@@ -26,6 +26,8 @@ Usage: darban user create NAME [--plan ID] [--volume BYTES] [--days N] [--reset 
        darban user set-volume USER BYTES [--if-version N] [--caller CALLER]
        darban user set-reset USER never|30d [--if-version N] [--caller CALLER]
        darban user addon USER PLAN [--reference TEXT] [--caller CALLER]
+       darban user renew USER [--plan ID] [--volume BYTES] [--days N] [--reset never|30d] [--start first|created]
+                              [--remaining fresh|add] [--reference TEXT] [--if-version N] [--caller CALLER]
        darban user suspend USER
        darban user resume USER
        darban batch suspend USER...
@@ -68,6 +70,10 @@ minutes, and nothing is revoked; more days, or a later start, let the same profi
 The volume of a user is what all their profiles download and upload together, as OpenVPN counts it. set-volume 0 is no volume
 limit, and the first limit counts from then on. When the volume is used up, the user is refused as one whose days ended, within five
 minutes. With set-reset 30d the count starts again every 30 days from the user's start, and the same profiles connect again.
+"user renew" gives new days and a new volume, and the count of the volume starts again: from a base plan as it is now, or with
+both --volume and --days, which also win over a plan's. --start created counts the days from now. --remaining says what becomes
+of the days and the volume that are left: fresh, they are lost, or add, they are added, the volume for the first period only;
+without it the server's setting renew_remaining holds. A user whose days are over has nothing left. No profile is made or revoked.
 A group is 1 to 50 users, each by ID and once, under one lock; each user has a result of its own, and the exit status is 3 when
 any of them is not done.
 KEY is the public key the next backups are locked with, as age-keygen prints it: age1 and 58 more characters. The private
@@ -116,7 +122,7 @@ cli_parse() {
     # cli_parse <user|profile|batch|backup|crl|update|programs|expiring> [argument]...: reads the command line into CLI_COMMAND (words, as
     # the JSON says it),
     # CLI_REF, CLI_NAME, CLI_NUMBER, CLI_USER_REF, CLI_PLAN, CLI_VOLUME, CLI_DAYS, CLI_RESET, CLI_START, CLI_PROTOCOL,
-    # CLI_PROFILE_NAME, CLI_CALLER, CLI_REFERENCE, CLI_DIGEST, CLI_ADDON, CLI_FINGERPRINT, CLI_JSON and CLI_YES. Before anything is read or changed: says what is wrong, with the usage, and returns 2.
+    # CLI_PROFILE_NAME, CLI_CALLER, CLI_REFERENCE, CLI_DIGEST, CLI_ADDON, CLI_REMAINING, CLI_FINGERPRINT, CLI_JSON and CLI_YES. Before anything is read or changed: says what is wrong, with the usage, and returns 2.
     local group=$1 verb='' arg value
     local -a words=()
     shift
@@ -124,7 +130,7 @@ cli_parse() {
     CLI_JSON=0 CLI_YES=0 CLI_PLAN='' CLI_VOLUME='' CLI_DAYS='' CLI_RESET='' CLI_START='' CLI_PROTOCOL=auto CLI_USER_REF=''
     CLI_LIFETIME='' CLI_PROFILE_NAME='' CLI_CALLER='' CLI_REFERENCE='' CLI_DIGEST='' CLI_ADDON='' CLI_FINGERPRINT=''
     CLI_REF='' CLI_NAME='' CLI_NUMBER='' CLI_GIVEN='' CLI_COMMAND=$group CLI_IDS=()
-    CLI_KIND='' CLI_SCOPES='' CLI_REACH='' CLI_MAX_USERS='' CLI_IF_VERSION=''
+    CLI_KIND='' CLI_SCOPES='' CLI_REACH='' CLI_MAX_USERS='' CLI_IF_VERSION='' CLI_REMAINING=''
     if [[ $group != expiring ]]; then
         verb=${1:-}
         if (( $# )); then shift; fi
@@ -136,7 +142,7 @@ cli_parse() {
         case $arg in
             --json) CLI_JSON=1 ;;
             --yes) CLI_YES=1 ;;
-            --plan|--volume|--days|--reset|--start|--protocol|--user|--lifetime|--profile-name|--caller|--reference|--digest|--ca-fingerprint|--kind|--scopes|--reach|--max-users|--if-version)
+            --plan|--volume|--days|--reset|--start|--protocol|--user|--lifetime|--profile-name|--caller|--reference|--digest|--ca-fingerprint|--kind|--scopes|--reach|--max-users|--if-version|--remaining)
                 if (( ! $# )); then cli_bad "$arg needs a value."; return 2; fi
                 value=$1
                 shift
@@ -160,6 +166,7 @@ cli_parse() {
                     --reach) CLI_REACH=$value ;;
                     --max-users) CLI_MAX_USERS=$value ;;
                     --if-version) CLI_IF_VERSION=$value ;;
+                    --remaining) CLI_REMAINING=$value ;;
                 esac ;;
             --) words+=("$@"); break ;;
             -*) cli_bad "Unknown option: $(safe_text "$arg")"; return 2 ;;
@@ -202,6 +209,12 @@ cli_parse() {
             (( ${#words[@]} == 2 )) || { cli_bad 'user addon takes the user and the add-on plan.'; return 2; }
             [[ ${words[1]} =~ ^[0-9a-f]{32}$ ]] || { cli_bad 'The add-on is a plan ID: 32 hexadecimal digits.'; return 2; }
             CLI_REF=${words[0]} CLI_ADDON=${words[1]} ;;
+        'user renew')
+            cli_allow plan volume days reset start remaining reference if-version caller || return 2
+            (( ${#words[@]} == 1 )) || { cli_bad 'user renew takes the user.'; return 2; }
+            if [[ -z $CLI_PLAN ]] && [[ -z $CLI_VOLUME || -z $CLI_DAYS ]]; then cli_bad 'user renew needs --plan, or both --volume and --days (0 for no limit).'; return 2; fi
+            if [[ "$CLI_GIVEN " == *' remaining '* && $CLI_REMAINING != fresh && $CLI_REMAINING != add ]]; then cli_bad '--remaining is fresh or add.'; return 2; fi
+            CLI_REF=${words[0]} ;;
         'user suspend'|'user resume')
             cli_allow || return 2
             (( ${#words[@]} == 1 )) || { cli_bad "$CLI_COMMAND takes the user."; return 2; }
@@ -500,6 +513,21 @@ cli_do_user_addon() {
     cli_find_user "$CLI_REF" || return
     ADDON_CALLER=$CLI_CALLER ADDON_REFERENCE=$CLI_REFERENCE
     act_user_addon "$CLI_USER_ID" "$CLI_ADDON"
+}
+cli_do_user_renew() {
+    local -a options=()
+    users_ready || true
+    cli_find_user "$CLI_REF" || return
+    if [[ -n $CLI_PLAN ]]; then options+=(--plan "$CLI_PLAN"); fi
+    if [[ -n $CLI_VOLUME ]]; then options+=(--bytes "$CLI_VOLUME"); fi
+    if [[ -n $CLI_DAYS ]]; then options+=(--days "$((10#$CLI_DAYS))"); fi
+    if [[ -n $CLI_RESET ]]; then options+=(--reset "$CLI_RESET"); fi
+    if [[ -n $CLI_START ]]; then options+=(--start "$CLI_START"); fi
+    if [[ -n $CLI_REMAINING ]]; then options+=(--remaining "$CLI_REMAINING"); fi
+    if [[ -n $CLI_REFERENCE ]]; then options+=(--reference "$CLI_REFERENCE"); fi
+    if [[ -n $CLI_IF_VERSION ]]; then options+=(--if-version "$CLI_IF_VERSION"); fi
+    if [[ -n $CLI_CALLER ]]; then options+=(--caller "$CLI_CALLER"); fi
+    act_user_renew "$CLI_USER_ID" "${options[@]}"
 }
 cli_do_profile_add() {
     local rc=0

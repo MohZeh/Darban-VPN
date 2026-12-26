@@ -43,6 +43,12 @@ client_index_lookup() {
 }
 client_index_status() { local row; row=$(client_index_lookup "$1"); printf '%s\n' "${row%%$'\t'*}"; }
 client_index_serial() { local row; row=$(client_index_lookup "$1"); [[ $row != *$'\t'* ]] || printf '%s\n' "${row#*$'\t'}"; }
+client_cert_ends() {
+    # client_cert_ends <profile>: the epoch at which its valid certificate ends. Fails when it has none.
+    local row
+    row=$(client_index_rows | DARBAN_TARGET=$1 awk -F '\t' '$1 == ENVIRON["DARBAN_TARGET"] && $2 == "V" {end = $3} END {print end}') || return 1
+    [[ -n $row ]] && darban_index_expiry_epoch "$row"
+}
 index_state_of_serial() {
     # State of one exact certificate, which a reissued name's status cannot tell: the first record with that serial.
     # Fails when the index cannot be read or does not have it.
@@ -648,6 +654,13 @@ act_users_change() {
                 line=$(sed -n 's/^limit\t//p' <<<"$out")
                 IFS=$'\t' read -r what value <<<"$line"
                 record limit "$user" "$what" "$value" ;;
+            renew)
+                while IFS=$'\t' read -r line what value; do
+                    if [[ $line == limit ]]; then record limit "$user" "$what" "$value"; fi
+                done <<<"$out"
+                # renewal USER TIME fresh|add DAYS BYTES NOW
+                IFS=$'\t' read -r _ _ what line value _ <<<"$(sed -n 's/^renewal\t//p' <<<"$out")"
+                record renewal "$user" "$what" "$line" "$value" ;;
         esac
         return 0
     fi
@@ -937,14 +950,16 @@ usage_count() {
 user_volume_say() {
     # user_volume_say <user> <the volume before>: after a change of the volume or of its reset: what is used and left, and when the
     # count starts again.
-    local out kind a b c d state='' status='' volume=0 used='' left='' resets=''
+    local out kind a b c d e state='' status='' volume=0 used='' left='' resets='' carried=0
     out=$(users_core get --id "$1" 2>/dev/null) || return 0
-    while IFS=$'\t' read -r kind _ a b c d _; do
+    while IFS=$'\t' read -r kind _ a b c d e _; do
         case $kind in
             user) status=$a volume=$c ;;
-            usage) used=$a left=$b state=$c resets=$d; break ;;
+            usage) used=$a left=$b state=$c resets=$d ;;
+            renewal) carried=$e ;;
         esac
     done <<<"$out"
+    volume=$((volume + carried))
     if [[ $volume == 0 ]]; then info 'This user has no volume limit. Their usage is counted all the same.'; return 0; fi
     if [[ $2 == 0 ]]; then info 'The user had no volume limit before, so the count starts now.'; fi
     case $state in
@@ -973,6 +988,81 @@ act_user_volume() {
         users_limits_act open_session "$user" || rc=$?
         if [[ -n $moved ]]; then watch_ask; fi
         user_volume_say "$user" "$volume"
+    fi
+    ca_unlock
+    return "$rc"
+}
+left_text() {
+    # left_text <days> <bytes>: "5 days and 10.0 GB", without the one that is 0.
+    local text=''
+    if [[ $1 != 0 ]]; then text=$(days_label "$1"); fi
+    if [[ $2 != 0 ]]; then text+="${text:+ and }$(human_bytes "$2")"; fi
+    printf '%s' "$text"
+}
+limits_text() {
+    # limits_text <days> <bytes> <reset>: "30 days, 50.0 GB every 30 days".
+    local text
+    if [[ $1 == 0 ]]; then text='no time limit'; else text=$(days_label "$1"); fi
+    if [[ $2 == 0 ]]; then text+=', no volume limit'; else text+=", $(human_bytes "$2")"; fi
+    if [[ $2 != 0 && $3 == 30d ]]; then text+=' every 30 days'; fi
+    printf '%s' "$text"
+}
+user_renew_say() {
+    # user_renew_say <user>: after a renewal: what the user has now, what was carried over, when the days end, and which
+    # certificates end before them.
+    local out kind a b c d e volume=0 reset=never days=0 way=fresh over=0 bytes=0 ends='' waits=0 id
+    local -a active=()
+    out=$(users_core get --id "$1" 2>/dev/null) || return 0
+    while IFS=$'\t' read -r kind id a b c d e _; do
+        case $kind in
+            user) volume=$c reset=$d days=$e ;;
+            time) if [[ $a == waiting ]]; then waits=1; else ends=$b; fi ;;
+            renewal) way=$b over=$c bytes=$d ;;
+            profile) if [[ $a == active ]]; then active+=("$id"); fi ;;
+        esac
+    done <<<"$out"
+    ok "Renewed: $(limits_text "$days" "$volume" "$reset"). The count of the volume starts now."
+    if [[ $over != 0 || $bytes != 0 ]]; then
+        info "Carried over from before: $(left_text "$over" "$bytes")."
+        if [[ $over != 0 ]]; then info 'The days are in the number above.'; fi
+        if [[ $bytes != 0 ]]; then info "The volume comes on top of it, $(if [[ $reset == 30d ]]; then printf 'in the first 30 days only'; else printf 'until it is used'; fi)."; fi
+    elif [[ $way == add ]]; then info 'Nothing was left to add.'
+    else info 'It started fresh: nothing was carried over.'; fi
+    user_time_say "$1"
+    if (( waits )); then ends=$(( $(date -u +%s) + days * 86400 )); fi
+    if [[ -z $ends ]]; then return 0; fi
+    for id in "${active[@]}"; do
+        a=$(client_cert_ends "$id") || continue
+        if [[ $a =~ ^[0-9]+$ ]] && (( a < ends )); then
+            warn "The certificate of $(safe_text "$(client_label "$id")") ends on $(date -u -d "@$a" +%Y-%m-%d), before the days of the user do. A renewal makes no new one: add a profile in time."
+        fi
+    done
+}
+act_user_renew() {
+    # act_user_renew <user> <option of darban-core users renew>...: new days and a new volume for a user (#114), with the count of the
+    # volume started again, and what it means for who may connect (users_limits_act), all under the CA lock. What the open sessions
+    # moved until now is counted first, so it stays in the period before. The user is written once, which is the whole renewal.
+    # With a reference that was used for it before nothing changes, but a step after it that was not done then is done now.
+    # Records: limit <user> volume|duration|ends <value>, renewal <user> <fresh|add> <days> <bytes>, open_session, partial. Status as
+    # act_user_days.
+    local user=$1 rc=0 moved before=''
+    shift
+    moved=$(usage_ask)
+    ca_lock || return 1
+    usage_count "$moved" || true
+    before=$(users_core get --id "$user" 2>/dev/null | awk -F '\t' '$1 == "user" {print $10}') || before=''
+    act_users_change renew --id "$user" --default-remaining "$(renew_remaining)" "$@" || rc=$?
+    if (( rc == 0 )); then
+        if [[ $CHANGED_VERSION != "$before" ]]; then
+            audit "user renewed: $user, $(users_core get --id "$user" 2>/dev/null | awk -F '\t' '
+                $1 == "user" {days = $7; bytes = $5}
+                $1 == "renewal" {printf "%s days and %s bytes (0 is no limit); what was left: %s, %s days and %s bytes carried over", days, bytes, $4, $5, $6}')"
+        else
+            info 'This reference was used for this renewal before: nothing is renewed again.'
+        fi
+        users_limits_act open_session "$user" || rc=$?
+        if [[ -n $moved ]]; then watch_ask; fi
+        user_renew_say "$user"
     fi
     ca_unlock
     return "$rc"

@@ -71,7 +71,8 @@ func usageUser(s *Service, c *Call) (Outcome, error) {
 	if err != nil {
 		return Outcome{Target: p.User}, err
 	}
-	out := v1.UserUsage{User: u.ID, Used: got.Used, Volume: u.Volume, Reset: u.Reset, PeriodStart: got.Began, Days: []v1.UsageDay{}}
+	out := v1.UserUsage{User: u.ID, Used: got.Used, Volume: u.Volume, Carried: got.Carried, Reset: u.Reset,
+		PeriodStart: got.Began, Days: []v1.UsageDay{}}
 	for _, d := range got.Days {
 		day := v1.UsageDay{Start: d.Start, Profiles: []v1.ProfileUsage{}}
 		for _, b := range d.Profiles {

@@ -109,18 +109,25 @@ type UserView struct {
 	Ends int64 `json:"ends,omitempty"`
 	// Used are the bytes that count now, nil when the file of the user's usage cannot be read. Left is what a volume limit
 	// leaves, nil without one, and UsedUp says that it is nothing. Resets is when the count starts again, 0 for never.
-	Used     *uint64   `json:"used"`
-	Left     *uint64   `json:"left,omitempty"`
-	UsedUp   bool      `json:"used_up,omitempty"`
-	Resets   int64     `json:"resets,omitempty"`
-	Program  string    `json:"program,omitempty"`
-	Profiles []Profile `json:"profiles"`
+	Used   *uint64 `json:"used"`
+	Left   *uint64 `json:"left,omitempty"`
+	UsedUp bool    `json:"used_up,omitempty"`
+	Resets int64   `json:"resets,omitempty"`
+	// Carried is what the last renewal carried over that counts beside Volume now, in the first period only; Left has it in
+	// it. Renewal is that renewal.
+	Carried  uint64       `json:"carried,omitempty"`
+	Renewal  *RenewalView `json:"renewal,omitempty"`
+	Program  string       `json:"program,omitempty"`
+	Profiles []Profile    `json:"profiles"`
 }
 
 func (u *User) view() UserView {
 	v := UserView{ID: u.ID, Name: u.Name, Status: u.Status, Version: u.Version,
 		Created: u.Created, Plan: u.Plan, Volume: u.Volume, Reset: u.Reset, Duration: u.Duration, Start: u.Start,
 		Started: u.Started, Ends: u.Ends(), Program: u.Program, Profiles: []Profile{}}
+	if r := u.Renewal; r != nil {
+		v.Renewal = &RenewalView{Time: r.Time, Remaining: r.Remaining, Days: r.Days, Volume: r.Volume}
+	}
 	for _, p := range u.Profiles {
 		if p.Status != ProfileRemoved {
 			v.Profiles = append(v.Profiles, p)
@@ -361,18 +368,27 @@ func (s *Store) newUser(d identity.Decision, name string, in NewUser, now int64)
 		if err != nil {
 			return nil, err
 		}
-		if plan.Kind != Base {
-			return nil, fmt.Errorf("%w: a user is made from a base plan, not an add-on", identity.ErrInvalid)
-		}
-		u.Plan, u.Volume, u.Duration, u.Reset = plan.ID, plan.Volume, plan.Duration, plan.Reset
-		if plan.Start == StartCreated {
-			u.Start, u.Started = StartAt, now
+		if err := plan.onto(u, now); err != nil {
+			return nil, err
 		}
 	}
 	if err := in.applyLimits(u, now); err != nil {
 		return nil, err
 	}
 	return u, nil
+}
+
+// onto gives u the values of the base plan p, with now for a start at the creation.
+func (p *Plan) onto(u *User, now int64) error {
+	if p.Kind != Base {
+		return fmt.Errorf("%w: a user is made or renewed from a base plan, not an add-on", identity.ErrInvalid)
+	}
+	u.Plan, u.Volume, u.Duration, u.Reset = p.ID, p.Volume, p.Duration, p.Reset
+	u.Start, u.Started = StartFirst, 0
+	if p.Start == StartCreated {
+		u.Start, u.Started = StartAt, now
+	}
+	return nil
 }
 
 // CheckCreate runs every check of Create, under the store's lock, and writes nothing: a caller that issues a
@@ -598,13 +614,19 @@ func (s *Store) Rename(req identity.Request, id, name string) (UserView, error) 
 }
 
 // SetVolume is the verb users.set_volume: the bytes the user may move, download and upload together; 0 is no limit.
-// For the owner and operators only, always. A first limit counts from now on; another one keeps the count (volume.go).
+// For the owner and operators only, always. A first limit counts from now on; another one keeps the count (volume.go). It is
+// the whole volume, so what a renewal carried over counts no more.
 func (s *Store) SetVolume(req identity.Request, id string, bytes uint64) (UserView, error) {
 	if bytes > MaxVolume {
 		return UserView{}, fmt.Errorf("%w: a volume is at most %d bytes", identity.ErrInvalid, uint64(MaxVolume))
 	}
 	return s.change(req, "users.set_volume", id, func(u *User) error {
 		u.Volume = bytes
+		if u.Renewal != nil && u.Renewal.Volume > 0 {
+			r := *u.Renewal
+			r.Volume = 0
+			u.Renewal = &r
+		}
 		return nil
 	})
 }

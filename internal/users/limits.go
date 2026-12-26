@@ -46,6 +46,12 @@ func (u *User) setDuration(days int) {
 		u.Started = 0
 	}
 	u.Duration = days
+	if u.Renewal != nil && u.Renewal.Days > 0 {
+		// None of these days is one a renewal carried over.
+		r := *u.Renewal
+		r.Days = 0
+		u.Renewal = &r
+	}
 }
 
 // Over is a user whose time is up, and their active profiles, sorted.
@@ -55,7 +61,8 @@ type Over struct {
 	Profiles []string
 }
 
-// Full is a user whose volume is used up, that volume, and their active profiles, sorted.
+// Full is a user whose volume is used up, that volume, with what a renewal carried over (User.ceiling), and their active
+// profiles, sorted.
 type Full struct {
 	ID       string
 	Volume   uint64
@@ -157,13 +164,13 @@ func (s *Store) Limits(r Refusals) (Limits, error) {
 	}
 	out.Denied = still
 	now := s.now()
-	full, unread, left := make([]bool, len(all)), make([]bool, len(all)), make([]uint64, len(all))
+	full, unread, left, ceiling := make([]bool, len(all)), make([]bool, len(all)), make([]uint64, len(all)), make([]uint64, len(all))
 	each(len(all), func(i int) {
 		if u := all[i]; u.Volume > 0 {
 			r, err := s.usage(u)
-			full[i], unread[i] = err == nil && r.Used() >= u.Volume, err != nil
-			if err == nil {
-				left[i] = u.Volume - min(r.Used(), u.Volume)
+			if unread[i] = err != nil; err == nil {
+				ceiling[i], left[i] = u.ceiling(r), u.left(r)
+				full[i] = left[i] == 0
 			}
 		}
 	})
@@ -203,7 +210,7 @@ func (s *Store) Limits(r Refusals) (Limits, error) {
 			out.Denied = append(out.Denied, active...)
 		}
 		if full[i] {
-			out.Full = append(out.Full, Full{ID: u.ID, Volume: u.Volume, Profiles: active})
+			out.Full = append(out.Full, Full{ID: u.ID, Volume: ceiling[i], Profiles: active})
 		}
 		if over {
 			out.Over = append(out.Over, Over{ID: u.ID, Ends: u.Ends(), Profiles: active})
@@ -317,9 +324,9 @@ type Seen struct {
 
 // moment is when c was made, as the clock of now says it. The age of a connection is taken from the clock since boot,
 // which nothing moves; the wall clock of the event is used when it agrees with that within two seconds, and otherwise,
-// when the clock jumped in between, it is now less that age. Never after now, and never before the user was made, as far
-// as the clock allows both.
-func (c Seen) moment(now, up, created int64) int64 {
+// when the clock jumped in between, it is now less that age. Never after now, and never before since, when the user was
+// made or last renewed, as far as the clock allows both.
+func (c Seen) moment(now, up, since int64) int64 {
 	at := now
 	if c.Up > 0 && c.Up <= up {
 		at = now - (up-c.Up)/100
@@ -327,7 +334,7 @@ func (c Seen) moment(now, up, created int64) int64 {
 			at = wall
 		}
 	}
-	return min(max(at, created), now)
+	return min(max(at, since), now)
 }
 
 // Started is a user whose days began, and when.
@@ -373,14 +380,18 @@ func (s *Store) Connected(up int64, seen []Seen, dir string) (out []Started, wat
 			continue
 		}
 		if dir != "" && c.Address != "" && u.watched(now) {
-			if r, err := s.usage(u); err == nil && r.Used() < u.Volume {
-				join = append(join, watch.User{ID: u.ID, Left: min(u.Volume-r.Used(), usage.MaxBytes), Addresses: []watch.Address{{Address: c.Address, At: up}}})
+			if r, err := s.usage(u); err == nil && u.left(r) > 0 {
+				join = append(join, watch.User{ID: u.ID, Left: min(u.left(r), usage.MaxBytes), Addresses: []watch.Address{{Address: c.Address, At: up}}})
 			}
 		}
 		if !u.waits() {
 			continue
 		}
-		u.Started = c.moment(now, up, u.Created)
+		since := u.Created
+		if u.Renewal != nil {
+			since = max(since, u.Renewal.Time)
+		}
+		u.Started = c.moment(now, up, since)
 		changed(u)
 		if err := s.writeUser(u); err != nil {
 			failed = append(failed, err)

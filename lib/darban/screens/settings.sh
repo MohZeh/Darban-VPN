@@ -25,6 +25,7 @@ draw_settings() {
     menu_group USERS
     menu_item 10 "$(printf '%-24s %s' 'Users ending soon' "$(days_label "$(user_ending_days)") before the end")"
     menu_item 11 "$(printf '%-24s %s' 'Users near their volume' "from $(user_volume_percent)% used")"
+    menu_item 12 "$(printf '%-24s %s' 'Renewal before the end' "$(renew_remaining_label "$(renew_remaining)")")"
     menu_item 0 'Back'
     hr
     printf ' %s* restarts OpenVPN: connected users drop for a few seconds.%s\n' "$C_DIM" "$C_RESET" || true
@@ -85,7 +86,7 @@ settings_menu() {
     while :; do
         if (( redraw )); then draw_settings || true; fi
         redraw=1
-        ask 'Choose [0-11, Enter = back]: ' || return 0
+        ask 'Choose [0-12, Enter = back]: ' || return 0
         case $REPLY in
             1) menu_action 'Change server address' scr_set_domain ;;
             2) menu_action 'OpenVPN protocol' scr_set_protocol ;;
@@ -98,8 +99,9 @@ settings_menu() {
             9) programs_menu ;;
             10) menu_action 'Users ending soon' scr_set_user_ending_days ;;
             11) menu_action 'Users near their volume' scr_set_user_volume_percent ;;
+            12) menu_action 'Renewal before the end' scr_set_renew_remaining ;;
             0|'') return 0 ;;
-            *) warn "Unknown option \"$REPLY\". Enter a number from 0 to 11."; redraw=0 ;;
+            *) warn "Unknown option \"$REPLY\". Enter a number from 0 to 12."; redraw=0 ;;
         esac
     done
 }

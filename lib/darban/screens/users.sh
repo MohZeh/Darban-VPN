@@ -78,10 +78,15 @@ scr_users() {
     done
 }
 users_limit_text() {
-    # users_limit_text <volume> <reset> <duration> <start> <started, 0 for not yet>: the limits of a user, as one line.
-    local volume=$1 reset=$2 duration=$3 start=$4 started=$5 text
+    # users_limit_text <volume> <reset> <duration> <start> <started, 0 for not yet> <carried over>: the limits of a user, as one
+    # line. What a renewal carried over is not in the volume, and counts in this period only.
+    local volume=$1 reset=$2 duration=$3 start=$4 started=$5 carried=${6:-0} text
     if [[ $volume == 0 ]]; then text='no volume limit'; else text="$(human_bytes "$volume")"; fi
     if [[ $volume != 0 && $reset == 30d ]]; then text+=' every 30 days'; fi
+    if [[ $carried != 0 ]]; then
+        text+=" + $(human_bytes "$carried") left from before"
+        if [[ $reset == 30d ]]; then text+=' (this period only)'; fi
+    fi
     if [[ $duration == 0 ]]; then text+=" $S_SEP no time limit"; else text+=" $S_SEP $duration days"; fi
     if [[ $duration != 0 && $started != 0 ]]; then
         text+=" from $(date -u -d "@$started" +%Y-%m-%d 2>/dev/null || printf '%s' "$started")"
@@ -100,20 +105,24 @@ user_left_text() {
 }
 scr_user() {
     # scr_user <ID>: one user, its profiles, and what can be done with them.
-    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time='' ca unlisted used='' bytes=0
+    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time='' ca unlisted used='' bytes=0 carried
+    local -a terms=()
     local -a profiles=() pnames=() pstates=()
     while :; do
         if ! data=$(users_core get --id "$user" 2>&1); then
             users_say_refusal "$data"
             return 1
         fi
-        profiles=() pnames=() pstates=() time='' used=''
+        profiles=() pnames=() pstates=() time='' used='' carried=0
         while IFS=$'\t' read -r kind id state plan volume reset duration start started version name; do
             if [[ $kind == user ]]; then
                 uname=$name days=$duration status=$state bytes=$volume
-                limits=$(users_limit_text "$volume" "$reset" "$duration" "$start" "$started")
+                terms=("$volume" "$reset" "$duration" "$start" "$started")
             elif [[ $kind == time ]]; then
                 time=$(user_time_text "$state" "$plan")
+            elif [[ $kind == renewal ]]; then
+                # renewal USER TIME fresh|add DAYS BYTES NOW
+                carried=$duration
             elif [[ $kind == usage ]]; then
                 # usage USER USED LEFT STATE RESETS
                 if [[ $volume == unread ]]; then used='not readable: sudo darban status says what to do'
@@ -124,6 +133,7 @@ scr_user() {
                 fi
             fi
         done <<<"$data"
+        limits=$(users_limit_text "${terms[@]}" "$carried")
         # A profile's line: profile ID STATUS CA_ID NAME.
         while IFS=$'\t' read -r kind id state _ name; do
             if [[ $kind == profile ]]; then profiles+=("$id") pstates+=("$state") pnames+=("$name"); fi
@@ -167,7 +177,8 @@ scr_user() {
             'Revoke a profile (permanent)' \
             'Remove a profile (revoke it and hide it)' \
             'Change the days (how long the user may connect)' \
-            'Change the volume (how much the user may download and upload)' || return 0
+            'Change the volume (how much the user may download and upload)' \
+            'Renew the user (new days and a new volume)' || return 0
         say
         rc=0
         case $CHOSEN in
@@ -182,6 +193,7 @@ scr_user() {
                scr_profile_remove "$user" "$PICKED_PROFILE" "$PICKED_STATE" || rc=$? ;;
             7) scr_user_days "$user" "$uname" "$days" || rc=$? ;;
             8) scr_user_volume "$user" "$uname" "$bytes" || rc=$? ;;
+            9) scr_user_renew "$user" "$uname" || rc=$? ;;
         esac
         if (( rc == ACT_NOT_FOUND )); then pause; return 0; fi
         pause
@@ -300,6 +312,98 @@ scr_user_volume() {
         return 0
     fi
     if (( rc == ACT_PARTIAL )); then warn 'The volume is changed, but not all of it is done: see above.'; fi
+    return "$rc"
+}
+renew_number() {
+    # renew_number <question> <most> <what Enter means>: sets REPLY to a whole number, or to the last argument. 1: cancelled.
+    while :; do
+        if ! ask "$1"; then cancelled; return 1; fi
+        if [[ -z $REPLY ]]; then REPLY=$3; RENEW_KEPT=1; return 0; fi
+        if [[ $REPLY =~ ^[0-9]{1,6}$ ]] && (( 10#$REPLY <= $2 )); then REPLY=$((10#$REPLY)); RENEW_KEPT=0; return 0; fi
+        warn "Enter a whole number from 0 to $2."
+    done
+}
+scr_user_renew() {
+    # scr_user_renew <user> <name>: new days and a new volume, from a base plan or as typed. Enter at each question takes the
+    # plan of the user, or what they have now, then the server's way for what is left (Settings, 12), then Yes. What a renewal
+    # carried over before is not offered again as days of the user, or they would grow each time.
+    local user=$1 uname=$2 data kind a b c d e name own=- volume=0 reset=never days=0 total=0 time='' ends=0 left_bytes=0 left_days=0
+    local now new_days=0 new_volume=0 new_reset way=fresh other lost add_days=0 add_bytes=0 text more=0 i RENEW_KEPT=0 rc=0
+    local -a ids=() pdays=() pvolumes=() presets=() labels=() options=()
+    data=$(users_core get --id "$user" 2>&1) || { users_say_refusal "$data"; return "$(users_refusal_rc "$data")"; }
+    while IFS=$'\t' read -r kind _ a b c d e _; do
+        case $kind in
+            user) own=$b volume=$c reset=$d days=$e total=$e ;;
+            time) time=$a ends=$b ;;
+            usage) if [[ $b =~ ^[0-9]+$ ]]; then left_bytes=$b; fi ;;
+            renewal) days=$((days - c)); if (( days < 1 )); then days=$total; fi ;;
+        esac
+    done <<<"$data"
+    info "$(safe_text "$uname") gets new days and a new volume, and the count of the volume starts again. The profiles stay as"
+    info 'they are: the same files connect.'
+    say
+    # The plan of the user first, or else what they have now, so Enter is the same again.
+    while IFS=$'\t' read -r _ a b c d e _ _ name; do
+        if [[ $b != base ]]; then continue; fi
+        if [[ $a == "$own" ]]; then
+            ids=("$a" "${ids[@]}") pvolumes=("$c" "${pvolumes[@]}") pdays=("$d" "${pdays[@]}") presets=("$e" "${presets[@]}")
+            labels=("$name" "${labels[@]}")
+        else ids+=("$a") pvolumes+=("$c") pdays+=("$d") presets+=("$e") labels+=("$name"); fi
+    done < <(users_core plan-list 2>/dev/null)
+    if (( ${#ids[@]} == 0 )) || [[ ${ids[0]} != "$own" ]]; then
+        ids=(- "${ids[@]}") pvolumes=("$volume" "${pvolumes[@]}") pdays=("$days" "${pdays[@]}") presets=("$reset" "${presets[@]}")
+        labels=('The same as now' "${labels[@]}")
+    fi
+    for i in "${!ids[@]}"; do
+        if (( i == 8 )); then more=$(( ${#ids[@]} - 8 )); break; fi
+        options+=("$(safe_text "${labels[i]}") ($(limits_text "${pdays[i]}" "${pvolumes[i]}" "${presets[i]}"))")
+    done
+    options+=('Other days or another volume')
+    if (( more )); then info "$more more plan(s) are not listed. With the ID of one: sudo darban user renew $user --plan ID"; fi
+    choose_one 'Renew with what?' "${options[@]}" || { cancelled; return 0; }
+    say
+    if (( CHOSEN == ${#options[@]} )); then
+        text='no time limit'; if (( days )); then text=$(days_label "$days"); fi
+        renew_number "Days, 0 for no time limit (Enter = $text): " 36500 "$days" || return 0
+        new_days=$REPLY
+        text='no volume limit'; if [[ $volume != 0 ]]; then text=$(human_bytes "$volume"); fi
+        renew_number "Volume in GB, 0 for no volume limit (Enter = $text): " 999999 "$volume" || return 0
+        if (( RENEW_KEPT )); then new_volume=$REPLY; else new_volume=$((REPLY * 1000000000)); fi
+        new_reset=$reset
+        options=(--days "$new_days" --bytes "$new_volume")
+        say
+    else
+        i=$((CHOSEN - 1))
+        new_days=${pdays[i]} new_volume=${pvolumes[i]} new_reset=${presets[i]}
+        if [[ ${ids[i]} == - ]]; then options=(--days "$new_days" --bytes "$new_volume"); else options=(--plan "${ids[i]}"); fi
+    fi
+    # What is left and could be added, as darban-core works it out when it renews.
+    now=$(date -u +%s)
+    if [[ $time != ended ]]; then
+        if (( new_days )); then
+            case $time in
+                waiting) left_days=$total ;;
+                running) left_days=$(( (ends - now + 86399) / 86400 )); if (( left_days > total )); then left_days=$total; fi ;;
+            esac
+        fi
+        if [[ $new_volume == 0 ]]; then left_bytes=0; fi
+    else left_bytes=0; fi
+    if (( left_days > 0 || left_bytes > 0 )); then
+        way=$(renew_remaining)
+        lost='Start fresh: what is left is lost'
+        other='Add what is left to the new days and volume'
+        if [[ $way == add ]]; then name=$lost lost=$other other=$name; fi
+        choose_one "Left now: $(left_text "$left_days" "$left_bytes"). What becomes of it?" "$lost" "$other" || { cancelled; return 0; }
+        if (( CHOSEN == 2 )); then if [[ $way == add ]]; then way=fresh; else way=add; fi; fi
+        if [[ $way == add ]]; then add_days=$left_days add_bytes=$left_bytes; fi
+        options+=(--remaining "$way")
+        say
+    fi
+    kv New "$(limits_text "$((new_days + add_days))" "$new_volume" "$new_reset")$(if (( add_bytes )); then printf ' + %s left from before' "$(human_bytes "$add_bytes")"; if [[ $new_reset == 30d ]]; then printf ' (first 30 days only)'; fi; fi)"
+    if [[ $way == fresh ]] && (( left_days > 0 || left_bytes > 0 )); then info "Lost: $(left_text "$left_days" "$left_bytes")."; fi
+    confirm_choice "Renew $(safe_text "$uname") now?" 'No, change nothing' 'Yes, renew' normal '' 2 || { cancelled; return 0; }
+    act_user_renew "$user" "${options[@]}" || rc=$?
+    if (( rc == ACT_PARTIAL )); then warn 'The user is renewed, but not all of it is done: see above.'; fi
     return "$rc"
 }
 scr_profile_rename() {
