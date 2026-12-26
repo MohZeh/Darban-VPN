@@ -36,7 +36,7 @@ var targets = []*target{
 		// What CheckCRL compares with the database: a serial lost here is a revoked client nobody misses.
 		"certs.go": {"CRLSerials"},
 		// What the published CRL revokes and a new one no longer does, and what a CRL revokes and the database does not.
-		"compare.go": {"Dropped", "Unknown", "bySerial", "ended"},
+		"compare.go": {"Dropped", "Unknown", "serialsOn", "bySerial", "ended"},
 	}},
 }
 

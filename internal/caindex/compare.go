@@ -59,13 +59,13 @@ func Dropped(w *records.Writer, idx *Index, o Options) error {
 // certificate has expired: the database is then older than the CRL, as one put back from an old copy. A CRL that cannot
 // be read is an error, worded as the manager words it.
 func Unknown(w *records.Writer, idx *Index, o Options) error {
-	listed, err := certcheck.Serials(o.CRL)
+	serials, err := serialsOn(o.CRL)
 	if err != nil {
-		return indexError("Could not read the serials of the CRL.")
+		return err
 	}
 	rows := idx.bySerial()
 	w.Write("compared", "signed")
-	for _, serial := range listed {
+	for _, serial := range serials {
 		if rows[serial].State == "R" {
 			continue
 		}
@@ -75,6 +75,18 @@ func Unknown(w *records.Writer, idx *Index, o Options) error {
 		w.Write("unknown", serial)
 	}
 	return nil
+}
+
+// serialsOn are the serials a CRL revokes. What is wrong with one that cannot be read is worded as the manager words it.
+func serialsOn(path string) ([]string, error) {
+	serials, err := CRLSerials(path)
+	if err == ErrCRLSerial {
+		return nil, indexError("Malformed serial in CRL.")
+	}
+	if err != nil {
+		return nil, indexError("Could not read the serials of the CRL.")
+	}
+	return serials, nil
 }
 
 // bySerial are the records of the database by serial. One it does not have is the zero Row: not revoked, and not ended.

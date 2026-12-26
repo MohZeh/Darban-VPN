@@ -368,12 +368,9 @@ func CheckCRL(idx *Index, o Options) error {
 	if _, known := state[server]; !known {
 		return indexError("CA database does not contain the server certificate (serial %s): it is empty, restored from an old backup, or from another CA.", server)
 	}
-	serials, err := CRLSerials(o.CRL)
-	if err == ErrCRLSerial {
-		return indexError("Malformed serial in CRL.")
-	}
+	serials, err := serialsOn(o.CRL)
 	if err != nil {
-		return indexError("Could not read the serials of the CRL.")
+		return err
 	}
 	included := map[string]bool{}
 	for _, serial := range serials {

@@ -98,12 +98,14 @@ func TestUnknown(t *testing.T) {
 	check("the known and the ended first", "compared signed; unknown 11; unknown 15", 0x12, 0x11, 0x14, 0x15)
 
 	p.write("garbage.pem", "garbage\n")
-	for what, crl := range map[string]string{
-		"missing": filepath.Join(p.dir, "none.pem"), "garbage": filepath.Join(p.dir, "garbage.pem"), "with a malformed serial": p.crl(-5),
+	for crl, want := range map[string]string{
+		filepath.Join(p.dir, "none.pem"):    "Could not read the serials of the CRL.",
+		filepath.Join(p.dir, "garbage.pem"): "Could not read the serials of the CRL.",
+		p.crl(0x12, -5):                     "Malformed serial in CRL.",
 	} {
 		got, err := compared(t, func(w *records.Writer) error { return Unknown(w, idx, Options{Now: now, CRL: crl}) })
-		if err == nil || err.Error() != "Could not read the serials of the CRL." || got != "" {
-			t.Errorf("a CRL that is %s: got %q, %v", what, got, err)
+		if err == nil || err.Error() != want || got != "" {
+			t.Errorf("%s: got %q, %v, want %q", crl, got, err, want)
 		}
 	}
 }
