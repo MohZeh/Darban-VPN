@@ -150,7 +150,7 @@ wait_queue_empty() {
 write_events() {
     # write_events <first client number>: one connection of each of $CONNECTED clients, written by the real
     # script as OpenVPN's user, as OpenVPN runs it when each client connects.
-    runuser -u nobody -- env -i PATH=/usr/bin:/bin SCRIPT="$EVENT_SCRIPT" LIST="$SHARED/connections" FIRST="$1" COUNT="$CONNECTED" bash -c '
+    runuser -u darban-openvpn -- env -i PATH=/usr/bin:/bin SCRIPT="$EVENT_SCRIPT" LIST="$SHARED/connections" FIRST="$1" COUNT="$CONNECTED" bash -c '
         file=$(mktemp)
         n=0
         while read -r name serial; do
@@ -706,7 +706,7 @@ if want crl; then
 
     # One run of the client-connect script, as OpenVPN runs it, as its own user, timed inside that user's shell
     # so starting runuser does not count: the first run, and the average of 100 more.
-    runuser -u nobody -- env -i PATH=/usr/bin:/bin SCRIPT="$EVENT_SCRIPT" LIST="$SHARED/connections" bash -c '
+    runuser -u darban-openvpn -- env -i PATH=/usr/bin:/bin SCRIPT="$EVENT_SCRIPT" LIST="$SHARED/connections" bash -c '
         read -r name serial <"$LIST"
         file=$(mktemp)
         run() { script_type=client-connect common_name=$name trusted_ip=198.51.100.7 tls_serial_hex_0=$serial IV_VER=2.6.12 IV_PLAT=linux "$SCRIPT" "$file"; }

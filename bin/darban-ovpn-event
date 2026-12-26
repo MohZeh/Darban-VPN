@@ -1,5 +1,5 @@
 #!/bin/bash
-# Darban OVPN connection events. OpenVPN runs this as the user server.conf names, nobody, when a client connects
+# Darban OVPN connection events. OpenVPN runs this as the user server.conf names when a client connects
 # (client-connect) and when the server ends a session (client-disconnect). It writes one line into a queue in a
 # tmpfs of its own, and a root job, "darban events", reads it there.
 #

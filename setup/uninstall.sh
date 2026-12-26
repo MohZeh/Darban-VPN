@@ -89,6 +89,16 @@ rm -rf -- "$LINKS" "$LINK_URLS"
 if declare -F darban_link_account_remove >/dev/null; then
     darban_link_account_remove || echo 'WARNING: the account or the group darban-link could not be removed. See: getent passwd darban-link; getent group darban-link' >&2
 fi
+# The user OpenVPN runs as stays while server.conf names it, or OpenVPN still runs as it: OpenVPN would not start without
+# it. remove-server.sh has stopped OpenVPN and removed server.conf before this.
+openvpn_user_kept=0
+if declare -F darban_openvpn_account_remove >/dev/null && darban_openvpn_account_ours; then
+    if darban_openvpn_account_named || { [[ ${2:-} != --everything ]] && pgrep -u "$DARBAN_OPENVPN_NAME" >/dev/null 2>&1; }; then
+        openvpn_user_kept=1
+    elif ! darban_openvpn_account_remove; then
+        echo 'WARNING: the account or the group darban-openvpn could not be removed. See: getent passwd darban-openvpn; getent group darban-openvpn' >&2
+    fi
+fi
 systemctl daemon-reload >/dev/null 2>&1 || true
 # The folders of a restore, a drill or a backup that stopped hold a CA key in the clear, and only this tool would delete
 # them later. An unfinished restore still needs its own, for a new install to finish it.
@@ -111,6 +121,9 @@ if [[ -e $CONFIG_DIR/nat.nft ]]; then
 else
     printf '\nKept, for a new install of the tool:\n'
     printf '  %s   (the settings)\n' "$CONFIG_DIR"
+fi
+if (( openvpn_user_kept )); then
+    printf '\nKept, and OpenVPN does not start without it:\n  %s   (the system user OpenVPN runs as)\n' "$DARBAN_OPENVPN_NAME"
 fi
 if [[ -d $STATE_DIR ]]; then
     printf '\nKept, so a new install of the tool finds them again. Delete it only if you will not install the tool again:\n'

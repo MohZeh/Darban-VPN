@@ -184,6 +184,7 @@ cat > "$E/bin/useradd" <<STUB
 echo "useradd \$*" >> "\$STUB_LOG"
 [[ -z \${FAKE_USERADD_FAILS:-} ]] || exit 1
 home=''; comment=''; shell=''; name=\${*: -1}
+if [[ " \$* " == *' --user-group '* ]]; then grep -q "^\$name:" "$E/group" && exit 9; echo "\$name:x:990:" >> "$E/group"; fi
 while (( \$# )); do case \$1 in --home-dir) home=\$2; shift 2 ;; --comment) comment=\$2; shift 2 ;; --shell) shell=\$2; shift 2 ;; --gid) shift 2 ;; *) shift ;; esac; done
 echo "\$name:x:991:990:\$comment:\$home:\$shell" >> "$E/passwd"
 STUB
@@ -198,13 +199,13 @@ grep -q "^\$name:" "$E/passwd" || exit 6
 sed -i "/^\$name:/d" "$E/passwd" "$E/group"
 STUB
 printf '#!/usr/bin/env bash\necho "usermod $*" >> "$STUB_LOG"\nexit 0\n' > "$E/bin/usermod"
-# pkill and pgrep: only the accounts darban-api and darban-link are stand-ins; every other call, as the tests that kill a process of
+# pkill and pgrep: only the accounts of the tool are stand-ins; every other call, as the tests that kill a process of
 # their own make, goes to the real one.
 for tool in pkill pgrep; do
     real=/usr/bin/$tool; [[ -x $real ]] || real=/bin/$tool
     # shellcheck disable=SC2016 # the text of the stub, expanded when it runs
     if [[ $tool == pkill ]]; then fake='echo "pkill $*" >> "$STUB_LOG"; exit 1'; else fake='exit 1'; fi
-    printf '#!/usr/bin/env bash\ncase " $* " in *" darban-api "*|*" darban-link "*) %s ;; esac\nexec %s "$@"\n' "$fake" "$real" > "$E/bin/$tool"
+    printf '#!/usr/bin/env bash\ncase " $* " in *" darban-api "*|*" darban-link "*|*" darban-openvpn "*) %s ;; esac\nexec %s "$@"\n' "$fake" "$real" > "$E/bin/$tool"
 done
 # sshd -T: FAKE_SSHD_T, or a configuration that lets darban-api in.
 cat > "$E/bin/sshd" <<'STUB'
@@ -312,6 +313,8 @@ sed -e "s#^DARBAN_LIB=.*#DARBAN_LIB=$E/lib#" -e "s#^DARBAN_PKI=.*#DARBAN_PKI=$P#
 echo 'darban_require_root() { :; }' >> "$E/lib/common.sh"
 # The tests are not root, so no file can have the owners of a server: each is right, unless $E/link-wrong/<name> is there.
 echo "darban_link_is() { [[ ! -e '$E/link-wrong/'\${1##*/} ]]; }" >> "$E/lib/common.sh"
+# Nor does OpenVPN run here: it runs as the user server.conf names, or as the one in $E/openvpn-runs-as.
+echo "darban_process_user() { cat '$E/openvpn-runs-as' 2>/dev/null || darban_conf_single user 2>/dev/null || echo root; }" >> "$E/lib/common.sh"
 cp "$SRC/lib/ui.sh" "$E/lib/ui.sh"
 # darban-core where paths.sh finds it, $DARBAN_LIB/darban-core: DARBAN_TEST_CORE, or the one scripts/build-core.sh built
 # for this machine, as CI does before the tests.

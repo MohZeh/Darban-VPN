@@ -707,7 +707,7 @@ func TestConfForms(t *testing.T) {
 	run := func(text string) (string, string, error) {
 		write(t, conf, text)
 		var out, notes bytes.Buffer
-		err := Conf(conf, "/etc/openvpn/server", &out, &notes)
+		err := Conf(conf, "/etc/openvpn/server", "nobody", &out, &notes)
 		return out.String(), notes.String(), err
 	}
 	out, _, err := run(serverConf)
@@ -740,6 +740,34 @@ func TestConfForms(t *testing.T) {
 	_, notes, err = run(strings.Replace(serverConf, "dh none", "dh dh.pem", 1))
 	if err != nil || !strings.Contains(notes, "line 12, dh, differs from the template") {
 		t.Errorf("a template line that differs: %v %q", err, notes)
+	}
+}
+
+// The user OpenVPN runs as is this server's, whichever of the two the backup names. Another one is not read.
+func TestConfUser(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "server.conf")
+	own := strings.Replace(serverConf, "user nobody\ngroup nogroup\n", "user darban-openvpn\ngroup darban-openvpn\n", 1)
+	other := strings.Replace(serverConf, "user nobody\ngroup nogroup\n", "user www-data\ngroup root\n", 1)
+	for _, c := range []struct{ name, backup, user, want, notes string }{
+		{"nobody on nobody", serverConf, "nobody", serverConf, ""},
+		{"its own on its own", own, "darban-openvpn", own, ""},
+		{"nobody on its own", serverConf, "darban-openvpn", own, ""},
+		{"its own on nobody", own, "nobody", serverConf, ""},
+		{"another on its own", other, "darban-openvpn", own, "NOTE: line 19, user, differs from the template; the template is used\n" +
+			"NOTE: line 20, group, differs from the template; the template is used\n"},
+	} {
+		write(t, conf, c.backup)
+		var out, notes bytes.Buffer
+		if rc := Run([]string{"conf", "--conf", conf, "--server-dir", "/etc/openvpn/server", "--user", c.user}, &out, &notes); rc != 0 ||
+			out.String() != c.want || notes.String() != c.notes {
+			t.Errorf("%s: %d %q\n%s", c.name, rc, notes.String(), out.String())
+		}
+	}
+	for _, user := range []string{"", "root", "www-data"} {
+		var out, notes bytes.Buffer
+		if rc := Run([]string{"conf", "--conf", conf, "--server-dir", "/etc/openvpn/server", "--user", user}, &out, &notes); rc != 2 || out.Len() != 0 {
+			t.Errorf("the user %q is taken: %d", user, rc)
+		}
 	}
 }
 

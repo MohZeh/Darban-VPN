@@ -186,21 +186,39 @@ CONF=/etc/openvpn/server/server.conf
 EVENT_SCRIPT=/usr/local/libexec/darban-ovpn-event
 EVENTS=/run/darban-events
 LEDGER=/var/lib/darban/clients
+# The user OpenVPN runs as on a server this version sets up.
+VPN_USER=darban-openvpn
+runs_as_own_user() {
+    # runs_as_own_user <when>: the running OpenVPN is a process of that user, and not only its server.conf says so.
+    # systemd calls it started a moment before it leaves root.
+    local now attempt
+    for attempt in $(seq 1 20); do
+        now=$(stat -c %U "/proc/$(systemctl show -p MainPID --value "$UNIT")")
+        [[ $now != "$VPN_USER" ]] || return 0
+        sleep 0.2
+    done
+    echo "FAIL: $1 OpenVPN runs as $now, not as $VPN_USER."
+    exit 1
+}
 # The tmpfs of the queue can stay a moment after its unit stopped.
 unmounted() { local i; for i in $(seq 1 10); do mountpoint -q "$EVENTS" || return 0; sleep 1; done; return 1; }
+grep -qx "user $VPN_USER" "$CONF" && grep -qx "group $VPN_USER" "$CONF"
+[[ $(getent passwd "$VPN_USER" | cut -d: -f5-) == 'Darban OpenVPN:/nonexistent:/usr/sbin/nologin' ]]
+runs_as_own_user 'after the setup'
 grep -qx 'script-security 2' "$CONF"
 grep -qx "client-connect $EVENT_SCRIPT" "$CONF"
 grep -qx "client-disconnect $EVENT_SCRIPT" "$CONF"
 [[ $(findmnt -n -o FSTYPE "$EVENTS") == tmpfs ]]
 [[ -e $EVENTS/.mounted ]]
-[[ $(stat -c '%U %a' "$EVENTS/new") == 'nobody 700' && $(stat -c '%U %a' "$EVENTS/work") == 'root 700' ]]
+[[ $(stat -c '%U %a' "$EVENTS/new") == "$VPN_USER 700" && $(stat -c '%U %a' "$EVENTS/work") == 'root 700' ]]
 systemctl is-active --quiet darban-events.path
 systemctl is-active --quiet darban-sweep.timer
 systemctl is-active --quiet darban-watch.path && systemctl is-active --quiet darban-sweep.path
 if systemctl is-active --quiet darban-watch.service; then echo 'FAIL: the watcher of the volumes runs with nobody to watch.'; exit 1; fi
-runuser -u nobody -- test -x "$EVENT_SCRIPT"
+runuser -u "$VPN_USER" -- test -x "$EVENT_SCRIPT"
 darban status >"$LOG/events-on.log"
 grep 'Connection events are seen' "$LOG/events-on.log" >/dev/null
+grep "OpenVPN runs as a user of its own, $VPN_USER" "$LOG/events-on.log" >/dev/null
 echo 'PASS: the install turns on connection events, with their queue in a tmpfs of its own.'
 
 cat > "$LOG/welcome.keys" <<'EOF'
@@ -343,12 +361,33 @@ refused "$LOG/old.ovpn" "$LOG/d.log" 'certificate revoked' || { echo 'FAIL: the 
 disconnect
 echo 'PASS: the old profile stays refused after the name was reused.'
 
-# A CRL that OpenVPN, which runs as nobody, cannot read once it changed: Diagnostics name it, and even a valid client
+# The user OpenVPN runs as reads each new CRL: a client revoked while another is connected loses its session and is refused
+# from then on, with no restart, and the other one stays connected.
+printf '1\nown1\n0\n' | darban >/dev/null
+cp "/root/openvpn-clients/$(cn_of own1).ovpn" "$LOG/own1.ovpn"
+connect "$LOG/accept1.ovpn" "$LOG/own-stays.log" tun8 "$LOG/own-stays.pid"
+connect "$LOG/own1.ovpn" "$LOG/own1.log"
+own_pid=$(systemctl show -p MainPID --value "$UNIT")
+printf '4\nown1\nown1\n0\n' | darban | tee "$LOG/own1-revoke.log"
+grep -q "Active session of $(cn_of own1) disconnected" "$LOG/own1-revoke.log"
+disconnect
+refused "$LOG/own1.ovpn" "$LOG/own1-refused.log" 'certificate revoked' || { echo 'FAIL: a client revoked while another is connected still connects.'; exit 1; }
+disconnect
+kill -0 "$(cat "$LOG/own-stays.pid")"
+[[ $(grep -c 'Initialization Sequence Completed' "$LOG/own-stays.log") == 1 ]] || { echo 'FAIL: a revocation ended the session of another client.'; exit 1; }
+darban connected | grep accept1 >/dev/null || { echo 'FAIL: after the revocation of another client, accept1 is not connected.'; exit 1; }
+[[ $(systemctl show -p MainPID --value "$UNIT") == "$own_pid" ]] || { echo 'FAIL: a revocation restarted OpenVPN.'; exit 1; }
+runs_as_own_user 'after a revocation'
+stop_client "$LOG/own-stays.pid"
+sleep 0.5
+echo "PASS: OpenVPN, as $VPN_USER, refuses a revoked client from the new CRL without a restart, and another client stays connected."
+
+# A CRL that OpenVPN, as its own user, cannot read once it changed: Diagnostics name it, and even a valid client
 # is refused. Readable again, the client connects.
 CRL_FILE=/etc/openvpn/server/crl.pem
 chmod 600 "$CRL_FILE"; touch "$CRL_FILE"
 if darban status >"$LOG/crl-600.log"; then echo 'FAIL: a CRL OpenVPN cannot read passed the diagnostics.'; exit 1; fi
-grep 'OpenVPN runs as nobody and cannot read the CRL' "$LOG/crl-600.log" >/dev/null
+grep "OpenVPN runs as $VPN_USER and cannot read the CRL" "$LOG/crl-600.log" >/dev/null
 if connect "$LOG/accept1.ovpn" "$LOG/crl-600-client.log"; then echo 'FAIL: a client connected with a CRL OpenVPN cannot read.'; exit 1; fi
 disconnect
 chmod 644 "$CRL_FILE"; touch "$CRL_FILE"
@@ -411,12 +450,12 @@ disconnect
 journalctl -u "$UNIT" --since '-10min' --no-pager | grep -Ei 'client-disconnect|Inactivity timeout|SIGTERM|exit notification|soft,|restart' | tail -n 12 || true
 echo 'PASS: the end of every session was recorded, a killed one within 40 seconds.'
 
-# T70, EV1, C.14.2 and C.15.5: 500 events from the product's own script, as nobody, all at once, while real clients
+# T70, EV1, C.14.2 and C.15.5: 500 events from the product's own script, as OpenVPN's user, all at once, while real clients
 # connect again and again. The real worker takes them all: none is lost, the queue empties, its watcher stays up.
 before=$(awk -F= '$1=="last_connect" {print $2}' "$LEDGER/$(cn_of accept1)")
 for batch in 0 1 2 3 4; do
     for i in $(seq $(( batch * 100 + 1 )) $(( batch * 100 + 100 ))); do
-        runuser -u nobody -- env -i script_type=client-connect common_name="load$i" trusted_ip=192.0.2.1 "$EVENT_SCRIPT" &
+        runuser -u "$VPN_USER" -- env -i script_type=client-connect common_name="load$i" trusted_ip=192.0.2.1 "$EVENT_SCRIPT" &
     done
     connect "$PROFILE" "$LOG/t70-$batch.log"; disconnect
 done
@@ -449,7 +488,7 @@ if mountpoint -q "$EVENTS"; then
     systemctl list-dependencies --reverse 'run-darban\x2devents.mount' --no-pager || true
     exit 1
 fi
-runuser -u nobody -- env -i script_type=client-connect common_name="$(cn_of accept1)" "$EVENT_SCRIPT"
+runuser -u "$VPN_USER" -- env -i script_type=client-connect common_name="$(cn_of accept1)" "$EVENT_SCRIPT"
 [[ -z $(ls -A "$EVENTS" 2>/dev/null) ]]
 connect "$PROFILE" "$LOG/no-mount.log"; disconnect
 darban status >"$LOG/no-mount-status.log" || true
@@ -457,7 +496,7 @@ grep "The event queue $EVENTS is not mounted" "$LOG/no-mount-status.log" >/dev/n
 systemctl restart darban-events-setup.service darban-events.path
 [[ -e $EVENTS/.mounted ]]
 rm -f "$EVENTS/.mounted"
-runuser -u nobody -- env -i script_type=client-connect common_name="$(cn_of accept1)" "$EVENT_SCRIPT"
+runuser -u "$VPN_USER" -- env -i script_type=client-connect common_name="$(cn_of accept1)" "$EVENT_SCRIPT"
 [[ -z $(find "$EVENTS/tmp" "$EVENTS/new" -mindepth 1) ]]
 darban status >"$LOG/no-mark.log" || true
 grep 'is not mounted' "$LOG/no-mark.log" >/dev/null
@@ -478,15 +517,15 @@ mkdir -p "/etc/systemd/system/$UNIT.d"
 printf '[Service]\nLimitNPROC=10\n' >"/etc/systemd/system/$UNIT.d/acceptance-nproc.conf"
 systemctl daemon-reload && systemctl restart "$UNIT"
 sleepers=()
-for i in $(seq 1 10); do runuser -u nobody -- sleep 300 & sleepers+=($!); done
+for i in $(seq 1 10); do runuser -u "$VPN_USER" -- sleep 300 & sleepers+=($!); done
 sleep 1
 if connect "$PROFILE" "$LOG/nproc.log"; then echo 'FAIL: a client connected although the hook could not start.'; exit 1; fi
 disconnect
 darban status >"$LOG/nproc-status.log" || true
-grep 'lets nobody run only 10 processes (LimitNPROC)' "$LOG/nproc-status.log" >/dev/null
+grep "lets $VPN_USER run only 10 processes (LimitNPROC)" "$LOG/nproc-status.log" >/dev/null
 sed -i '/darban-ovpn-event/d; /^script-security 2$/d' "$CONF"; systemctl restart "$UNIT"
 darban enable-events | tee "$LOG/nproc-enable.log"
-grep 'lets nobody run only 10 processes (LimitNPROC)' "$LOG/nproc-enable.log" >/dev/null
+grep "lets $VPN_USER run only 10 processes (LimitNPROC)" "$LOG/nproc-enable.log" >/dev/null
 if grep -q darban-ovpn-event "$CONF"; then echo 'FAIL: the lines were written under a small process limit.'; exit 1; fi
 kill "${sleepers[@]}" 2>/dev/null || true; wait "${sleepers[@]}" 2>/dev/null || true
 rm -f "/etc/systemd/system/$UNIT.d/acceptance-nproc.conf"; systemctl daemon-reload
@@ -730,6 +769,7 @@ vol_cut() {
 }
 systemctl stop darban-sweep.timer
 sed 's/^remote 127\.0\.0\.1 /remote 198.18.0.9 /' "$LOG/t1both-tcp.ovpn" >"$LOG/t1ns-tcp.ovpn"
+runs_as_own_user 'with DCO'
 for vol_proto in UDP TCP; do
     vol_profile=$LOG/t1ns.ovpn; if [[ $vol_proto == TCP ]]; then vol_profile=$LOG/t1ns-tcp.ovpn; fi
     darban user set-volume "$vol_user" 0 >/dev/null
@@ -751,8 +791,10 @@ for vol_proto in UDP TCP; do
 
     # A session that no check saw: only its event and the kernel's counters tell of it.
     t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-short.log" 30 || { echo "FAIL: no second connection over $vol_proto."; tail -n 20 "$LOG/vol-$vol_proto-short.log"; exit 1; }
+    vol_ended=$(session_end t1both)
     vol_move
     t1_disconnect_ns
+    wait_session_end "$vol_ended" 30 t1both >/dev/null || { echo "FAIL: over $vol_proto the end of a session was not recorded in 30 seconds."; exit 1; }
     for _ in $(seq 1 60); do if (( $(vol_usage 3) >= vol_used + 122800 )); then break; fi; sleep 0.5; done
     vol_short=$(( $(vol_usage 3) - vol_used ))
     (( vol_short >= 122800 && vol_short < 200000 )) || { echo "FAIL: over $vol_proto a session between two checks counted $vol_short bytes, not about 125,000."; journalctl -u darban-events.service -n 20 --no-pager; exit 1; }
@@ -793,6 +835,20 @@ else
     systemctl restart "$UNIT"
     for _ in $(seq 1 20); do if [[ -e /sys/class/net/tun0/tun_flags ]]; then break; fi; sleep 0.5; done
     [[ -e /sys/class/net/tun0/tun_flags ]] || { echo 'FAIL: with disable-dco OpenVPN does not move the bytes itself.'; exit 1; }
+    runs_as_own_user 'without DCO'
+    # A session that ends by itself: its end is recorded, with what it moved.
+    darban user set-volume "$vol_user" 0 >/dev/null
+    darban user set-volume "$vol_user" 1000000000 >/dev/null
+    t1_connect_ns "$LOG/t1ns.ovpn" "$LOG/vol-no-dco-end.log" 30 || { echo 'FAIL: no connection without DCO.'; tail -n 20 "$LOG/vol-no-dco-end.log"; exit 1; }
+    vol_ended=$(session_end t1both)
+    vol_move
+    t1_disconnect_ns
+    wait_session_end "$vol_ended" 30 t1both >/dev/null || { echo 'FAIL: without DCO the end of a session was not recorded in 30 seconds.'; exit 1; }
+    for _ in $(seq 1 60); do if (( $(vol_usage 3) >= 122800 )); then break; fi; sleep 0.5; done
+    vol_used=$(vol_usage 3)
+    (( vol_used >= 122800 && vol_used < 200000 )) || { echo "FAIL: without DCO the end of a session makes it $vol_used bytes, not about 125,000."; journalctl -u darban-events.service -n 20 --no-pager; exit 1; }
+    for _ in $(seq 1 30); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+    echo "PASS: without DCO, as $VPN_USER, the end of a session is recorded with its usage."
     vol_cut no-dco 'UDP without DCO' "$LOG/t1ns.ovpn"
     if [[ -e /run/darban-watch/counters ]] || nft list table ip darban_volume >/dev/null 2>&1; then echo 'FAIL: without DCO the counters stay after the last user with a limit.'; exit 1; fi
     cp -p -- "$LOG/vol-server.conf" "$CONF"
@@ -865,7 +921,8 @@ printf '7\n2\n5\n2\n0\n0\n0\n' | darban | tee "$LOG/t1-share.log"
 grep -Eq "^port-share 127\.0\.0\.1 [0-9]+ /run/darban-port-share$" "$CONF"
 local_port=$(awk '$1=="port-share" {print $3}' "$CONF")
 journalctl -u "$UNIT" --since "@$t1_share_start" --no-pager | grep 'PORT SHARE PROXY: proxy starting' >/dev/null
-[[ $(stat -c '%U %G %a' /run/darban-port-share) == 'nobody darban-link 2750' ]]
+[[ $(stat -c '%U %G %a' /run/darban-port-share) == "$VPN_USER darban-link 2750" ]]
+runs_as_own_user 'with a shared port'
 systemctl is-enabled --quiet darban-links.service
 systemctl is-active --quiet darban-links.service
 ss -H -ltn "sport = :$local_port" | grep -q '127.0.0.1'
@@ -2507,6 +2564,10 @@ for path in /run/darban-links /run/darban-link-urls /var/lib/darban/link-group /
 done
 if getent passwd darban-link >/dev/null || getent group darban-link >/dev/null; then echo 'FAIL: darban-link stayed after the uninstall.'; exit 1; fi
 [[ -z $(find /etc/darban -nogroup) ]] || { echo 'FAIL: the uninstall left files of a group that is gone.'; exit 1; }
+# The user of OpenVPN stays, since OpenVPN goes on and does not start without it, and the uninstall says so.
+grep 'Kept, and OpenVPN does not start without it' "$LOG/uninstall.log" >/dev/null
+getent passwd "$VPN_USER" >/dev/null
+runs_as_own_user 'after an uninstall'
 unmounted
 [[ -x $EVENT_SCRIPT ]]
 grep -qx "client-connect $EVENT_SCRIPT" "$CONF"
@@ -2560,6 +2621,7 @@ echo 'PASS: the tool can be removed and installed again without touching the VPN
 kernel_answer=''
 if [[ $(bash /usr/local/lib/darban/remove-server.sh --kernel-status) == removable ]]; then kernel_answer='1\n'; fi
 removed_id=$(cn_of accept1)
+vpn_uid=$(id -u "$VPN_USER"); vpn_gid=$(id -g "$VPN_USER")
 printf "1\\n1\\n${kernel_answer}remove-everything\\n" | darban remove-all | tee "$LOG/remove-all.log"
 grep "Kept the Let's Encrypt certificate darban-ovpn-links" "$LOG/remove-all.log" >/dev/null
 [[ -s $LE_LIVE/fullchain.pem ]]
@@ -2574,6 +2636,9 @@ for path in /root/pki /etc/openvpn/server /root/openvpn-clients /etc/darban /usr
     if [[ -e $path ]]; then echo "FAIL: still present after removal: $path"; exit 1; fi
 done
 if getent passwd darban-link >/dev/null || getent group darban-link >/dev/null; then echo 'FAIL: darban-link is still there after removal.'; exit 1; fi
+if getent passwd "$VPN_USER" >/dev/null || getent group "$VPN_USER" >/dev/null; then echo "FAIL: $VPN_USER is still there after removal."; exit 1; fi
+left=$(find /etc /run /root /tmp /var/lib/darban /var/log /var/backups /usr/local/lib /usr/local/libexec \( -uid "$vpn_uid" -o -gid "$vpn_gid" \) -print 2>/dev/null || true)
+[[ -z $left ]] || { echo 'FAIL: the removal left files of the user of OpenVPN, which is gone:'; echo "$left"; exit 1; }
 if dpkg-query -W -f='${Status}' openvpn 2>/dev/null | grep 'install ok installed' >/dev/null; then echo 'FAIL: the openvpn package is still installed.'; exit 1; fi
 if nft list table ip darban >/dev/null 2>&1; then echo 'FAIL: the NAT table is still loaded.'; exit 1; fi
 if nft list table ip darban_volume >/dev/null 2>&1; then echo 'FAIL: the counters of the usage are still loaded.'; exit 1; fi

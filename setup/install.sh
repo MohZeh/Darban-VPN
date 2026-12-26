@@ -76,6 +76,11 @@ if darban_link_foreign; then echo 'Nothing was installed or replaced.' >&2; exit
 GEN=$(date -u +%Y%m%dT%H%M%SZ).$$.$RANDOM$RANDOM
 DARBAN_RESTORE_OWNER=1 darban_lock 60 || { echo 'INSTALL INCOMPLETE: another Darban operation holds the lock. Nothing was replaced. Run the same command again.' >&2; exit 1; }
 darban_link_account_make || { echo 'INSTALL INCOMPLETE: the user of the link service could not be made. Nothing was replaced. Run the same command again.' >&2; exit 1; }
+# OpenVPN of a server with a user of its own does not start without that user. A server.conf that names nobody stays as it
+# is, and no account is made for it.
+if darban_openvpn_account_named && ! darban_openvpn_account_there; then
+    darban_openvpn_account_make || echo "WARNING: server.conf runs OpenVPN as $DARBAN_OPENVPN_NAME, which is not on this server, so OpenVPN will not start again. The tool is still being installed." >&2
+fi
 # Written last, so a run that stops half way is repaired by the next one, even with the same version.
 rm -f -- "$LIB/.installed"
 if [[ -e /usr/local/sbin/darban && -e $LIB/common.sh ]]; then

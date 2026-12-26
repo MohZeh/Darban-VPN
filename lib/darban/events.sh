@@ -30,6 +30,17 @@ events_setup() {
     chmod 755 "$EVENT_DIR" || return 1
     : >"$EVENT_DIR/.mounted"
 }
+events_queue_ours() {
+    # The folder the script writes in belongs to the user server.conf names: an entry of another owner is set aside.
+    local user group
+    user=$(events_user) && group=$(events_group) || return 1
+    darban_link_is "$EVENT_DIR/new" "$user:$group" 700
+}
+events_queue_follow() {
+    # After server.conf may have got another user: the queue is given to that user.
+    if ! events_mounted || events_queue_ours; then return 0; fi
+    systemctl restart darban-events-setup.service >/dev/null 2>&1
+}
 uptime_cs() {
     # Hundredths of a second since boot, as the event script reads them.
     local up
@@ -702,7 +713,7 @@ events_health() {
     if [[ $value != 2 && $value != 3 ]]; then
         check bad "server.conf runs $EVENT_SCRIPT at each connection, but script-security is ${value:-not set}, so OpenVPN refuses every connection $S_ARROW $reinstall"
     fi
-    user=$(events_user) || user=nobody
+    user=$(events_user) || user=$(safe_text "$(darban_conf_single user 2>/dev/null)")
     if [[ ! -f $EVENT_SCRIPT ]] || ! runuser -u "$user" -- test -x "$EVENT_SCRIPT" 2>/dev/null; then
         check bad "server.conf runs $EVENT_SCRIPT as $user at each connection, but $user cannot run it, so connections may be refused $S_ARROW $reinstall"
     fi
@@ -715,6 +726,9 @@ events_health() {
     else
         if ! systemctl is-active --quiet darban-events.path 2>/dev/null; then
             check bad "The queue watcher darban-events.path is not running, so connections are not seen $S_ARROW sudo systemctl restart darban-events.path"
+        fi
+        if ! events_queue_ours; then
+            check bad "The event queue $EVENT_DIR/new is not a folder of $user, the user OpenVPN runs as, so connections are not seen $S_ARROW sudo systemctl restart darban-events-setup.service"
         fi
         count=$(find "$EVENT_DIR/new" "$EVENT_DIR/work" -mindepth 1 -maxdepth 1 ! -name '*.next' -mmin +10 2>/dev/null | wc -l) || count=0
         if (( count > 0 )); then

@@ -131,6 +131,8 @@ echo 'PASS: systemd found no ordering cycle at boot.'
 in_vm 'sudo darban status' | tee "$WORK/status.log"
 grep -q 'DCO kernel module: ovpn' "$WORK/status.log"
 in_vm 'ip -d link show tun0' | grep -w ovpn >/dev/null
+in_vm 'test "$(stat -c %U "/proc/$(systemctl show -p MainPID --value openvpn-server@server.service)")" = darban-openvpn'
+grep -q 'OpenVPN runs as a user of its own, darban-openvpn' "$WORK/status.log"
 echo 'PASS: after the reboot the service, NAT, timer and forwarding are back, and the server uses DCO.'
 # T27 and T59: the queue of connection events is a tmpfs again, made ready at boot, and its jobs run.
 in_vm 'test "$(findmnt -n -o FSTYPE /run/darban-events)" = tmpfs && test -e /run/darban-events/.mounted'
