@@ -518,7 +518,7 @@ func TestAServiceReachesOnlyItsOwn(t *testing.T) {
 		"users.get": on(""), "users.rename": on(`,"name":"X"`), "users.set_volume": on(`,"volume":5`),
 		"users.set_duration": on(`,"duration":5`), "users.set_start": on(`,"start":"first"`), "users.set_reset": on(`,"reset":"never"`),
 		"users.add_days": on(`,"days":5`), "users.add_volume": on(`,"volume":5`), "users.suspend": on(""), "users.resume": on(""),
-		"users.addon": on(fmt.Sprintf(`,"plan":%q`, plan.ID)), "profiles.add": on(`,"name":"P"`),
+		"users.addon": on(fmt.Sprintf(`,"plan":%q`, plan.ID)), "users.renew": on(`,"volume":5,"duration":5`), "profiles.add": on(`,"name":"P"`),
 		"profiles.rename": on(profile + `,"name":"P"`), "profiles.revoke": on(profile), "profiles.remove": on(profile),
 		"profiles.download": on(profile), "shares.create": on(profile + `,"transport":"udp"`), "shares.list": on(""),
 		"shares.end": fmt.Sprintf(`{"share":%q}`, link), "sessions.list": on(""), "sessions.end": `{"session":"18"}`,
