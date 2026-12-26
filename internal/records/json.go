@@ -62,6 +62,8 @@ var Kinds = map[string][]string{
 	"user":   {"id", "event"},
 	"member": {"user", "profile", "event"},
 	"limit":  {"user", "what", "value"},
+	// darban user renew (G10): what became of what was left, fresh or add, and the days and the bytes that were carried over.
+	"renewal": {"user", "remaining", "days", "volume"},
 	// darban batch (G10): one for each user asked, in the order asked: ok, partial or failed, and the reason ("-" for none).
 	"item":    {"user", "status", "reason"},
 	"partial": {"what", "id", "detail"},

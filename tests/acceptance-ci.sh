@@ -770,13 +770,18 @@ for vol_proto in UDP TCP; do
     t1_disconnect_ns
     if t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-3.log" 8; then echo 'FAIL: a user whose volume is used up connects.'; exit 1; fi
     t1_disconnect_ns
-    darban user add-volume "$vol_user" 100000000 >/dev/null
-    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-4.log" 30 || { echo 'FAIL: the same profile does not connect with more volume.'; tail -n 20 "$LOG/vol-$vol_proto-4.log"; exit 1; }
+    # More volume lets the same profile in, and over TCP a renewal does, which starts the count again.
+    if [[ $vol_proto == UDP ]]; then darban user add-volume "$vol_user" 100000000 >/dev/null
+    else
+        darban user renew "$vol_user" --volume 100000000 --days 0 >/dev/null
+        [[ $(vol_usage 3) == 0 && $(vol_usage 5) == open ]] || { echo "FAIL: after the renewal $(vol_usage 3) bytes are used, not 0."; exit 1; }
+    fi
+    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-4.log" 30 || { echo "FAIL: over $vol_proto the same profile does not connect with volume again."; tail -n 20 "$LOG/vol-$vol_proto-4.log"; exit 1; }
     t1_disconnect_ns
 
     vol_cut "$vol_proto" "$vol_proto" "$vol_profile"
     t1_summary "- Usage over $vol_proto: $vol_used bytes counted for 368,400 inside the tunnel, in two sessions, one of which no check saw."
-    echo "PASS: over $vol_proto the usage of a user is counted, and once the volume is used up the check ends the session and the profile is refused until there is more."
+    echo "PASS: over $vol_proto the usage of a user is counted, and once the volume is used up the check ends the session and the profile is refused until there is more, by an addition or a renewal."
 done
 # The same once where OpenVPN moves the bytes itself: the counters are loaded for the watcher alone, and go with the last user it watches.
 if [[ -e /sys/class/net/tun0/tun_flags ]]; then

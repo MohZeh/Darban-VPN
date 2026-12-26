@@ -74,9 +74,7 @@ func TestTheHistoryOfTheUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.at(noon + day)
-	if err := m.store.RestartUsage(m.user); err != nil {
-		t.Fatal(err)
-	}
+	m.renew(t, value(1000, 0))
 	m.count(t, session(m.one, 317))
 	seven := ProfileBytes{Profile: m.one, Node: Node, Bytes: 7}
 	days("after a renewal, with a profile removed", 3, 7, nil, []ProfileBytes{one, two}, []ProfileBytes{seven})

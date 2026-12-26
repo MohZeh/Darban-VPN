@@ -26,11 +26,22 @@ const (
 	StartCreated = "created"
 )
 
+// What users.renew does with the days and the volume that are left (UsersRenewParams.Remaining).
+const (
+	// RemainingFresh: they are lost, and the user has exactly what the renewal gives.
+	RemainingFresh = "fresh"
+	// RemainingAdd: they are added to what the renewal gives.
+	RemainingAdd = "add"
+)
+
 // User is one user. Volume is in bytes and Duration in days, 0 for no limit. A user has no engine: each profile has its
 // own, and those of one user may differ.
 //
 // Program is the ID of the service whose user it is. It is left out for the server's own users, and those of a program
 // that was removed are the server's own.
+//
+// Plan is the base plan the user was made or last renewed from, also when values were given beside it. It is left out when
+// that was without a plan.
 type User struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -52,15 +63,30 @@ type User struct {
 	Ends int64  `json:"ends,omitempty"`
 	// Used are the bytes the user has moved in this period, download and upload of all their profiles together, as the engine
 	// counts them. They are at most five minutes behind for an open session, and null when the record of the usage cannot be read.
-	// Left is what the volume limit leaves, left out without a limit. UsedUp: nothing is left, and from then on every profile
+	// Left is what the volume limit leaves, with Carried in it, left out without a limit. UsedUp: nothing is left, and from then on every profile
 	// of the user is refused, as when Time is TimeEnded; Status does not say it. Resets is when the period ends and Used is 0
 	// again, in seconds since the epoch, left out when Reset is never.
-	Used     *uint64   `json:"used"`
-	Left     *uint64   `json:"left,omitempty"`
-	UsedUp   bool      `json:"used_up,omitempty"`
-	Resets   int64     `json:"resets,omitempty"`
+	Used   *uint64 `json:"used"`
+	Left   *uint64 `json:"left,omitempty"`
+	UsedUp bool    `json:"used_up,omitempty"`
+	Resets int64   `json:"resets,omitempty"`
+	// Carried is how many bytes from before the last renewal count now, beside Volume: the user may use Volume and Carried
+	// together. They count in the first period after the renewal only, so it is left out, for 0, from the first reset on.
+	Carried uint64 `json:"carried,omitempty"`
+	// Renewal is the last renewal, left out for a user who was never renewed.
+	Renewal  *Renewal  `json:"renewal,omitempty"`
 	Program  string    `json:"program,omitempty"`
 	Profiles []Profile `json:"profiles"`
+}
+
+// Renewal is the last users.renew of a user: when, in seconds since the epoch, which way was used for what was left,
+// RemainingFresh or RemainingAdd, and what was carried over by it. Days are in the user's Duration, until other days are set.
+// Volume is in bytes and never in the user's Volume; User.Carried says how much of it counts now.
+type Renewal struct {
+	Time      int64  `json:"time"`
+	Remaining string `json:"remaining"`
+	Days      int    `json:"days,omitempty"`
+	Volume    uint64 `json:"volume,omitempty"`
 }
 
 // Profile statuses.
@@ -128,7 +154,7 @@ type NewProfile struct {
 // UsersCreateParams are users.create's. Plan is "" or a base plan whose values the user starts with; a value given
 // here wins over the plan's.
 //
-// Reference, here and in users.add_days, users.add_volume and users.addon, is a text of the caller's own that makes the
+// Reference, here and in users.add_days, users.add_volume, users.addon and users.renew, is a text of the caller's own that makes the
 // request act once, however late it is asked again: 1 to 64 letters, digits and . _ : -. It belongs to the program that
 // sent it; the persons and root share one set. The same request again changes nothing, and is answered with the user as
 // they are now. Any other request with it is reference_used. Unlike request_id it has no end: a user's file keeps the
@@ -200,7 +226,14 @@ type UsersAddVolumeParams struct {
 	Reference string `json:"reference,omitempty"`
 }
 
-// UsersRenewParams are users.renew's (G10): from a base plan, or with values; a renewal resets the volume counter.
+// UsersRenewParams are users.renew's (G10): new days and a new volume, and the count of the volume starts again. Plan is a base
+// plan, whose values as they are now the user gets; a value given here wins over the plan's. Without a plan both Volume and
+// Duration are needed, 0 for no limit, and Reset and Start stay as they are. StartCreated counts the days from the renewal,
+// StartFirst from the next connection.
+//
+// Remaining says what becomes of the days and the volume that are left: RemainingFresh or RemainingAdd, or left out for the
+// setting renew_remaining. A user whose days are over has nothing left. With RemainingAdd, days that ran already run on from
+// the renewal. No profile is made or revoked, and a suspended user stays suspended. For Reference see UsersCreateParams.
 type UsersRenewParams struct {
 	UserRef
 	Plan     string  `json:"plan,omitempty"`
@@ -208,6 +241,9 @@ type UsersRenewParams struct {
 	Duration *int    `json:"duration,omitempty"`
 	Reset    string  `json:"reset,omitempty"`
 	Start    string  `json:"start,omitempty"`
+
+	Remaining string `json:"remaining,omitempty"`
+	Reference string `json:"reference,omitempty"`
 }
 
 // UsersExpiringParams are users.expiring's: what ends within Days days, 0 for the server's own warning.

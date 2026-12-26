@@ -610,13 +610,14 @@ type UsageDay struct {
 	Profiles []ProfileUsage `json:"profiles"`
 }
 
-// UserUsage is usage.user's result: what counts against the volume in this period, the limit (0 for none), when the period
-// began, left out while nothing was counted, and each day that was asked for, the oldest first and the running one last. The
+// UserUsage is usage.user's result: what counts against the volume in this period, the limit (0 for none), what a renewal
+// carried over that counts beside it now (User.Carried), when the period began, left out while nothing was counted, and each day that was asked for, the oldest first and the running one last. The
 // days go on through a reset, so their sum may be more than Used.
 type UserUsage struct {
 	User        string     `json:"user"`
 	Used        uint64     `json:"used"`
 	Volume      uint64     `json:"volume"`
+	Carried     uint64     `json:"carried,omitempty"`
 	Reset       string     `json:"reset"`
 	PeriodStart int64      `json:"period_start,omitempty"`
 	Days        []UsageDay `json:"days"`

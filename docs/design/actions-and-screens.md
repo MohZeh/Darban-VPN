@@ -92,7 +92,7 @@ and say what its records say. Nothing in them asks, and none writes JSON. The ru
 - **JSON is made by `darban-core`** from typed structs (`internal/clijson`): `list --json`, `expiring --json` and
   `status --json` have a `version` and a `kind` each, and so has the result of a command, from its records
   (`darban-core cli result`). The records of the commands are `user <ID> created|renamed`, `member <user> <profile>
-  added|renamed|removed`, `limit <user> <what> <value>` and `partial`, besides those above. `darban programs access`
+  added|renamed|removed`, `limit <user> <what> <value>`, `renewal <user> fresh|add <days> <bytes>` and `partial`, besides those above. `darban programs access`
   writes `access <off|local|remote>`, the state after it; a change that stopped half way writes `partial access <state>
   <what is left>`, and a unit, a group or an account `darban-api` that this tool did not make is `ACT_CONFLICT`
   ([program-access.md](program-access.md)).
@@ -114,7 +114,7 @@ Every screen but the setup of a server, uninstalling this tool, and Remove every
 - Settings: the server address (`act_set_domain`), the OpenVPN protocol and ports (`act_set_listeners`,
   `act_port_share_on`, `act_port_share_off`), how long shares last (`act_set_link_hours`), the link port
   (`act_set_link_port`), the link certificate (`act_link_cert_set`) and from when a user needs attention
-  (`act_set_user_ending_days`, `act_set_user_volume_percent`).
+  (`act_set_user_ending_days`, `act_set_user_volume_percent`), and what a renewal does with what is left (`act_set_renew_remaining`).
 - Advanced: routing (`act_set_routing`), DNS for clients (`act_set_client_dns`), the VPN network
   (`act_set_vpn_network`), ciphers, keepalive and log detail (`act_set_ciphers`, `act_set_keepalive`,
   `act_set_verb`), client lifetime (`act_set_client_days`), download access (`act_set_download_access`) and TCP MSS

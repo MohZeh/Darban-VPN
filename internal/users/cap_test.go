@@ -58,6 +58,11 @@ func TestTheCapOfAService(t *testing.T) {
 			}},
 		"users.add_days": {f.ended, nil,
 			func(req identity.Request, u UserView) error { _, err := s.AddDays(req, u.ID, 5, ""); return err }},
+		"users.renew": {f.ended, nil,
+			func(req identity.Request, u UserView) error {
+				_, err := s.Renew(req, u.ID, value(500, 30), "")
+				return err
+			}},
 		"users.set_duration": {f.ended, nil,
 			func(req identity.Request, u UserView) error { _, err := s.SetDuration(req, u.ID, 0); return err }},
 		"users.set_start": {f.ended, nil,

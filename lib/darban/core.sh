@@ -21,6 +21,9 @@ valid_user_ending_days() { config_valid user_ending_days "$1"; }
 user_ending_days() { printf '%s' "${USER_ENDING_DAYS:-3}"; }
 valid_user_volume_percent() { config_valid user_volume_percent "$1"; }
 user_volume_percent() { printf '%s' "${USER_VOLUME_PERCENT:-90}"; }
+valid_renew_remaining() { config_valid renew_remaining "$1"; }
+renew_remaining() { printf '%s' "${RENEW_REMAINING:-fresh}"; }
+renew_remaining_label() { if [[ $1 == add ]]; then printf 'adds what is left'; else printf 'starts fresh'; fi; }
 days_label() { if (( $1 == 1 )); then printf '1 day'; else printf '%s days' "$1"; fi; }
 valid_existing_name() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$ && $1 != server ]]; }
 

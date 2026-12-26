@@ -13,9 +13,9 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/programs"
 )
 
-// References (#134, docs/design/program-access.md): a request of users.create, users.add_days, users.add_volume or
-// users.addon may name one, a text of the caller's own, and then acts once, however late it is asked again. The reference
-// is kept in the user's file, in the same write as the change, so there is never one without the other. The store does
+// References (#134, docs/design/program-access.md): a request of users.create, users.add_days, users.add_volume,
+// users.addon or users.renew may name one, a text of the caller's own, and then acts once, however late it is asked again.
+// The reference is kept in the user's file, in the same write as the change, so there is never one without the other. The store does
 // not know what the text means, and no verb shows it.
 
 // MaxReferences is how many references a user's file keeps: past it the oldest goes, and a request that names that one
@@ -43,12 +43,13 @@ const (
 	verbAddDays   = "users.add_days"
 	verbAddVolume = "users.add_volume"
 	verbAddon     = "users.addon"
+	verbRenew     = "users.renew"
 )
 
 var (
 	referenceText = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 	digestText    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	withReference = map[string]bool{verbCreate: true, verbAddDays: true, verbAddVolume: true, verbAddon: true}
+	withReference = map[string]bool{verbCreate: true, verbAddDays: true, verbAddVolume: true, verbAddon: true, verbRenew: true}
 )
 
 // CheckReference refuses a text that cannot be a reference: one that is not 1 to 64 letters, digits and . _ : -, and one
@@ -124,6 +125,17 @@ func NamedVolume(reference string, bytes uint64) Named {
 // NamedAddon is a users.addon of a plan.
 func NamedAddon(reference, plan string) Named {
 	return Named{verbAddon, reference, digest(verbAddon, plan)}
+}
+
+// NamedRenewal is a users.renew, as it was asked: without a way for what remains it names none, so a retry is the same
+// request also when the server's setting has changed.
+func NamedRenewal(reference string, in Renew) Named {
+	return Named{verbRenew, reference, digest(verbRenew, struct {
+		Plan                    string
+		Volume                  *uint64
+		Duration                *int
+		Reset, Start, Remaining string
+	}{in.Plan, in.Volume, in.Duration, in.Reset, in.Start, in.Remaining})}
 }
 
 // named is the users.create of in. Without a digest of the whole request it is of what in holds: at most one profile.

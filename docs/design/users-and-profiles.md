@@ -37,11 +37,12 @@ connection with the same profile ends the first. The code is `internal/users`; r
 | `status` | `active`, or `suspended` (G10). |
 | `version` | Grows by one at each change of the user. |
 | `created` | Seconds since the epoch. |
-| `plan` | The base plan the user was made from, if any. |
+| `plan` | The base plan the user was made or last renewed from, if any. |
 | `volume` | Bytes the user may move, download and upload together; 0 is no limit. |
 | `reset` | `never`, or `30d`: every 30 days from the user's start. |
 | `duration` | Days from the start; 0 is no limit. |
 | `start` | `first`: the first accepted connection, recorded once in `started` (G21), while the user has a duration. `at`: `started` holds it already. |
+| `renewal` | The last renewal: a random ID, when it was, which way was used for what was left, and the days and bytes carried over ([below](#renewing-a-user-g10)). |
 | `references` | The last 1,000 requests that named a `reference`, so each acts once. No verb shows them. |
 
 A user's file is at most 768 KiB: 500 profiles and 1,000 references, each with the longest of everything, fit in it. A backup
@@ -51,7 +52,7 @@ A user has no engine: each profile has its own, so one user could later hold pro
 
 The owner and operators set the volume, the duration, the start and the reset, always; nobody else does. The duration and
 the start are enforced ([below](#the-time-of-a-user-g21)), and so are the volume and its reset
-([below](#the-volume-of-a-user-g21)). `users.renew` is in the table of verbs but not built.
+([below](#the-volume-of-a-user-g21)). `users.renew` gives both anew ([below](#renewing-a-user-g10)).
 
 ## A profile
 
@@ -222,7 +223,7 @@ Bytes belong to the period in which they are read. The file keeps when the count
   of the period, the clock had jumped ahead: the period before comes back, with what was counted since added to it. So nobody keeps a
   fresh volume after the clock is right again. One period is kept, and a renewal or a first limit drops it. Days and hours of the
   history that the jump pushed out are lost.
-- **Renewal.** One function starts the count again from now, for `users.renew` (#114). Like a change of the limit, it asks `status 3`
+- **Renewal.** The count starts again from now ([Renewing a user](#renewing-a-user-g10)). Like a change of the limit, it asks `status 3`
   first, before any lock, so what an open session moved before it is in the old period.
 - With no sample at all (no management interface), a session counts whole in the period in which it ends.
 
@@ -359,7 +360,7 @@ no process. No format changed for them, so nothing of a backup, an update or a w
   | `overview.attention`, whole, with a limit on every user | 0.25 to 0.35 s | 0.26 to 0.37 s |
 
 **Near the limit.** `overview.attention` lists an active user from 90% of their volume on, as `user_volume`, with when the count starts again. Whoever has used all of it is there
-too, as `ended`. The owner sets the part with `user_volume_percent`, 50 to 99, in Settings, item 11. It changes nothing for the user. It is read when a program
+too, as `ended`. The owner sets the part with `user_volume_percent`, 50 to 99, in Settings, item 11. What a renewal carried over is part of the volume here. It changes nothing for the user. It is read when a program
 asks, so nothing is sent.
 
 #### When something is missing
@@ -388,6 +389,49 @@ At most 253 clients are connected, since the VPN network is a /24. Measured part
 
 The Scale run measures the whole, with 24 hours and 30 days in the file of every user, and its limit is one second. It took 0.37 to 0.52 s with 253
 users and 0.37 to 0.54 s with 1,000. A slow disk makes the writes longer; only the usage lock waits for them.
+
+### Renewing a user (G10)
+
+`users.renew` (#114) gives a user new days and a new volume, and the count of the volume starts again. `darban user renew` and item 9 of a
+user in the menu do the same. The core knows no price and no payment: a program that sells asks for it after it was paid.
+
+**What the user gets.** The values of a base plan as they are now, or a volume and days by value, 0 for no limit. A value given beside a plan wins,
+and `plan` names that plan all the same. Without a plan both values are needed, the reset and the kind of start stay the user's own, and `plan` is
+empty. A removed plan is `not_found`. With the start `created` the days count from the renewal, with `first` from the next connection. No profile is
+made and no certificate issued or revoked. A suspended user stays suspended. The menu and the command name each active profile whose certificate
+ends before the new days do.
+
+**What is left** is lost with `fresh` and added with `add`. A request may say which; otherwise the setting `renew_remaining` does, `fresh` when it is not
+set. The answer and the audit log say which one was used.
+
+| With `add` | Days | Volume |
+| --- | --- | --- |
+| Days and volume are left | added, a day that has begun as a whole one | added |
+| The days are over | nothing | nothing, whatever was left |
+| The volume is used up | added | nothing |
+| The days still wait for the first connection | all added, and they go on waiting | added |
+| No limit before, or none after | nothing on that side | nothing on that side |
+
+- Days that ran already and are carried over do not wait again: all days then count from the renewal, also with the start `first`.
+- No more days are carried over than the user had. A start in the future is a clock that was wrong.
+- When the usage cannot be read, nobody can tell what is left: `add` is refused, and `fresh` works.
+- A sum above the largest days or volume is refused, and nothing is changed.
+
+**The volume that is carried over counts once.** It is not in `volume`, which holds for every period, but beside it, in the first period after the
+renewal. Without a reset that lasts until the next renewal. Whether the first period still runs is said by the file of usage (`turns`, how many periods have
+passed), so when the clock had jumped ahead the carried volume comes back with its period. A period that ends while the days wait is not one of
+them. `carried` of a user says how much counts now. `set-volume` sets the whole volume and drops it; `add-volume` and an add-on keep it. One function
+(`User.ceiling`) is the limit of now for whoever compares: the list of the refused, the watcher, new profiles and links, and `overview.attention`.
+
+**One write.** The user's file is written once, with the days, the volume, the reference and the ID of the renewal, and that is the whole
+renewal. The file of usage keeps the ID its count began for. Whoever reads it or counts, the check, the end of a session or the next
+renewal, compares the two first, and starts the count again when they differ, before anything is added. So a stop between the two files loses nothing and repeats
+nothing. The ID is random and not a number, because the two files may be of two moments, as in a backup made during a renewal: two
+numbers could then be the same by chance. A user who was never renewed keeps their count.
+
+The renewal acts at once, in `users_limits_act`: whoever was refused connects with the same profiles, and an open session goes on. A service
+renews only a user it reaches, and one that does not count for `max_users` only within it. With a `reference` a renewal is done once,
+also when the setting has changed since; the command then finishes a step that was not done the first time.
 
 ### Who is an active user
 

@@ -3304,6 +3304,33 @@ test_user_ending_days_setting() {
     has 'and the default is used' 'Users ending soon        3 days before the end' "$out"
 }
 
+test_renew_remaining_setting() {
+    # What a renewal does with the days and the volume that are left, when it does not say itself.
+    local out rc
+    has 'Settings shows the default' '12  Renewal before the end   starts fresh' "$(menu '7\n0\n0\n')"
+    out=$(menu '7\n12\n\n0\n0\n')
+    has 'the screen explains both ways' 'give 35 days and 60 GB' "$out"
+    if grep -q '^RENEW_REMAINING=' "$E/cfg/config"; then result 0 'Enter saves nothing'; else result 1 'Enter saves nothing'; fi
+    out=$(menu '7\n12\n2\n0\n0\n')
+    has 'the other way is saved' 'Saved: a renewal adds what is left' "$out"
+    has 'and Settings shows it at once' 'Renewal before the end   adds what is left' "$out"
+    grep -qx 'RENEW_REMAINING=add' "$E/cfg/config"; rc_is 'it is in the file' 0 "$?"
+    menu '7\n10\n6\n0\n0\n' >/dev/null
+    [[ $(grep -c '^RENEW_REMAINING=add$' "$E/cfg/config") == 1 ]]; rc_is 'another setting keeps it, once' 0 "$?"
+    out=$(mgr settings set renew_remaining=add)
+    has 'the value it has already changes nothing' 'renew_remaining is add already; nothing changed.' "$out"
+    out=$(mgr settings set renew_remaining= --json); rc=$?
+    rc_is 'an empty value is the default' 0 "$rc"
+    has 'which is fresh' '"name":"renew_remaining","value":"fresh"' "$out"
+    out=$(mgr settings set renew_remaining=lost --json); rc=$?
+    rc_is 'another word fails' 1 "$rc"
+    has 'as invalid' '"reason":"invalid"' "$out"
+    sed -i '/^RENEW_REMAINING=/d' "$E/cfg/config"
+    printf 'RENEW_REMAINING=lost\n' >> "$E/cfg/config"
+    out=$(menu '7\n0\n0\n')
+    has 'a bad value in the file is said' 'Invalid RENEW_REMAINING' "$out"
+    has 'and the default is used' 'Renewal before the end   starts fresh' "$out"
+}
 test_user_volume_percent_setting() {
     # From what part of their volume a user needs attention is a setting, in whole percent from 50 to 99.
     local out rc
@@ -9222,6 +9249,131 @@ test_a_change_of_the_volume_acts_at_once() {
     menu '2\nKian\n1\n8\n0\n1\n\n\n0\n' >/dev/null
     has '0 is no limit' $'\t0\t30d\t' "$(users_of get --id "$user")"
 }
+renewal_of() { users_of get --id "$user" | awk -F '\t' '$1 == "renewal" {print $4, $5, $6, $7}'; }
+limits_of() { users_of get --id "$user" | awk -F '\t' '$1 == "user" {print $4, $5, $6, $7}'; }
+test_a_renewal_of_a_user() {
+    # G10, #114: new days and a new volume, and the count starts again. Whoever was refused connects at once, with the same
+    # profiles, what is left is lost or added, and with a reference it is done once.
+    local out rc id user plan start again
+    time_here Kian --days 30 --volume 1000
+    mgmt_stub
+    start=$(date -u +%s)
+    sessions_moved "$id" "$start" 500 500
+    mgr sweep >/dev/null 2>&1
+    rc_is 'the volume of the user is used up' no "$(connects "$id")"
+    plan=$(users_of plan-create --name Monthly --kind base --bytes 5000 --days 30 --profiles 1 --reset 30d --start created | awk -F '\t' 'NR == 1 {print $2}')
+    # What the open session moved after the last check is of the period before.
+    sessions_moved "$id" "$start" 500 700
+    : > "$STUB_LOG"
+    out=$(mgr user renew "$user" --plan "$plan" --reference r-1); rc_is 'a renewal from a plan succeeds' 0 "$?"
+    has 'it says what the user has now' 'Renewed: 30 days, 5.0 KB every 30 days. The count of the volume starts now.' "$out"
+    has 'and that nothing was carried over' 'It started fresh: nothing was carried over.' "$out"
+    rc_is 'the limits are those of the plan' "$plan 5000 30d 30" "$(limits_of)"
+    rc_is 'nothing is used' '0 open' "$(used_of)"
+    rc_is 'the same profile connects at once' yes "$(connects "$id")"
+    grep -q "user renewed: $user, 30 days and 5000 bytes (0 is no limit); what was left: fresh, 0 days and 0 bytes carried over" "$STUB_LOG"
+    rc_is 'the audit log says the renewal' 0 "$?"
+    lacks 'a certificate that lasts longer is not named' 'The certificate of' "$out"
+
+    # The same request again, late, with the setting changed.
+    mgr settings set renew_remaining=add >/dev/null
+    again=$(users_of get --id "$user")
+    : > "$STUB_LOG"
+    out=$(mgr user renew "$user" --plan "$plan" --reference r-1); rc_is 'the same reference again succeeds' 0 "$?"
+    has 'says so' 'nothing is renewed again' "$out"
+    [[ $(users_of get --id "$user") == "$again" ]]; rc_is 'and changes nothing' 0 "$?"
+    if grep -q 'user renewed' "$STUB_LOG"; then result 0 'nor is it in the audit log'; else result 1 'nor is it in the audit log'; fi
+    out=$(cli_stdout user renew "$user" --plan "$plan" --days 5 --reference r-1 --json); rc_is 'another request with it fails' 1 "$?"
+    rc_is 'as used' reference_used "$(json_at 'd["reason"]' <<<"$out")"
+
+    # What is left is added, as the setting says now; the volume counts beside the new one.
+    sessions_moved "$id" "$start" 500 1700
+    out=$(cli_stdout user renew "$user" --volume 2000 --days 10 --json); rc_is 'a renewal by value succeeds' 0 "$?"
+    rc_is 'the JSON says what was carried over' "['add', '30', '4000']" \
+        "$(json_at '[[r["fields"][k] for k in ("remaining", "days", "volume")] for r in d["records"] if r["kind"] == "renewal"][0]' <<<"$out")"
+    rc_is 'the days are added, the volume is not' '- 2000 30d 40' "$(limits_of)"
+    rc_is 'it counts beside it' 'add 30 4000 4000' "$(renewal_of)"
+    sessions_moved "$id" "$start" 500 6700
+    mgr sweep >/dev/null 2>&1
+    rc_is 'with 5000 of 2000 and 4000 used' '5000 open' "$(used_of)"
+    rc_is 'the user connects' yes "$(connects "$id")"
+    has 'the limits say it' 'Used 5.0 KB of 6.0 KB; 1.0 KB left.' "$(mgr user set-reset "$user" 30d)"
+    sessions_moved "$id" "$start" 500 7700
+    mgr sweep >/dev/null 2>&1
+    rc_is 'and after 6000 they are refused' no "$(connects "$id")"
+    out=$(mgr user renew "$user" --volume 2000 --days 10 --remaining fresh); rc_is 'a renewal can choose the other way' 0 "$?"
+    rc_is 'then nothing is carried over' 'fresh 0 0 0' "$(renewal_of)"
+
+    # Days that are over leave nothing, and the user is let in again.
+    user_back 11
+    mgr sweep >/dev/null 2>&1
+    rc_is 'the days are over' no "$(connects "$id")"
+    out=$(mgr user renew "$user" --volume 2000 --days 10 --start first --remaining add); rc_is 'the user is renewed' 0 "$?"
+    has 'nothing is left of them' 'Nothing was left to add.' "$out"
+    rc_is 'and connects at once' yes "$(connects "$id")"
+
+    # A suspended user stays suspended; and a certificate that ends before the days is named.
+    mgr user suspend "$user" >/dev/null
+    out=$(mgr user renew "$user" --volume 0 --days 36500 --remaining fresh); rc_is 'a suspended user is renewed' 0 "$?"
+    has 'and told how to resume' "sudo darban user resume $user" "$out"
+    has 'a certificate that ends before the days is named' 'The certificate of Kian' "$out"
+    has 'with what to do' 'before the days of the user do. A renewal makes no new one' "$out"
+    rc_is 'they do not connect' no "$(connects "$id")"
+    mgr user resume "$user" >/dev/null
+    rc_is 'until they are resumed' yes "$(connects "$id")"
+
+    # A list that was not written is partial, and the same request finishes it.
+    users_of set-volume --id "$user" --bytes 1 >/dev/null
+    sessions_moved "$id" "$start" 500 8700
+    mgr sweep >/dev/null 2>&1
+    rc_is 'used up again' no "$(connects "$id")"
+    out=$(DARBAN_TEST_FAIL=denied_sync mgr user renew "$user" --volume 9000 --days 30 --remaining fresh --reference r-2); rc_is 'a list that was not written is partial, exit 3' 3 "$?"
+    rc_is 'the user is renewed' '- 9000 30d' "$(limits_of | cut -d ' ' -f 1-3)"
+    out=$(mgr user renew "$user" --volume 9000 --days 30 --remaining fresh --reference r-2); rc_is 'the same request again' 0 "$?"
+    rc_is 'finishes it' yes "$(connects "$id")"
+
+    # Refused, with nothing changed.
+    again=$(users_of get --id "$user")
+    for out in '' '--volume 5' '--days 5' '--volume 5 --days 5 --remaining keep' '--volume 5 --days 5 --name x' '--volume 5 --days 5 more'; do
+        # shellcheck disable=SC2086 # the words of one command
+        mgr user renew "$user" $out >/dev/null; rc_is "user renew $out" 2 "$?"
+    done
+    out=$(cli_stdout user renew "$user" --volume 5 --days 5 --if-version 1 --json); rc_is 'a version that is not now' 1 "$?"
+    rc_is 'is a conflict' conflict "$(json_at 'd["reason"]' <<<"$out")"
+    out=$(cli_stdout user renew "$user" --plan "${user//[0-9]/a}" --json); rc_is 'a plan that is not there' 1 "$?"
+    rc_is 'is not found' not_found "$(json_at 'd["reason"]' <<<"$out")"
+    [[ $(users_of get --id "$user") == "$again" ]]; rc_is 'and nothing changed' 0 "$?"
+}
+test_the_menu_renews_a_user() {
+    # #114: menu 2, the user, 9. Enter at each question is the same again, the way of the setting, and Yes.
+    local out id user plan
+    time_here Kian --days 30 --volume 1000
+    out=$(menu '2\nKian\n1\n9\n\n\n\n1\n\n\n0\n')
+    has 'the menu offers it' 'Renew the user (new days and a new volume)' "$out"
+    has 'the same as now is first' 'The same as now (30 days, 1.0 KB)' "$out"
+    has 'what is left is asked about' 'Left now: 30 days and 1.0 KB. What becomes of it?' "$out"
+    has 'what is lost is said' 'Lost: 30 days and 1.0 KB.' "$out"
+    rc_is 'Enter starts fresh' 'fresh 0 0 0' "$(renewal_of)"
+    rc_is 'with the same limits' '- 1000 never 30' "$(limits_of)"
+
+    plan=$(users_of plan-create --name Monthly --kind base --bytes 5000000000 --days 60 --profiles 1 --reset 30d | awk -F '\t' 'NR == 1 {print $2}')
+    out=$(menu '2\nKian\n1\n9\n2\n2\n\n1\n\n\n0\n')
+    has 'a plan is offered' 'Monthly (60 days, 5.0 GB every 30 days)' "$out"
+    has 'the summary has both' '90 days, 5.0 GB every 30 days + 1.0 KB left from before (first 30 days only)' "$out"
+    rc_is 'what is left is added' 'add 30 1000 1000' "$(renewal_of)"
+    rc_is 'the plan is the plan of the user' "$plan 5000000000 30d 90" "$(limits_of)"
+    has 'the user shows it' '5.0 GB every 30 days + 1.0 KB left from before (this period only)' "$out"
+
+    # Now the plan of the user is first. Other values: Enter keeps each, and carried days are not among them.
+    users_of plan-remove --plan "$plan" >/dev/null
+    menu '2\nKian\n1\n9\n2\n\n7\n\n\n1\n\n\n0\n' >/dev/null
+    rc_is 'Enter keeps the days without those that were carried over, and a number is gigabytes' '- 7000000000 30d 60' "$(limits_of)"
+
+    # No is no.
+    out=$(menu '2\nKian\n1\n9\n1\n1\n1\n1\n\n\n0\n')
+    has 'the summary can be refused' 'Cancelled; nothing changed.' "$out"
+    rc_is 'and nothing changes' '- 7000000000 30d 60' "$(limits_of)"
+}
 test_a_restore_puts_back_what_a_user_used() {
     # G21: what a user of the backup has used comes back with them; a user this server has keeps their count; and a restore that is
     # undone leaves neither.
@@ -9244,6 +9396,8 @@ test_a_restore_puts_back_what_a_user_used() {
     has 'and it says that the count starts at 0' 'so the usage of those it brought back starts at 0' "$out"
     user=$late
     rc_is 'as it does' '0 open' "$(used_of)"
+    # A renewed user: the count that comes back is the one of their renewal, so it does not begin anew.
+    mgr user renew "$late" --volume 1000 --days 30 >/dev/null
 
     start=$(date -u +%s)
     printf 'open %s %s 0 200\nopen %s %s 0 1000\n' "$(cn_of Kian)" "$start" "$(cn_of Late)" "$start" | users_of count >/dev/null
@@ -9258,6 +9412,7 @@ test_a_restore_puts_back_what_a_user_used() {
     ok_if 'and leaves neither the user nor what they used' test ! -e "$E/varlib/users/$late.json" -a ! -e "$E/varlib/usage/$late.json"
     out=$(restored "$E/backup.tar"); rc_is 'the restore succeeds' 0 "$?"
     user=$late
+    rc_is 'a renewed user comes back with their renewal' 'fresh 0 0 0' "$(renewal_of)"
     rc_is 'the user comes back with what they used' '1000 used_up' "$(used_of)"
     rc_is 'and is refused from the first moment' no "$(connects "$(cn_of Late)")"
     user=$kian
@@ -12730,6 +12885,7 @@ test_g16_no_writer_changes_anything_while_a_change_waits() {
         'act_set_link_hours 6'
         'act_set_user_ending_days 7'
         'act_set_user_volume_percent 80'
+        'act_set_renew_remaining add'
         'act_toggle_update_notice'
         'act_set_countries kz'
         'act_set_country_mode no'
@@ -12782,6 +12938,7 @@ test_g16_no_writer_changes_anything_while_a_change_waits() {
         'act_set_link_hours 6'
         'act_set_user_ending_days 7'
         'act_set_user_volume_percent 80'
+        'act_set_renew_remaining add'
         'act_toggle_update_notice'
         'act_block_address 1.2.3.4'
         'act_set_dns_upstream 9.9.9.9'

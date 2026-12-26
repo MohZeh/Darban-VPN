@@ -181,6 +181,9 @@ func TestRulesOfPersons(t *testing.T) {
 			return err
 		}, ErrForbidden},
 		{"a verb not built yet, even by an owner", func(s *Store, ids map[Role]string) error {
+			// Every verb of the table is built, so one is taken out for a moment.
+			delete(built, "users.renew")
+			defer func() { built["users.renew"] = true }()
 			_, err := s.check(mustLoad(s), byPerson(ids[Owner]), "users.renew")
 			return err
 		}, ErrNotBuilt},
@@ -295,15 +298,13 @@ func TestWhoami(t *testing.T) {
 	if err != nil || me.Person == nil || me.Person.ID != ids[Owner] || me.Role != Owner {
 		t.Fatalf("whoami: %+v, %v", me, err)
 	}
-	for _, verb := range []string{"persons.set_role", "persons.add", "whoami"} {
+	for _, verb := range []string{"persons.set_role", "persons.add", "users.renew", "whoami"} {
 		if !slices.Contains(me.Verbs, verb) {
 			t.Errorf("an owner through a console may %s", verb)
 		}
 	}
-	for _, verb := range []string{"users.renew", "persons.add_owner"} {
-		if slices.Contains(me.Verbs, verb) {
-			t.Errorf("an owner through a console is told of %s", verb)
-		}
+	if slices.Contains(me.Verbs, "persons.add_owner") {
+		t.Error("an owner through a console is told of persons.add_owner")
 	}
 	// A viewer reads, and keeps their own account (G19b); no verb that changes a user, a setting or a person.
 	me, _ = s.Whoami(byPerson(ids[Viewer]))

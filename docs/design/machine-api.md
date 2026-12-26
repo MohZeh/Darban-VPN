@@ -453,6 +453,9 @@ command (H1). The installer, its checksums and the way back are those of the men
 - **`users.add_days` and `users.add_volume`** run `darban user add-days` and `add-volume`, with the bounds and refusals
   of the group actions: a user with no limit has nothing to add to. The result is the user after the change. One whose
   `reference` did it before is answered with the user, before `if_version` and the limits are looked at.
+- **`users.renew`** runs `darban user renew`, under the CA lock, with the same `partial` as `users.set_duration`
+  ([Renewing a user](users-and-profiles.md#renewing-a-user-g10)). Params that no renewal could have are `invalid` before anything is run. When
+  `remaining` is left out the command reads the setting `renew_remaining`. A renewal whose `reference` was done before is answered with the user.
 - **`users.expiring`** is what `darban expiring --json` says, limited to what the caller reaches. `days` 0 is the
   server's own warning. A certificate names the user who holds it (`user`), since a profile is named together with its
   user; one that no user holds is shown only to a caller that reaches every user.
