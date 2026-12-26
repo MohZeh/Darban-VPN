@@ -13,6 +13,7 @@ out() { local line; for line in "$@"; do printf '%s\n' "$line"; printf '%s\n' "$
 must() { "$@" >"$W/must.log" 2>&1 || { echo "SETUP FAILED: $*"; tail -n 40 "$W/must.log"; exit 1; }; }
 rsa() { local pki=$1; shift; EASYRSA_PKI=$pki EASYRSA_BATCH=1 EASYRSA_ALGO=ec EASYRSA_CURVE=prime256v1 EASYRSA_CRL_DAYS=180 /usr/share/easy-rsa/easyrsa "$@" </dev/null; }
 
+keep() { mkdir -p "$W/kept$1" && cp -- "$1/issued/$2.crt" "$1/private/$2.key" "$W/kept$1/" || { echo "SETUP FAILED: no files of $2"; exit 1; }; }
 out "### Ubuntu $VERSION_ID"
 if (( TOOL )); then
     must bash setup/server-setup.sh --yes --host 127.0.0.1 --port 1194
@@ -53,11 +54,15 @@ out "OpenVPN $(openvpn --version | awk 'NR == 1 {print $2}'), $(openssl version)
 must rsa "$TWO" init-pki
 EASYRSA_REQ_CN='Second CA' must rsa "$TWO" build-ca nopass
 must rsa "$TWO" build-client-full b-ok nopass
+keep "$TWO" b-ok
 must rsa "$TWO" build-client-full b-listed nopass
+keep "$TWO" b-listed
 must rsa "$TWO" revoke b-listed
 must rsa "$TWO" gen-crl
 must rsa "$ONE" build-client-full a-ok nopass
+keep "$ONE" a-ok
 must rsa "$ONE" build-client-full a-listed nopass
+keep "$ONE" a-listed
 must rsa "$ONE" revoke a-listed
 must rsa "$ONE" gen-crl
 cat "$ONE/ca.crt" "$TWO/ca.crt" >"$SRV/two-cas.crt"
@@ -70,7 +75,7 @@ restart() { systemctl restart "$UNIT"; sleep 2; systemctl is-active "$UNIT" >/de
 profile() {
     # profile <pki> <name>: a client's file, always with the first CA, which made the server's certificate.
     printf 'client\ndev tun\nproto udp4\nremote 127.0.0.1 1194\nnobind\nremote-cert-tls server\nconnect-retry-max 1\nhand-window 10\nexplicit-exit-notify 1\n<ca>\n%s\n</ca>\n<cert>\n%s\n</cert>\n<key>\n%s\n</key>\n<tls-crypt>\n%s\n</tls-crypt>\n' \
-        "$(cat "$ONE/ca.crt")" "$(openssl x509 -in "$1/issued/$2.crt")" "$(cat "$1/private/$2.key")" "$(cat "$SRV/tls-crypt.key")"
+        "$(cat "$ONE/ca.crt")" "$(openssl x509 -in "$W/kept$1/$2.crt")" "$(cat "$W/kept$1/$2.key")" "$(cat "$SRV/tls-crypt.key")"
 }
 up() {
     # up <file> <device>: 0 when the client connects in 12 seconds.
@@ -136,6 +141,7 @@ cn=$(darban profile add "$user" --json | tee "$W/profile.json" | field client na
 [[ -n $cn ]] || { cat "$W/user.json" "$W/profile.json"; exit 1; }
 out "- after creating a user with a profile, CRLs in the file: $(held)"
 must rsa "$TWO" build-client-full "$cn" nopass
+keep "$TWO" "$cn"; keep "$ONE" "$cn"
 get() { "$CORE" users get --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --id "$user" | grep -E '^(usage|user|days)' | tr '\t' ' ' | paste -sd ';'; }
 seen() { grep -E '^(last_seen|last_connect|session_)' "/var/lib/darban/clients/$cn" 2>/dev/null | paste -sd ' '; }
 check() { sleep 4; systemctl start darban-sweep.service; sleep 1; }
@@ -147,14 +153,21 @@ check; out "- after it: \`$(get)\` \`$(seen)\`"
 try 'first CA, the profile itself' "$ONE" "$cn"
 check; out "- after it: \`$(get)\`"
 profile "$ONE" "$cn" >"$W/own.ovpn"; profile "$TWO" "$cn" >"$W/other.ovpn"
-up "$W/own.ovpn" tun9 && echo own up; up "$W/other.ovpn" tun8 && echo other up; sleep 2
+up "$W/own.ovpn" tun9 && echo own up; up "$W/other.ovpn" tun8 && echo other up; sleep 2; tail -n 4 "$W/tun9.log" "$W/tun8.log"
 cat >"$W/sessions.py" <<'PY'
 import socket, sys, time
 s = socket.socket(socket.AF_UNIX)
 s.connect("/run/openvpn-server/darban.sock")
 s.sendall(b"status 2\nquit\n")
-time.sleep(1)
-print(sum(line.startswith("CLIENT_LIST," + sys.argv[1] + ",") for line in s.recv(65536).decode().splitlines()))
+s.settimeout(5)
+data = b""
+while True:
+    part = s.recv(65536)
+    if not part:
+        break
+    data += part
+lines = [line for line in data.decode().splitlines() if line.startswith("CLIENT_LIST")]
+print(sum(sys.argv[1] in line for line in lines), "of", len(lines))
 PY
 out "- both at once: sessions of the name on the server: $(python3 "$W/sessions.py" "$cn")"
 down tun8; down tun9
