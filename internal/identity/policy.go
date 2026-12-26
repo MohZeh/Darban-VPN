@@ -174,7 +174,7 @@ var table = []verb{
 	v("shares.list", "G8c", ScopeRead, readers, "own"),
 	v("shares.end", "G8c", ScopeManage, staff, "own"),
 	// G10: renew, suspend, group actions.
-	v("users.renew", "G10", ScopeManage, staff, "own"),
+	v("users.renew", "G10", ScopeManage, staff, "root", "own"),
 	v("users.suspend", "G10", ScopeManage, staff, "root", "own"),
 	v("users.resume", "G10", ScopeManage, staff, "root", "own"),
 	v("groups.suspend", "G10", ScopeManage, staff),

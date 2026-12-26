@@ -121,7 +121,7 @@ sudo $core users assign $at --id USER_ID --program PROGRAM_ID
 removed and their days have not ended, suspended or not.
 
 - **What it binds.** Whatever the service asks for that makes one more user active: `users.create`, `profiles.add`,
-  `users.add_days`, `users.set_duration`, `users.set_start` and `users.addon`. Past the cap it is `user_limit_reached`. One
+  `users.add_days`, `users.set_duration`, `users.set_start`, `users.addon` and `users.renew`. Past the cap it is `user_limit_reached`. One
   place in the store decides, for every verb: it looks at whether the user counted before the change and counts after it.
 - **What it does not bind.** A change that leaves the number the same or lower, also above a cap that was lowered. The owner,
   operators and root. A service with the reach `all` that changes a user of another: its own number does not grow.
