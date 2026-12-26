@@ -424,21 +424,31 @@ if want commands; then
     compare status 'darban status' '' 'darban status' "bash $BASE_DIR/darban status"
     # G21: the five-minute check with a volume limit on every user, and the usage of the connected ones to write. The OpenVPN here
     # has no clients, so what it would say of them is counted by the command the check runs, right before it.
+    # The users of these clients are made first, as the menu does it when it opens. A revoked client is a user too, without a limit here.
+    serial=$(bash -c '. /usr/local/lib/darban/common.sh; darban_server_serial')
+    "$CORE" users migrate --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --pki /root/pki --ledger /var/lib/darban/clients \
+        --server-serial "$serial" >"$WORK/migrate.log"
     darban sweep >/dev/null
     volumes() {
-        # volumes <bytes>: the volume of every user, in the store itself.
+        # volumes <bytes>: the volume of every user with a working profile, in the store itself.
         python3 - /var/lib/darban/users "$1" <<'EOF'
 import glob, json, os, sys
-users = [p for p in glob.glob(sys.argv[1] + "/*.json") if len(os.path.basename(p)) == 37]
-for path in users:
+users = 0
+for path in glob.glob(sys.argv[1] + "/*.json"):
+    if len(os.path.basename(path)) != 37:
+        continue
     user = json.load(open(path))
+    if all(p["status"] != "active" for p in user["profiles"]):
+        continue
+    users += 1
     user["volume"] = int(sys.argv[2])
     with open(path, "w") as out:
         json.dump(user, out)
-print("users:", len(users), "volume:", sys.argv[2])
+print("users:", users, "volume:", sys.argv[2])
 EOF
     }
-    volumes 1000000000000000
+    volumes 1000000000000000 | tee "$WORK/volumes.log"
+    grep "^users: $CLIENTS " "$WORK/volumes.log" >/dev/null || { tail -n 5 "$WORK/migrate.log"; echo "FAIL: the clients are not $CLIENTS users."; exit 1; }
     cat >"$WORK/count-and-sweep.sh" <<'EOF'
 # count-and-sweep.sh <connections> <how many> <start of the sessions> <darban-core>: more bytes at each run, so each run writes.
 moved=$(( $(date +%s%N) / 1000 - $3 * 1000000 ))

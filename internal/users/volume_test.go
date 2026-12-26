@@ -451,13 +451,19 @@ func tableOf(how string, bytes uint64) string {
 }
 
 func TestTheEndOfASessionHasWhatTheKernelCounted(t *testing.T) {
+	if _, err := os.Stat("/proc/sys/kernel/random/boot_id"); err != nil {
+		t.Skip("no boot ID")
+	}
 	m := newMetered(t)
+	// The commands go by the clock of the machine, not by the test's.
+	m.store.Now = time.Now
 	if _, err := m.store.SetVolume(root, m.user, 1000000); err != nil {
 		t.Fatal(err)
 	}
 	now := m.store.now()
 	m.start = now - 60
 	m.change(t, func(u *User) {
+		u.Created = now - day
 		for i := range u.Profiles {
 			u.Profiles[i].Created = now - day
 		}

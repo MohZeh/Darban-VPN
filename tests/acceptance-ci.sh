@@ -669,7 +669,7 @@ for vol_proto in UDP TCP; do
     darban user add-volume "$vol_user" 100000000 >/dev/null
     t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-4.log" 30 || { echo 'FAIL: the same profile does not connect with more volume.'; tail -n 20 "$LOG/vol-$vol_proto-4.log"; exit 1; }
     t1_disconnect_ns
-    t1_summary "- Usage over $vol_proto: $vol_used bytes counted for 245,600 inside the tunnel."
+    t1_summary "- Usage over $vol_proto: $vol_used bytes counted for 368,400 inside the tunnel, in two sessions, one of which no check saw."
     echo "PASS: over $vol_proto the usage of a user is counted, and once the volume is used up the check ends the session and the profile is refused until there is more."
 done
 darban user set-volume "$vol_user" 0 >/dev/null
