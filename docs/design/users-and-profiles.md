@@ -276,8 +276,8 @@ that belongs to somebody else by now costs one check too many, and never a conne
   measures it from the limit to the last byte. On Ubuntu 24.04 and 26.04 it was 3.9 to 4.0 seconds over UDP, 2.9 to 3.1 over TCP and 4.0 to
   4.5 over UDP without DCO: 36 to 57 MB at 100 Mbit/s. The client moved 0.45 to 2 Gbit/s there, and passed the limit by 230 to 990 MB.
 - **The cost.** With 253 limited users connected and nobody near a limit, the watcher and every `nft` it runs together take less than 1% of one
-  processor core; the Scale run fails otherwise. It measured 0.12% to 0.17%, 6 to 8 ms for each reading.
-  The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 25% to
+  processor core; the Scale run fails otherwise. It measured 0.11% to 0.17%, 6 to 8 ms for each reading.
+  The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 24% to
   36% of one core.
 
 #### What can be forged
