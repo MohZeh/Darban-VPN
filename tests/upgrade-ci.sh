@@ -3,9 +3,12 @@
 # First, short, v1.0.0-rc.10, which had no connection events: the update turns them on. Then runs of darban during
 # updates. Then, whole, v1.0.1, the release most servers have: the update with a client connected and a link open, the
 # way back refused by the data format and then taken, what v1.0.1 does with what this code wrote, its own uninstall, and
-# this code installed again. A client connects after every step. Ends with this code installed, with a server.
+# this code installed again. Last, the server is removed and set up by this code, with a user of its own for OpenVPN, which
+# is nobody until then. A client connects after every step. Ends with this code installed, with a server.
 #   upgrade-ci.sh --i-know
 set -Eeuo pipefail
+# shellcheck source=tests/lib-ids.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib-ids.sh"
 [[ ${1:-} == --i-know ]] || { echo 'This reconfigures the machine. Usage: upgrade-ci.sh --i-know' >&2; exit 2; }
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 RC=v1.0.0-rc.10
@@ -69,6 +72,8 @@ gone_within() {
 }
 last_connect() { awk -F= '$1=="last_connect" {print $2}' "$LEDGER/$1" 2>/dev/null || true; }
 link_code() { curl -ks --max-time 10 -o /dev/null -w '%{http_code}' "$1" || true; }
+openvpn_runs_as() { stat -c %U "/proc/$(systemctl show -p MainPID --value "$UNIT")"; }
+own_account() { getent passwd darban-openvpn >/dev/null || getent group darban-openvpn >/dev/null; }
 file_gone() { local attempt; for attempt in $(seq 1 15); do [[ -e $1 ]] || return 0; sleep 1; done; return 1; }
 account() { getent passwd darban-link >/dev/null || getent group darban-link >/dev/null; }
 release() {
@@ -223,6 +228,10 @@ bash setup/install.sh | tee "$LOG/rel-update.log"
 [[ $(darban version) == "$(cat VERSION)" ]]
 cmp "$LOG/rel-server.conf" "$CONF" || { echo "FAIL: the update changed server.conf of a UDP server from $REL."; diff "$LOG/rel-server.conf" "$CONF" || true; exit 1; }
 [[ $(starts_since "$start") == 0 ]] || { echo "FAIL: the update from $REL restarted OpenVPN."; exit 1; }
+# OpenVPN keeps nobody, the user of a server this version did not set up, and no other user is made.
+grep -qx 'user nobody' "$CONF"
+[[ $(openvpn_runs_as) == nobody ]]
+if own_account; then echo 'FAIL: the update made a user for an OpenVPN that runs as nobody.'; exit 1; fi
 kill -0 "$client"
 [[ $(grep -c 'Initialization Sequence Completed' "$LOG/rel1.log") == 1 ]] || { echo 'FAIL: the update broke the open session.'; exit 1; }
 darban connected | grep rel1 >/dev/null
@@ -232,14 +241,25 @@ disconnect
 if grep 'maxseg size set 1280' /etc/darban/nat.nft >/dev/null; then echo 'FAIL: the update left a TCP MSS rule of 1280.'; exit 1; fi
 darban status >"$LOG/rel-status.log" 2>&1 || true
 grep 'Listening on UDP 1194' "$LOG/rel-status.log" >/dev/null
+grep 'OpenVPN runs as nobody, a user other programs may run as too' "$LOG/rel-status.log" >/dev/null
+[[ $(stat -c %U /run/darban-events/new) == nobody ]]
 # The link v1.0.1 made: served now by darban-core as its own user, and ended by the connection.
 account
 [[ $(link_code "$url") == 200 ]] || { echo "FAIL: a link of $REL does not open after the update."; exit 1; }
 [[ $(stat -c %U "/proc/$(systemctl show -p MainPID --value darban-links.service)") == darban-link ]]
 [[ $(systemctl show -p MemoryMax --value darban-links.service) == 201326592 ]] || { echo 'FAIL: the update left the unit of the link service without its memory limit.'; exit 1; }
+before=$(last_connect rel2)
 connect "$LOG/rel2.ovpn" "$LOG/rel2.log"
 gone_within "$url" 30
 disconnect
+# The connection of an OpenVPN that runs as nobody still reaches the client record.
+for attempt in $(seq 1 10); do
+    if [[ $(last_connect rel2) != "$before" ]]; then break; fi
+    sleep 1
+done
+[[ $(last_connect rel2) != "$before" ]] || { echo 'FAIL: after the update a connection was not recorded.'; exit 1; }
+[[ -z $(ls -A /run/darban-events/bad) ]]
+echo "PASS: after the update from $REL OpenVPN still runs as nobody, a client connects, and its connection is recorded."
 # The file v1.0.1 kept, by its own record.
 [[ -s /root/openvpn-clients/rel3.ovpn && -s /root/openvpn-clients/rel3.share ]]
 connect "$LOG/rel3.ovpn" "$LOG/rel3.log"
@@ -354,4 +374,23 @@ darban status >"$LOG/reinstalled-status.log" 2>&1 || { cat "$LOG/reinstalled-sta
 if grep 'Unknown setting' "$LOG/reinstalled-status.log" >/dev/null; then echo 'FAIL: this code does not know its own setting.'; exit 1; fi
 printf '7\n0\n0\n' | darban | grep 'Users ending soon  *7 days before the end' >/dev/null
 echo 'PASS: installed again, it needs no restart, the connection reaches the client record, and its setting is in force.'
+
+# The server that ran as nobody is removed, and one set up by this version has a user of its own.
+bash /usr/local/lib/darban/remove-server.sh --yes >"$LOG/rel-remove.log" 2>&1
+if own_account; then echo 'FAIL: darban-openvpn is there after the removal of a server that ran as nobody.'; exit 1; fi
+bash setup/server-setup.sh --yes --host 127.0.0.1 --port 1194 >"$LOG/own-setup.log" 2>&1
+bash setup/install.sh >"$LOG/own-install.log" 2>&1
+grep -qx 'user darban-openvpn' "$CONF" && grep -qx 'group darban-openvpn' "$CONF"
+[[ $(openvpn_runs_as) == darban-openvpn && $(stat -c %U /run/darban-events/new) == darban-openvpn ]]
+printf '1\nown1\n0\n' | darban >/dev/null
+own_id=$(cn_of own1)
+cp "/root/openvpn-clients/$own_id.ovpn" "$LOG/own1.ovpn"
+connect "$LOG/own1.ovpn" "$LOG/own1.log"
+for attempt in $(seq 1 10); do
+    if [[ -n $(last_connect "$own_id") ]]; then break; fi
+    sleep 1
+done
+[[ -n $(last_connect "$own_id") ]] || { echo 'FAIL: a connection to OpenVPN with a user of its own was not recorded.'; exit 1; }
+disconnect
+echo 'PASS: a server set up again by this version runs OpenVPN as darban-openvpn, and a connection is recorded.'
 echo 'All upgrade checks passed.'

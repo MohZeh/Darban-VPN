@@ -182,6 +182,8 @@ check_system() {
     if [[ -e $MARKER && ! -e $TOOL ]] && ! grep -qx setup_complete "$MARKER"; then RESUMING=1; fi
     if [[ -e $SERVER_DIR/server.conf ]] && (( ! RESUMING )); then die "$SERVER_DIR/server.conf already exists. Nothing was changed."; fi
     if [[ -e $PKI && ! -e $MARKER ]]; then die "$PKI already exists and this setup did not create it. Nothing was changed."; fi
+    # OpenVPN runs as a user of its own, which this setup makes. One that someone else made is never taken over.
+    if darban_openvpn_foreign; then echo 'Nothing was changed.' >&2; exit 1; fi
     # Some VPS containers do not offer a TUN device at all, and OpenVPN cannot run without one.
     modprobe tun 2>/dev/null || true
     [[ -c $TUN_DEV ]] || die "$TUN_DEV is missing. This VPS does not offer a TUN device; ask your provider to enable it."
@@ -543,6 +545,8 @@ write_server_config() {
     install -m 644 "$PKI/crl.pem" "$SERVER_DIR/crl.pem"
     [[ -s $SERVER_DIR/tls-crypt.key ]] || openvpn --genkey secret "$SERVER_DIR/tls-crypt.key"
     chmod 600 "$SERVER_DIR/tls-crypt.key"
+    # Before server.conf names it: OpenVPN does not run with a user that is not there.
+    darban_openvpn_account_make || die 'The user of OpenVPN could not be made, so server.conf was not written.'
     temp=$(mktemp "$SERVER_DIR/.server-conf.XXXXXXXX")
     # All data ciphers are AEAD and nothing compresses, which keeps the connection eligible for DCO.
     # The three forms of listeners lib/darban/config.sh reads: one port and proto, or two local lines for both.
@@ -572,8 +576,8 @@ EOF
     cat >>"$temp" <<EOF
 persist-key
 persist-tun
-user nobody
-group nogroup
+user $DARBAN_OPENVPN_NAME
+group $DARBAN_OPENVPN_NAME
 management /run/openvpn-server/darban.sock unix
 verb 3
 EOF
@@ -781,6 +785,8 @@ fi
 # The way back is in place before the first change, because the tool itself is installed only at the end.
 install -d -m 700 "$TOOL_LIB"
 install -m 700 setup/remove-server.sh setup/uninstall.sh "$TOOL_LIB/"
+# They remove the user of OpenVPN with it.
+install -m 600 lib/common.sh "$TOOL_LIB/common.sh"
 CHANGES_STARTED=1
 # A lost SSH connection must not stop apt half way; running the same command again shows where it stands.
 trap '' HUP

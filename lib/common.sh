@@ -60,7 +60,20 @@ DARBAN_SHARE_DIR=/run/darban-port-share
 DARBAN_SHARE_RULE=/etc/tmpfiles.d/darban-port-share.conf
 DARBAN_LINK_MARK=/var/lib/darban/link-group
 DARBAN_LINK_GECOS='Darban link service'
+# The system user and group OpenVPN runs as on a server this version set up, of one name. A server from before it keeps
+# nobody: server.conf names the user, and everything here reads it from there.
+DARBAN_OPENVPN_NAME=darban-openvpn
+DARBAN_OPENVPN_GECOS='Darban OpenVPN'
 darban_error() { printf 'ERROR: %s\n' "$*" >&2 || true; }
+darban_account_end() {
+    # darban_account_end <account>: every process of that account of this tool is ended, before the account goes.
+    local try
+    pkill -KILL -u "$1" >/dev/null 2>&1 || true
+    for try in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -u "$1" >/dev/null 2>&1 || break
+        sleep 0.2
+    done
+}
 darban_api_group_ours() {
     # darban_api_group_ours: 0 when the group darban-api is there and this tool made it: its GID is the one of the mark.
     local gid
@@ -81,17 +94,13 @@ darban_api_account_remove() {
     # darban_api_account_remove: the SSH account of programs goes, with its home: its processes are ended first, so no
     # connection over SSH is left. The group stays, with its members. An account this tool did not make is left as it
     # is, and so is its home; returns 1 when the account of this tool could not be removed.
-    local gid try
+    local gid
     if ! darban_api_account_ours; then
         if ! getent passwd "$DARBAN_API_NAME" >/dev/null 2>&1; then rm -rf -- "$DARBAN_API_HOME"; fi
         return 0
     fi
     gid=$(getent group "$DARBAN_API_NAME" 2>/dev/null | cut -d: -f3) || gid=''
-    pkill -KILL -u "$DARBAN_API_NAME" >/dev/null 2>&1 || true
-    for try in 1 2 3 4 5 6 7 8 9 10; do
-        pgrep -u "$DARBAN_API_NAME" >/dev/null 2>&1 || break
-        sleep 0.2
-    done
+    darban_account_end "$DARBAN_API_NAME"
     userdel -- "$DARBAN_API_NAME" >/dev/null 2>&1 || return 1
     # userdel takes the group of the same name with it when nobody else is in it: it is made again, with its GID, so
     # its mark still holds and the socket still has its group.
@@ -199,13 +208,9 @@ darban_link_account_remove() {
     # uninstall or before going back to a version that does not have them. The certificate of the links, which stays, is
     # root's alone again, so no later group with the same GID can read its key. An account or a group this tool did not
     # make stays. Returns 1 when something of this tool is left.
-    local try rc=0
+    local rc=0
     if darban_link_account_ours; then
-        pkill -KILL -u "$DARBAN_LINK_NAME" >/dev/null 2>&1 || true
-        for try in 1 2 3 4 5 6 7 8 9 10; do
-            pgrep -u "$DARBAN_LINK_NAME" >/dev/null 2>&1 || break
-            sleep 0.2
-        done
+        darban_account_end "$DARBAN_LINK_NAME"
         userdel -- "$DARBAN_LINK_NAME" >/dev/null 2>&1 || rc=1
     fi
     if [[ -d $DARBAN_LINK_CERTS ]]; then
@@ -218,6 +223,55 @@ darban_link_account_remove() {
     if ! getent group "$DARBAN_LINK_NAME" >/dev/null 2>&1; then rm -f -- "$DARBAN_LINK_MARK"; fi
     return "$rc"
 }
+darban_openvpn_account_there() { getent passwd "$DARBAN_OPENVPN_NAME" >/dev/null 2>&1; }
+darban_openvpn_account_ours() {
+    # darban_openvpn_account_ours: 0 when the account darban-openvpn is there as this tool makes it: a system user in the
+    # group of its name, with its comment, no home and no shell.
+    local line uid gid
+    line=$(getent passwd "$DARBAN_OPENVPN_NAME" 2>/dev/null) && gid=$(getent group "$DARBAN_OPENVPN_NAME" 2>/dev/null | cut -d: -f3) || return 1
+    uid=$(cut -d: -f3 <<<"$line")
+    [[ $uid =~ ^[0-9]+$ && -n $gid ]] && (( uid > 0 && uid < 1000 )) \
+        && [[ $(cut -d: -f4- <<<"$line") == "$gid:$DARBAN_OPENVPN_GECOS:/nonexistent:/usr/sbin/nologin" ]]
+}
+darban_openvpn_account_named() {
+    # darban_openvpn_account_named: 0 when server.conf runs OpenVPN as darban-openvpn, so it does not start without it.
+    awk -v name="$DARBAN_OPENVPN_NAME" '($1 == "user" || $1 == "group") && $2 == name {f = 1} END {exit !f}' "$DARBAN_SERVER_CONF" 2>/dev/null
+}
+darban_openvpn_foreign() {
+    # darban_openvpn_foreign: 0, with the reason and the way out said, when an account or a group darban-openvpn is there
+    # that this tool did not make. It is never taken over. The one server.conf names already is OpenVPN's.
+    if darban_openvpn_account_ours; then return 1; fi
+    if darban_openvpn_account_there; then
+        if darban_openvpn_account_named; then return 1; fi
+        darban_error "An account $DARBAN_OPENVPN_NAME is on this server that this tool did not make. OpenVPN runs as an account of that name, so it is needed. If nothing uses it, remove it and run the same command again: sudo userdel $DARBAN_OPENVPN_NAME"
+        return 0
+    fi
+    if getent group "$DARBAN_OPENVPN_NAME" >/dev/null 2>&1; then
+        darban_error "A group $DARBAN_OPENVPN_NAME is on this server that this tool did not make. OpenVPN runs in a group of that name, so it is needed. If nothing uses it, remove it and run the same command again: sudo groupdel $DARBAN_OPENVPN_NAME"
+        return 0
+    fi
+    return 1
+}
+darban_openvpn_account_make() {
+    # darban_openvpn_account_make: the system user of OpenVPN and its group, once. Before server.conf names them.
+    if darban_openvpn_foreign; then return 1; fi
+    if darban_openvpn_account_there; then return 0; fi
+    if useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin \
+        --comment "$DARBAN_OPENVPN_GECOS" -- "$DARBAN_OPENVPN_NAME" >/dev/null 2>&1; then return 0; fi
+    darban_error "The account $DARBAN_OPENVPN_NAME could not be made."
+    return 1
+}
+darban_openvpn_account_remove() {
+    # darban_openvpn_account_remove: the user of OpenVPN goes with its group, once OpenVPN has stopped and no server.conf
+    # names it. One this tool did not make stays. Returns 1 when the account of this tool could not be removed.
+    darban_openvpn_account_ours || return 0
+    darban_account_end "$DARBAN_OPENVPN_NAME"
+    userdel -- "$DARBAN_OPENVPN_NAME" >/dev/null 2>&1 || return 1
+    # userdel takes the group of the same name with it, as a rule.
+    if getent group "$DARBAN_OPENVPN_NAME" >/dev/null 2>&1; then groupdel -- "$DARBAN_OPENVPN_NAME" >/dev/null 2>&1 || return 1; fi
+}
+# The user a process runs as, by its name; what is not a name when that user is gone.
+darban_process_user() { stat -c %U -- "/proc/$1" 2>/dev/null; }
 darban_link_is() {
     # darban_link_is <path> <user:group> <mode>: 0 when the path, never through a link, is exactly so.
     [[ ! -L $1 && $(stat -c '%U:%G %a' -- "$1" 2>/dev/null) == "$2 $3" ]]

@@ -358,6 +358,7 @@ restore_commit() {
     if ! events_lines_on && ! events_blocker >/dev/null; then
         engine_event_lines >>"$DARBAN_SERVER_CONF" || return 1
     fi
+    events_queue_follow || warn 'The event queue could not be given to the user OpenVPN runs as; see Diagnostics.'
     chmod 644 "$DARBAN_CRL" 2>/dev/null || true
     if [[ -n $(server_files_problem) ]]; then RESTORE_WHY="the restored server cannot run: $(server_files_problem)"; return 1; fi
     darban_verify_crl "$DARBAN_CRL" >/dev/null 2>&1 || { RESTORE_WHY='the restored CRL does not pass its checks'; return 1; }
@@ -714,13 +715,22 @@ pre_restore_health() {
         fi
     done
 }
+restore_openvpn_user() {
+    # The user OpenVPN runs as after a restore: this server's, never the backup's. nobody where server.conf names it, as on
+    # a server from before OpenVPN had a user of its own; everywhere else that user.
+    if [[ $(darban_conf_single user 2>/dev/null) == nobody && $(darban_conf_single group 2>/dev/null) == nogroup ]]; then
+        echo nobody
+    else
+        printf '%s\n' "$DARBAN_OPENVPN_NAME"
+    fi
+}
 restore_preflight() {
     # restore_preflight <the backup's files folder> <server.conf out> <conf notes out>: every check of a backup that
     # depends on the backup alone, the restore's and the drill's (restore_drill) the same one. The CA key belongs to its
     # CA, the server certificate to that CA and its key, the index is whole and names no certificate twice, the CRL is
     # of this CA, and the settings are ones this tool restores. Sets RESTORE_WHY when it refuses, and RESTORE_NEW_CRL
     # and RESTORE_CRL_STATE for what a restore would do about the CRL. Writes only the two files it is given. 1: refused.
-    local files=$1 conf=$2 notes=$3 now next rows
+    local files=$1 conf=$2 notes=$3 now next rows user why
     RESTORE_WHY='' RESTORE_NEW_CRL=0 RESTORE_CRL_STATE=''
     if [[ $(darban_cert_key_state "$files/pki/ca.crt" "$files/pki/private/ca.key" 2>/dev/null) != match ]]; then
         RESTORE_WHY='the CA private key in the backup does not belong to its CA certificate.'; return 1
@@ -747,8 +757,10 @@ restore_preflight() {
             RESTORE_CRL_STATE=${RESTORE_CRL_STATE:-'The CRL in the backup does not list every revocation of its index; a new one is made.'}; RESTORE_NEW_CRL=1
         fi
     fi
+    user=$(restore_openvpn_user)
+    if [[ $user == "$DARBAN_OPENVPN_NAME" ]] && why=$(darban_openvpn_foreign 2>&1); then RESTORE_WHY=${why#ERROR: }; return 1; fi
     # The archive as a whole first: a server.conf with a line this tool does not restore refuses it.
-    if ! "$DARBAN_CORE" backup conf --conf "$files/server/server.conf" --server-dir "$DARBAN_SERVER_DIR" >"$conf" 2>"$notes"; then
+    if ! "$DARBAN_CORE" backup conf --conf "$files/server/server.conf" --server-dir "$DARBAN_SERVER_DIR" --user "$user" >"$conf" 2>"$notes"; then
         RESTORE_WHY=$(sed -n 's/^REFUSED: //p' "$notes"); return 1
     fi
 }
@@ -1068,6 +1080,10 @@ act_restore_apply() {
     if [[ $RESTORE_SAME_CA:$RESTORE_HISTORY != "$history" ]]; then ca_unlock; restore_refuse 'what this server knows of its CA changed while the question was open. Run the restore again.'; return 1; fi
     if [[ -e $DARBAN_PKI.pre-restore || -e $DARBAN_SERVER_DIR.pre-restore ]]; then
         ca_unlock; rm -rf -- "$stage"; fail "An earlier restore left $DARBAN_PKI.pre-restore or $DARBAN_SERVER_DIR.pre-restore. Move it away first."; return 1
+    fi
+    # The user the new server.conf names is there before it is, and stays if the restore is undone.
+    if grep -qx "user $DARBAN_OPENVPN_NAME" "$stage/server.conf" && ! darban_openvpn_account_make; then
+        ca_unlock; rm -rf -- "$stage"; fail 'Not restored: the user of OpenVPN could not be made.'; info 'Nothing on this server was changed.'; return 1
     fi
     id=$(date -u +%Y%m%d%H%M%S)$RANDOM
     if ! restore_stage_trees "$files" "$id" "$stage/server.conf"; then

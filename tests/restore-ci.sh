@@ -37,6 +37,30 @@ disconnect() {
     fi
 }
 fingerprint() { openssl x509 -in /root/pki/ca.crt -noout -fingerprint -sha256 | sed 's/^[^=]*=//'; }
+# The user the running OpenVPN is a process of, and what server.conf and the queue of events say of it.
+runs_as() {
+    # runs_as <user> <group>. systemd calls OpenVPN started a moment before it leaves root.
+    local attempt
+    for attempt in $(seq 1 20); do
+        [[ $(stat -c %U "/proc/$(systemctl show -p MainPID --value "$UNIT")") != "$1" ]] || break
+        sleep 0.2
+    done
+    [[ $(stat -c %U "/proc/$(systemctl show -p MainPID --value "$UNIT")") == "$1" ]] \
+        && grep -qx "user $1" "$CONF" && grep -qx "group $2" "$CONF" \
+        && [[ $(stat -c '%U %G %a' /run/darban-events/new) == "$1 $2 700" ]]
+}
+recorded() {
+    # recorded <profile> <log> <client ID>: the profile connects, and the connection reaches the client record.
+    local before attempt found=1
+    before=$(awk -F= '$1 == "last_connect" {print $2}' "/var/lib/darban/clients/$3" 2>/dev/null || true)
+    connect "$1" "$2" || return 1
+    for attempt in $(seq 1 15); do
+        if [[ $(awk -F= '$1 == "last_connect" {print $2}' "/var/lib/darban/clients/$3" 2>/dev/null || true) != "$before" ]]; then found=0; break; fi
+        sleep 1
+    done
+    disconnect
+    return "$found"
+}
 state() { sha256sum /root/pki/index.txt /root/pki/ca.crt "$CONF" /etc/openvpn/server/crl.pem; }
 
 apt-get -o Acquire::Retries=3 -qq update
@@ -272,4 +296,39 @@ cp "$KEPT/$(cn_of d1).ovpn" "$LOG/d1.ovpn"
 connect "$LOG/d1.ovpn" "$LOG/new-client.log"
 disconnect
 echo 'PASS: Diagnostics warn until the owner acknowledges, and the restored CA issues clients that connect.'
+
+# The user OpenVPN runs as is this server's, never the backup's. A server set up before OpenVPN had a user of its own
+# runs it as nobody: this one is made into such a server, takes the backup of a server with darban-openvpn, and keeps
+# nobody. Then the other way: a new server takes the backup of that one, and keeps darban-openvpn.
+runs_as darban-openvpn darban-openvpn || { echo 'FAIL: after the restores OpenVPN does not run as darban-openvpn.'; exit 1; }
+sed -i 's/^user darban-openvpn$/user nobody/; s/^group darban-openvpn$/group nogroup/' "$CONF"
+systemctl restart "$UNIT"
+systemctl restart darban-events-setup.service darban-events.path
+runs_as nobody nogroup
+a1_id=$(cn_of a1)
+own_backup() {
+    # own_backup <file>: Backup now, opened with the owner's key.
+    printf '8\n4\n%s\n0\n0\n' "$recipient" | darban >"$1.log"
+    grep 'Backup made:' "$1.log" >/dev/null
+    rm -f "$1"
+    age -d -i "$LOG/owner.key" -o "$1" "$(readlink -f "$BACKUPS/latest.tar.age")"
+}
+own_backup "$LOG/nobody.tar"
+tar -xOf "$LOG/nobody.tar" server/server.conf | grep -x 'user nobody' >/dev/null
+bash /usr/local/lib/darban/remove-server.sh --yes >"$LOG/remove3.log" 2>&1
+bash setup/server-setup.sh --yes --host 127.0.0.1 --port 1194 >"$LOG/setup3.log" 2>&1
+bash setup/install.sh >"$LOG/install3.log" 2>&1
+printf '%s\n' "${host:-server}" | darban restore "$LOG/nobody.tar" --ca-from "$LOG/a1.ovpn" >"$LOG/restore-nobody.log" 2>&1 || { cat "$LOG/restore-nobody.log"; exit 1; }
+runs_as darban-openvpn darban-openvpn || { echo 'FAIL: the backup of a server with nobody changed the user of OpenVPN here.'; grep -E '^(user|group) ' "$CONF"; exit 1; }
+recorded "$LOG/a1.ovpn" "$LOG/a1-own.log" "$a1_id" || { echo 'FAIL: after that restore a connection was not recorded.'; exit 1; }
+echo 'PASS: the backup of a server that ran OpenVPN as nobody, restored on a new server, keeps darban-openvpn there, and a client connects.'
+own_backup "$LOG/own.tar"
+tar -xOf "$LOG/own.tar" server/server.conf | grep -x 'user darban-openvpn' >/dev/null
+sed -i 's/^user darban-openvpn$/user nobody/; s/^group darban-openvpn$/group nogroup/' "$CONF"
+systemctl restart "$UNIT"
+systemctl restart darban-events-setup.service darban-events.path
+printf '2\n' | darban restore "$LOG/own.tar" --ca-fingerprint "$fp" >"$LOG/restore-own.log" 2>&1 || { cat "$LOG/restore-own.log"; exit 1; }
+runs_as nobody nogroup || { echo 'FAIL: the backup of a server with darban-openvpn changed the user of OpenVPN here.'; grep -E '^(user|group) ' "$CONF"; exit 1; }
+recorded "$LOG/a1.ovpn" "$LOG/a1-nobody.log" "$a1_id" || { echo 'FAIL: after the restore on a server with nobody a connection was not recorded.'; exit 1; }
+echo 'PASS: the backup of a server with darban-openvpn, restored where OpenVPN runs as nobody, keeps nobody there, and a client connects.'
 echo 'All restore checks passed.'

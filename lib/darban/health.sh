@@ -41,13 +41,34 @@ server_ca_health() {
         check bad "The CA file of server.conf cannot be used with this tool's CA, so the clients it makes cannot connect: $(safe_text "$(grep -m1 '^ERROR: ' <<<"$rows" | sed 's/^ERROR: //')")"
     fi
 }
-crl_readable_by_openvpn() {
-    # OpenVPN reads the CRL at start as root, and again, after a change, as the user server.conf names. Without
-    # a user it stays root, which reads anything.
+openvpn_reads() {
+    # openvpn_reads <file>: OpenVPN reads the CRL at start as root, and again, after a change, as the user server.conf
+    # names; its connection script always runs as that user. Without a user it stays root, which reads anything.
     local user
     user=$(darban_conf_single user 2>/dev/null) || return 0
     [[ $user != root ]] || return 0
-    runuser -u "$user" -- test -r "$DARBAN_CRL" 2>/dev/null
+    # Without its account nothing can be asked, and openvpn_user_health says so.
+    if [[ $user == "$DARBAN_OPENVPN_NAME" ]] && ! darban_openvpn_account_there; then return 0; fi
+    runuser -u "$user" -- test -r "$1" 2>/dev/null
+}
+openvpn_user_health() {
+    # The user OpenVPN runs as, the one server.conf names. A server set up by this version has one of its own; one from
+    # before it keeps nobody.
+    local user pid now
+    user=$(darban_conf_single user 2>/dev/null) || user=root
+    if [[ $user == "$DARBAN_OPENVPN_NAME" ]] && ! darban_openvpn_account_there; then
+        check bad "The account $DARBAN_OPENVPN_NAME, which server.conf runs OpenVPN as, is missing, so OpenVPN will not start again $S_ARROW $(events_turn_on)"
+        return 0
+    fi
+    if pid=$(openvpn_pid) && now=$(darban_process_user "$pid") && [[ -n $now && $now != "$user" ]]; then
+        check warn "OpenVPN runs as $(safe_text "$now") until it restarts, not as $(safe_text "$user"), the user server.conf names $S_ARROW sudo systemctl restart $DARBAN_UNIT"
+    elif [[ $user == nobody ]]; then
+        check info 'OpenVPN runs as nobody, a user other programs may run as too. A new install gives it a user of its own'
+    elif [[ $user == "$DARBAN_OPENVPN_NAME" ]] && ! darban_openvpn_account_ours; then
+        check warn "The account $DARBAN_OPENVPN_NAME, which OpenVPN runs as, was changed: it should be a system user with no home, no login shell and a group of its own $S_ARROW getent passwd $DARBAN_OPENVPN_NAME"
+    elif [[ $user == "$DARBAN_OPENVPN_NAME" ]]; then
+        check ok "OpenVPN runs as a user of its own, $DARBAN_OPENVPN_NAME"
+    fi
 }
 link_service_health() {
     # Only while a link is open does the service run; then its HTTPS answer is checked, not only its files.
@@ -99,7 +120,7 @@ link_access_faults() {
     done
     link_access_wrong "$LINK_URL_DIR" 700 root:root || true
     for file in "$LINK_URL_DIR"/*.url; do link_access_wrong "$file" 600 root:root || true; done
-    if port_share_on; then link_access_wrong "$PORT_SHARE_DIR" 2750 "$(events_user 2>/dev/null || echo nobody):$DARBAN_LINK_NAME" || true; fi
+    if port_share_on; then link_access_wrong "$PORT_SHARE_DIR" 2750 "$(darban_conf_single user 2>/dev/null || echo root):$DARBAN_LINK_NAME" || true; fi
 }
 link_access_health() {
     # The link service has a user of its own: that user, and the owner, the group and the mode of each thing it reads and
@@ -239,6 +260,7 @@ act_health() {
     enabled=$(systemctl is-enabled "$DARBAN_UNIT" 2>/dev/null || true)
     if [[ $state == active ]]; then HEALTH_ENGINE=yes; else HEALTH_ENGINE=no; fi
     if [[ $state == active ]]; then check ok "Service active (start at boot: ${enabled:-unknown})"; else check bad "Service ${state:-unknown} ($DARBAN_UNIT)"; fi
+    openvpn_user_health
     if listeners=$(server_listeners); then
         while read -r proto port; do
             if openvpn_listening "$proto" "$port" "$(openvpn_pid 2>/dev/null || true)"; then
@@ -297,8 +319,11 @@ act_health() {
     else
         check bad "Published CRL problem: ${crl_err##*ERROR: } $S_ARROW Maintenance $S_CRUMB 2"
     fi
-    if [[ -e $DARBAN_CRL ]] && ! crl_readable_by_openvpn; then
+    if [[ -e $DARBAN_CRL ]] && ! openvpn_reads "$DARBAN_CRL"; then
         check bad "OpenVPN runs as $(darban_conf_single user 2>/dev/null) and cannot read the CRL. When the file changes, every connection may be refused, or the last list it read stays in use $S_ARROW sudo chmod 644 $DARBAN_CRL"
+    fi
+    if [[ -e $DARBAN_DENIED ]] && engine_deny_ready && ! openvpn_reads "$DARBAN_DENIED"; then
+        check bad "OpenVPN runs as $(darban_conf_single user 2>/dev/null) and cannot read the list of the profiles it refuses, so a user who is suspended, whose time is up or whose volume is used up can connect $S_ARROW sudo chmod 644 $DARBAN_DENIED"
     fi
     pending=$(revocation_pending_names 2>/dev/null | join_lines) || pending=''
     if [[ -n $pending ]]; then check bad "Revoked but NOT blocked yet: $(safe_text "$pending") $S_ARROW Maintenance $S_CRUMB 2"; fi

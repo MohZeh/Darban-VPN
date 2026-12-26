@@ -1256,6 +1256,8 @@ test_server_setup_builds_a_server_the_manager_accepts() {
     lacks 'the server certificate is not listed' 'darban-server' "$(mgr list)"
     has 'the profile uses the chosen address and port' 'remote vpn.example.com 21194' "$(cat "$E/clients/$(cn_of first).ovpn")"
     grep -q '^server 10.9.0.0 255.255.255.0' "$SERVER_CONF"; rc_is 'the chosen network is used' 0 "$?"
+    grep -qx 'user darban-openvpn' "$SERVER_CONF" && grep -qx 'group darban-openvpn' "$SERVER_CONF" && grep -q '^darban-openvpn:' "$E/passwd"
+    rc_is 'OpenVPN gets a user of its own' 0 "$?"
     grep -q 'dhcp-option DNS 9.9.9.9' "$SERVER_CONF"; rc_is 'the first DNS server is pushed' 0 "$?"
     grep -q 'dhcp-option DNS 149.112.112.112' "$SERVER_CONF"; rc_is 'the second DNS server is pushed' 0 "$?"
     grep -q 'redirect-gateway' "$SERVER_CONF"; rc_is 'full tunnel is the default' 0 "$?"
@@ -1301,6 +1303,16 @@ test_server_setup_refuses_or_changes_nothing() {
     rc_not0 'another Ubuntu version is refused' "$rc"
     has 'it names the supported versions' 'Ubuntu 24.04 and 26.04 only' "$out"
     printf 'ID=ubuntu\nVERSION_ID="24.04"\n' > "$SETUP_ROOT/os-release"
+
+    echo 'darban-openvpn:x:1000:1000::/home/x:/bin/bash' > "$E/passwd"
+    : > "$STUB_LOG"
+    out=$(setup_run --port 21194 --yes); rc=$?
+    rc_not0 'an account of that name that is not ours stops the setup' "$rc"
+    has 'it says what to do' 'sudo userdel darban-openvpn' "$out"
+    has 'and that nothing changed' 'Nothing was changed.' "$out"
+    ! grep -q 'apt-get' "$STUB_LOG"; rc_is 'before any package' 0 "$?"
+    ok_if 'and before any file' test ! -e "$E/cfg/.server-setup-started" -a ! -e "$SERVER_CONF"
+    : > "$E/passwd"
 
     out=$(setup_run --port 80 --yes); rc=$?
     rc_not0 'a bad port is refused' "$rc"
@@ -1798,6 +1810,7 @@ test_remove_everything_removes_only_what_setup_added() {
     for path in "$PKI" "$E/server" "$E/clients" "$E/cfg" "$SETUP_ROOT/sources/openvpn.list" "$SETUP_ROOT/keyrings/key.asc" "$SETUP_ROOT/sysctl/darban.conf" "$SETUP_ROOT/modules/darban.conf" "$SETUP_ROOT/units/nat.service" "$E/fake-sbin/darban" "$E/fake-units/darban-crl.timer" "$E/tool-backups" "$E/libexec/darban-ovpn-event" "$E/varlib" "$E/fake-units/darban-events.path"; do
         ok_if "gone: ${path##*/}" test ! -e "$path"
     done
+    ! grep -q '^darban-openvpn:' "$E/passwd" "$E/group"; rc_is 'gone: the user of OpenVPN, with its group' 0 "$?"
     ok_if 'unrelated files stay' test -s "$E/unrelated"
     has 'forwarding goes back to what it was' 'net.ipv4.ip_forward=0' "$log"
     local backup listing
@@ -4379,12 +4392,14 @@ test_server_setup_continues_after_a_failure() {
     has 'it says how to try again' 'run the same command' "$out"
     has 'it says how to undo it' "$SETUP_ROOT/lib/remove-server.sh --yes" "$out"
     ok_if 'the way back is already installed' test -s "$SETUP_ROOT/lib/remove-server.sh"
+    ok_if 'with what removes the user of OpenVPN' test -s "$SETUP_ROOT/lib/common.sh"
     if grep -qx setup_complete "$record"; then result 0 'it is not recorded as finished'; else result 1 'it is not recorded as finished'; fi
 
     out=$(setup_run --yes); rc=$?
     rc_is 'running it again finishes' 0 "$rc"
     has 'it says it continues' 'continues from where it stopped' "$out"
     grep -q '^port 21194$' "$E/server/server.conf"; rc_is 'the earlier port stays' 0 "$?"
+    [[ $(grep -c '^darban-openvpn:' "$E/passwd") == 1 ]]; rc_is 'the user of OpenVPN is made once' 0 "$?"
     grep -qx setup_complete "$record"; rc_is 'now it is recorded as finished' 0 "$?"
 
     out=$(setup_run --port 21194 --yes); rc=$?
@@ -6825,6 +6840,44 @@ test_uninstall_keeps_the_certificate_and_removes_only_this_hook() {
 }
 
 # ---------- PR 4: Diagnostics say what is really wrong, and the docs claim only what is true ----------
+own_openvpn_user() {
+    # The account of OpenVPN, as the setup makes it.
+    echo 'darban-openvpn:x:991:990:Darban OpenVPN:/nonexistent:/usr/sbin/nologin' >> "$E/passwd"
+    echo 'darban-openvpn:x:990:' >> "$E/group"
+}
+test_diagnostics_say_which_user_openvpn_runs_as() {
+    local out rc
+    printf 'user nobody\ngroup nogroup\n' >> "$SERVER_CONF"
+    out=$(mgr status); rc=$?
+    has 'nobody is said' 'OpenVPN runs as nobody, a user other programs may run as too' "$out"
+    has 'and what changes it' 'A new install gives it a user of its own' "$out"
+    rc_is 'it is no problem' 0 "$rc"
+
+    sed -i -e 's/^user nobody$/user darban-openvpn/' -e 's/^group nogroup$/group darban-openvpn/' "$SERVER_CONF"
+    out=$(mgr status); rc=$?
+    has 'an account that is missing is named' 'The account darban-openvpn, which server.conf runs OpenVPN as, is missing, so OpenVPN will not start again' "$out"
+    has 'with the install command' 'get.sh | bash -s -- --version' "$out"
+    rc_is 'as a problem' 1 "$rc"
+    own_openvpn_user
+    out=$(mgr status); rc=$?
+    has 'its own user is right' 'OpenVPN runs as a user of its own, darban-openvpn' "$out"
+    lacks 'and nothing is said of nobody' 'nobody, a user' "$out"
+    rc_is 'and no problem' 0 "$rc"
+    echo nobody > "$E/openvpn-runs-as"
+    out=$(mgr status)
+    has 'a process of another user is said' 'OpenVPN runs as nobody until it restarts, not as darban-openvpn' "$out"
+    has 'with the restart' 'sudo systemctl restart openvpn-server@server.service' "$out"
+    rm -f "$E/openvpn-runs-as"
+    sed -i '/^darban-openvpn:/s#/usr/sbin/nologin#/bin/bash#' "$E/passwd"
+    has 'an account that was changed is said' 'The account darban-openvpn, which OpenVPN runs as, was changed' "$(mgr status)"
+
+    events_here
+    lacks 'a queue of its user is right' 'is not a folder of' "$(mgr status)"
+    mkdir -p "$E/link-wrong"; : > "$E/link-wrong/new"
+    out=$(mgr status)
+    has 'a queue of another user is named' "The event queue $E/events/new is not a folder of darban-openvpn, the user OpenVPN runs as" "$out"
+    has 'with the fix' 'sudo systemctl restart darban-events-setup.service' "$out"
+}
 test_diagnostics_check_the_crl_as_openvpn_reads_it() {
     # N8 and T16: missing, unreadable for the user OpenVPN runs as, and close to its next update: each is named.
     local out rc
@@ -6842,6 +6895,17 @@ test_diagnostics_check_the_crl_as_openvpn_reads_it() {
     sed -i '/^user nobody$/d' "$SERVER_CONF"
     out=$(FAKE_RUNUSER_DENY=1 mgr status)
     lacks 'without a user, OpenVPN stays root and reads it' 'cannot read the CRL' "$out"
+
+    # The user is the one server.conf names, with one of its own too, and the list of refused profiles is read as it.
+    own_openvpn_user
+    printf 'user darban-openvpn\n' >> "$SERVER_CONF"
+    events_here
+    printf '# darban-denied 1\n' > "$E/server/darban-denied"
+    lacks 'a list it reads is no problem' 'cannot read' "$(mgr status)"
+    out=$(FAKE_RUNUSER_DENY=1 mgr status)
+    has 'a CRL its own user cannot read is named' 'OpenVPN runs as darban-openvpn and cannot read the CRL' "$out"
+    has 'and so is the list of refused profiles' 'OpenVPN runs as darban-openvpn and cannot read the list of the profiles it refuses' "$out"
+    has 'with the fix' "sudo chmod 644 $E/server/darban-denied" "$out"
 
     mv "$CRL" "$E/crl.away"
     out=$(mgr status); rc=$?
@@ -7339,6 +7403,80 @@ test_the_five_minute_check() {
 }
 
 link_lib() { bash -c 'set -uo pipefail; source "$E/lib/common.sh"; "$@"' link_lib "$@" 2>&1; }
+test_the_user_of_openvpn_is_made_once_and_never_taken_over() {
+    # A system user of its own, known by its own fields: one of that name that this tool did not make is left as it is.
+    local out line
+    out=$(link_lib darban_openvpn_account_make); rc_is 'it is made' 0 "$?"
+    grep -qx 'darban-openvpn:x:991:990:Darban OpenVPN:/nonexistent:/usr/sbin/nologin' "$E/passwd"; rc_is 'with no home and no login shell' 0 "$?"
+    grep -q 'useradd --system --user-group ' "$STUB_LOG"; rc_is 'as a system user with its own group' 0 "$?"
+    link_lib darban_openvpn_account_ours; rc_is 'and is known again' 0 "$?"
+    : > "$STUB_LOG"
+    link_lib darban_openvpn_account_make >/dev/null; rc_is 'again: it is there' 0 "$?"
+    ! grep -q 'useradd' "$STUB_LOG"; rc_is 'and nothing is made twice' 0 "$?"
+    link_lib darban_openvpn_account_remove >/dev/null; rc_is 'it goes' 0 "$?"
+    [[ ! -s $E/passwd && ! -s $E/group ]]; rc_is 'with its group' 0 "$?"
+    link_lib darban_openvpn_account_remove >/dev/null; rc_is 'one that is not there is no failure' 0 "$?"
+    out=$(FAKE_USERADD_FAILS=1 link_lib darban_openvpn_account_make); rc_not0 'a user that cannot be made fails' "$?"
+    has 'and says so' 'The account darban-openvpn could not be made' "$out"
+
+    echo 'darban-openvpn:x:500:alice' > "$E/group"
+    out=$(link_lib darban_openvpn_account_make); rc_not0 'a group of someone else stops it' "$?"
+    has 'it says what to do' 'sudo groupdel darban-openvpn' "$out"
+    for line in '1500:500:Darban OpenVPN:/nonexistent:/usr/sbin/nologin' '500:100:Darban OpenVPN:/nonexistent:/usr/sbin/nologin' \
+        '500:500::/nonexistent:/usr/sbin/nologin' '500:500:Darban OpenVPN:/home/x:/usr/sbin/nologin' '500:500:Darban OpenVPN:/nonexistent:/bin/bash'; do
+        echo "darban-openvpn:x:$line" > "$E/passwd"
+        out=$(link_lib darban_openvpn_account_make); rc_not0 "so does an account: $line" "$?"
+        has 'it says what to do too' 'sudo userdel darban-openvpn' "$out"
+        link_lib darban_openvpn_account_remove >/dev/null
+        grep -qx "darban-openvpn:x:$line" "$E/passwd"; rc_is 'which stays' 0 "$?"
+    done
+    # One server.conf names already is the one OpenVPN runs as here, changed or not.
+    printf 'user darban-openvpn\n' >> "$SERVER_CONF"
+    link_lib darban_openvpn_account_make >/dev/null; rc_is 'the one server.conf names is used as it is' 0 "$?"
+}
+test_an_uninstall_keeps_the_user_openvpn_runs_as() {
+    local out
+    install_removal_scripts
+    own_openvpn_user
+    printf 'user darban-openvpn\ngroup darban-openvpn\n' >> "$SERVER_CONF"
+    out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc_is 'uninstall succeeds' 0 "$?"
+    grep -q '^darban-openvpn:' "$E/passwd"; rc_is 'the user stays' 0 "$?"
+    has 'and the summary says why' 'Kept, and OpenVPN does not start without it' "$out"
+    # Without a server.conf that names it, nothing needs it.
+    install_removal_scripts
+    sed -i 's/ darban-openvpn$/ nobody/' "$SERVER_CONF"
+    out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc_is 'uninstall succeeds again' 0 "$?"
+    ! grep -q '^darban-openvpn:' "$E/passwd" "$E/group"; rc_is 'one nothing names goes, with its group' 0 "$?"
+    lacks 'and is not said to stay' 'OpenVPN does not start without it' "$out"
+}
+test_a_restore_keeps_the_user_of_this_server() {
+    # Whichever user the backup names, server.conf gets the one this server runs OpenVPN as.
+    local out fp
+    backed_up_server
+    fp=$(ca_fp)
+    restore_it() { printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1; }
+    out=$(restore_it); rc_is 'a server with nobody is restored' 0 "$?"
+    grep -qx 'user nobody' "$SERVER_CONF" && grep -qx 'group nogroup' "$SERVER_CONF"; rc_is 'and keeps nobody' 0 "$?"
+    ! grep -q 'useradd' "$STUB_LOG"; rc_is 'no account is made for it' 0 "$?"
+
+    sed -i -e 's/^user nobody$/user darban-openvpn/' -e 's/^group nogroup$/group darban-openvpn/' "$SERVER_CONF"
+    own_openvpn_user
+    out=$(restore_it); rc_is 'one with its own user is restored from the same backup' 0 "$?"
+    grep -qx 'user darban-openvpn' "$SERVER_CONF" && grep -qx 'group darban-openvpn' "$SERVER_CONF"; rc_is 'and keeps its own' 0 "$?"
+    lacks 'without a word on it' 'user, differs' "$out"
+
+    # Another user, set by hand: the template of this version is used, so its user is made first.
+    sed -i -e 's/^user .*/user www-data/' -e 's/^group .*/group www-data/' "$SERVER_CONF"
+    : > "$E/passwd"; echo 'darban-openvpn:x:500:alice' > "$E/group"
+    out=$(restore_it); rc_is 'an account of someone else stops it' 1 "$?"
+    has 'it says which' 'A group darban-openvpn is on this server that this tool did not make' "$out"
+    grep -qx 'user www-data' "$SERVER_CONF"; rc_is 'and nothing changed' 0 "$?"
+    : > "$E/group"
+    out=$(FAKE_USERADD_FAILS=1 restore_it); rc_is 'so does one that cannot be made' 1 "$?"
+    grep -qx 'user www-data' "$SERVER_CONF"; rc_is 'and nothing changed then either' 0 "$?"
+    out=$(restore_it); rc_is 'then it is restored' 0 "$?"
+    grep -qx 'user darban-openvpn' "$SERVER_CONF" && grep -q '^darban-openvpn:' "$E/passwd"; rc_is 'with a user of its own' 0 "$?"
+}
 test_the_user_of_the_link_service_is_made_once_and_never_taken_over() {
     # #140: a fixed system user and group, marked by the GID. One of the same name that this tool did not make stops the
     # install, is left as it is, and no uninstall removes it.
@@ -11841,7 +11979,7 @@ test_t1_rollback_when_a_listener_does_not_come() {
 test_t1_restore_accepts_the_three_forms() {
     local out conf=$E/backup-conf rc
     template_server
-    restored() { "$E/lib/darban-core" backup conf --conf "$conf" --server-dir "$E/server" 2>&1; }
+    restored() { "$E/lib/darban-core" backup conf --conf "$conf" --server-dir "$E/server" --user nobody 2>&1; }
     cp "$SERVER_CONF" "$conf"
     out=$(restored)
     [[ $out == "$(cat "$SERVER_CONF")" ]]; rc_is 'a UDP server is written back byte for byte' 0 "$?"

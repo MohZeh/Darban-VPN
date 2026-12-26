@@ -20,6 +20,10 @@ var template = map[string]bool{"dev": true, "topology": true, "ca": true, "cert"
 	"persist-key": true, "persist-tun": true, "user": true, "group": true, "management": true,
 	"script-security": true, "client-connect": true, "client-disconnect": true}
 
+// openvpnUsers are the users OpenVPN runs as on a server of this tool, each with its group: one of its own, which the
+// setup makes (lib/common.sh), or nobody, on a server set up before that.
+var openvpnUsers = map[string]string{"darban-openvpn": "darban-openvpn", "nobody": "nogroup"}
+
 const octet = `(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])`
 const ipv4 = octet + `(?:\.` + octet + `){3}`
 
@@ -77,8 +81,9 @@ func port(text string) (int, bool) {
 }
 
 // Conf prints server.conf written again from the template, with only the allowed parameters read from the old one.
+// user is the one OpenVPN runs as on this server: it is written, with its group, whichever of openvpnUsers the old one names.
 // Notes go to stderr. A line that is not allowed refuses it, naming the lines.
-func Conf(path, serverDir string, stdout, stderr io.Writer) error {
+func Conf(path, serverDir, user string, stdout, stderr io.Writer) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -92,8 +97,12 @@ func Conf(path, serverDir string, stdout, stderr io.Writer) error {
 		"cert": "cert server.crt", "key": "key server.key", "tls-crypt": "tls-crypt tls-crypt.key",
 		"crl-verify": "crl-verify " + strings.TrimRight(serverDir, "/") + "/crl.pem", "dh": "dh none",
 		"tls-version-min": "tls-version-min 1.2", "explicit-exit-notify": "explicit-exit-notify 1",
-		"persist-key": "persist-key", "persist-tun": "persist-tun", "user": "user nobody", "group": "group nogroup",
+		"persist-key": "persist-key", "persist-tun": "persist-tun", "user": "user " + user, "group": "group " + openvpnUsers[user],
 		"management": "management /run/openvpn-server/darban.sock unix",
+	}
+	other := map[string]bool{}
+	for u, g := range openvpnUsers {
+		other["user "+u], other["group "+g] = true, true
 	}
 	values := map[string]string{}
 	var push, refused, notes []string
@@ -107,7 +116,7 @@ func Conf(path, serverDir string, stdout, stderr io.Writer) error {
 		word := strings.Fields(line)[0]
 		rest := strings.TrimSpace(line[len(word):])
 		if template[word] {
-			if want, ok := canonical[word]; ok && strings.Join(strings.Fields(line), " ") != want {
+			if got := strings.Join(strings.Fields(line), " "); canonical[word] != "" && got != canonical[word] && !other[got] {
 				notes = append(notes, fmt.Sprintf("line %d, %s, differs from the template; the template is used", number, word))
 			}
 			continue

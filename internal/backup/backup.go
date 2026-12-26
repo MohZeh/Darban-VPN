@@ -41,7 +41,7 @@ darban-core backup COMMAND [options]: the archives of the CA (lib/darban/backup.
   check --archive TAR --stage DIR
            checks every member against the closed list and the manifest inside, and only then writes them into
            the empty folder DIR; prints key=value lines
-  conf --conf FILE --server-dir DIR
+  conf --conf FILE --server-dir DIR --user darban-openvpn|nobody
            prints server.conf written again from the template, with only the allowed parameters of the old one;
            notes go to standard error
   value --manifest JSON --archive FILE --field NAME
@@ -281,7 +281,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		str("archive", "stage")
 		scratch = flags.Bool("scratch", false, "")
 	case "conf":
-		str("conf", "server-dir")
+		str("conf", "server-dir", "user")
 	case "value":
 		str("manifest", "archive", "field")
 	case "prune":
@@ -319,7 +319,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return Check(o("archive"), o("stage"), stdout)
 	case "conf":
-		return Conf(o("conf"), o("server-dir"), stdout, stderr)
+		if _, ok := openvpnUsers[o("user")]; !ok {
+			return errUsage
+		}
+		return Conf(o("conf"), o("server-dir"), o("user"), stdout, stderr)
 	case "value":
 		return Value(o("manifest"), o("archive"), o("field"), stdout)
 	default:
