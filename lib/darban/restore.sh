@@ -95,64 +95,34 @@ restore_nat() {
     fi
     nft -f "$file" 2>/dev/null || { warn 'The NAT rules did not load; see: sudo darban status'; return 1; }
 }
-restore_index_state() {
-    # restore_index_state <normalized serial> <rows of darban_index_rows>: its state there, or nothing.
-    awk -F '\t' -v s="$1" '{v=toupper($3); gsub(/:/, "", v); sub(/^0+/, "", v); if (v == "") v = "0"; if (v == s) {print $1; exit}}' <<<"$2"
-}
 restore_index_unique() {
     # True when no serial appears twice in these rows: an index that says two things of one certificate is not read.
     awk -F '\t' '{v=toupper($3); gsub(/:/, "", v); sub(/^0+/, "", v); if (seen[v]++) bad=1} END {exit bad}' <<<"$1"
 }
-restore_serial_name() {
-    # restore_serial_name <normalized serial> <index>: the client name of that serial in a CA index.
-    awk -F '\t' -v s="$1" '{v=toupper($4); gsub(/:/, "", v); sub(/^0+/, "", v); if (v == "") v = "0"; if (v == s) {cn=$6; sub(/^.*\/CN=/, "", cn); sub(/\/.*/, "", cn); print cn; exit}}' "$2" 2>/dev/null
-}
-restore_note_undone() {
-    # restore_note_undone <normalized serial> <backup files>: one difference the backup does not know, named once.
-    local name
-    [[ " $RESTORE_UNDONE_SERIALS " != *" $1 "* ]] || return 0
-    RESTORE_UNDONE_SERIALS+=" $1"
-    name=$(restore_serial_name "$1" "$2/pki/index.txt")
-    [[ -n $name ]] || name=$(restore_serial_name "$1" "$DARBAN_PKI/index.txt")
-    RESTORE_UNDONE+="${RESTORE_UNDONE:+, }${name:-unknown name} (serial $1)"
-}
 restore_history() {
     # restore_history <checked files>: what this CA issued and revoked, against what the backup knows (C.16.1).
-    # Sets RESTORE_SAME_CA (yes|no), RESTORE_HISTORY (known|unknown) and RESTORE_UNDONE, the differences the backup
-    # does not know. Returns 1 when the backup's own index cannot be read.
-    local files=$1 want ca live_rows backup_rows state bstate serial crl_ok=0
-    RESTORE_SAME_CA=no RESTORE_HISTORY=unknown RESTORE_UNDONE='' RESTORE_UNDONE_SERIALS='' RESTORE_REVOKED=''
+    # Sets RESTORE_SAME_CA (yes|no), RESTORE_HISTORY (known|unknown), RESTORE_UNDONE, the differences the backup does not
+    # know, and RESTORE_REVOKED, what is revoked in it and not here. Returns 1 when the backup's own index cannot be read.
+    local files=$1 want out kind value name
+    local -a more=()
+    RESTORE_SAME_CA=no RESTORE_HISTORY=unknown RESTORE_UNDONE='' RESTORE_REVOKED=''
     want=$(ca_fingerprint_label "$files/pki/ca.crt")
     [[ -n $want ]] || return 1
     # The same CA, from what this server has: its CA, the CA its server uses, or a CRL that CA signed.
-    for ca in "$DARBAN_PKI/ca.crt" "$DARBAN_SERVER_DIR/ca.crt"; do
-        if [[ -s $ca && $(ca_fingerprint_label "$ca") == "$want" ]]; then RESTORE_SAME_CA=yes; fi
-    done
-    if ( DARBAN_PKI=$files/pki; darban_crl_signature_ok "$DARBAN_CRL" ); then RESTORE_SAME_CA=yes crl_ok=1; fi
+    if [[ -s $DARBAN_PKI/ca.crt && $(ca_fingerprint_label "$DARBAN_PKI/ca.crt") == "$want" ]]; then RESTORE_SAME_CA=yes; more+=(--same-ca); fi
+    if [[ -s $DARBAN_SERVER_DIR/ca.crt && $(ca_fingerprint_label "$DARBAN_SERVER_DIR/ca.crt") == "$want" ]]; then RESTORE_SAME_CA=yes; fi
+    if ( DARBAN_PKI=$files/pki; darban_crl_signature_ok "$DARBAN_CRL" ); then RESTORE_SAME_CA=yes; more+=(--crl "$DARBAN_CRL"); fi
     [[ $RESTORE_SAME_CA == yes ]] || return 0
-    backup_rows=$( DARBAN_PKI=$files/pki; darban_index_rows 2>/dev/null ) || return 1
-    # The live index of this CA, read whole: every certificate it issued, and each revocation.
-    if [[ -s $DARBAN_PKI/ca.crt && $(ca_fingerprint_label "$DARBAN_PKI/ca.crt") == "$want" ]] \
-        && live_rows=$(darban_index_rows 2>/dev/null) && [[ -n $live_rows ]] && restore_index_unique "$live_rows"; then
-        RESTORE_HISTORY=known
-        while IFS=$'\t' read -r state _ serial; do
-            serial=$(darban_norm_serial "$serial") || continue
-            bstate=$(restore_index_state "$serial" "$backup_rows")
-            # Issued after the backup, in any state; or revoked after it. V to E is only time passing.
-            if [[ -z $bstate ]] || { [[ $state == R && $bstate != R ]]; }; then
-                restore_note_undone "$serial" "$files"
-            elif [[ $bstate == R && $state != R ]]; then
-                RESTORE_REVOKED+="${RESTORE_REVOKED:+, }$(restore_serial_name "$serial" "$files/pki/index.txt") (serial $serial)"
-            fi
-        done <<<"$live_rows"
-    fi
-    # The live CRL of this CA holds revocations even when the index is gone.
-    if (( crl_ok )); then
-        while IFS= read -r serial; do
-            serial=$(darban_norm_serial "$serial") || continue
-            [[ $(restore_index_state "$serial" "$backup_rows") == R ]] || restore_note_undone "$serial" "$files"
-        done < <(darban_crl_serials "$DARBAN_CRL" 2>/dev/null)
-    fi
+    # The live index of this CA, read whole: every certificate it issued, and each revocation. Then its live CRL, which
+    # holds revocations even when the index is gone. darban-core compares them (internal/caindex, History).
+    out=$("$DARBAN_CORE" index --pki "$files/pki" --view history --live "$DARBAN_PKI" "${more[@]}" 2>/dev/null) || return 1
+    while IFS=$'\t' read -r kind value name; do
+        case $kind in
+            history) RESTORE_HISTORY=$value ;;
+            undone) RESTORE_UNDONE+="${RESTORE_UNDONE:+, }${name:-unknown name} (serial $value)" ;;
+            revoked) RESTORE_REVOKED+="${RESTORE_REVOKED:+, }$name (serial $value)" ;;
+        esac
+    done <<<"$out"
 }
 restore_stage_trees() {
     # restore_stage_trees <checked files> <id> <rebuilt server.conf>: the new CA folder and server folder, beside the
@@ -232,32 +202,66 @@ restore_put_users() {
     # from them, and the users are made what the restored CA says (restore_users_follow). Under the users' lock. What a user of
     # the backup has used comes back with them; a user this server has keeps their count. RESTORE_NO_USAGE is 1 when users came
     # back from a backup that knows nothing of what they used.
-    local file name added usage=${1%/*}/usage
+    local file name usage=${1%/*}/usage users usages
+    local -a put=()
+    local -A noted=() counted=()
     RESTORE_NO_USAGE=0
+    # Every name this restore adds goes to the journal in one write, before the first copy: a rollback then removes each of
+    # them, copied or not, and none of them was here before. One noted already is the restore's own: written again on
+    # every try, since a stop may have left it half written.
+    users=$(journal_value added_users) usages=$(journal_value added_usage)
+    for name in $users; do noted[$name]=1; done
+    for name in $usages; do counted[$name]=1; done
     for file in "$1"/*; do
         [[ -f $file ]] || continue
         name=${file##*/}
         restore_user_file "$name" || continue
-        added=$(journal_value added_users)
-        # One this restore added is its own: written again on every try, since a stop may have left it half written.
-        if [[ " $added " != *" $name "* ]]; then
+        if [[ ! -v noted[$name] ]]; then
             [[ ! -e $USERS_DIR/$name ]] || continue
-            journal_write "added_users=${added:+$added }$name" || return 1
+            users+="${users:+ }$name"
         fi
-        install -d -m 700 "$USERS_DIR" && install -m 600 "$file" "$USERS_DIR/$name" && sync -- "$USERS_DIR/$name" 2>/dev/null \
+        put+=("$name")
+        [[ $name != plans.json && -f $usage/$name && ! -v counted[$name] && ! -e $USAGE_DIR/$name ]] || continue
+        counted[$name]=1 usages+="${usages:+ }$name"
+    done
+    if (( ${#put[@]} )); then journal_write "added_users=$users" "added_usage=$usages" || return 1; fi
+    restore_point users-noted
+    for name in "${put[@]}"; do
+        install -d -m 700 "$USERS_DIR" && install -m 600 "$1/$name" "$USERS_DIR/$name" && sync -- "$USERS_DIR/$name" 2>/dev/null \
             || { RESTORE_WHY="the user $name could not be put back in $USERS_DIR"; return 1; }
         [[ $name != plans.json ]] || continue
         if [[ ! -d $usage ]]; then RESTORE_NO_USAGE=1; continue; fi
-        [[ -f $usage/$name ]] || continue
-        added=$(journal_value added_usage)
-        if [[ " $added " != *" $name "* ]]; then
-            [[ ! -e $USAGE_DIR/$name ]] || continue
-            journal_write "added_usage=${added:+$added }$name" || return 1
-        fi
+        [[ -f $usage/$name && -v counted[$name] ]] || continue
         install -d -m 700 "$USAGE_DIR" && install -m 600 "$usage/$name" "$USAGE_DIR/$name" && sync -- "$USAGE_DIR/$name" 2>/dev/null \
             || { RESTORE_WHY="what the user ${name%.json} has used could not be put back in $USAGE_DIR"; return 1; }
     done
     rm -f -- "$USERS_DIR/profiles.index"
+}
+restore_put_records() {
+    # restore_put_records <the backup's records folder>: when each client was seen. A record this server has stays; one only
+    # the backup has comes back (C.16.8). The names go to the journal in one write first, as in restore_put_users.
+    local file name records
+    local -a put=()
+    local -A noted=()
+    records=$(journal_value added_ledger)
+    for name in $records; do noted[$name]=1; done
+    for file in "$1"/*; do
+        [[ -f $file ]] || continue
+        name=${file##*/}
+        valid_existing_name "$name" || continue
+        if [[ ! -v noted[$name] ]]; then
+            [[ ! -e $LEDGER_DIR/$name ]] || continue
+            records+="${records:+ }$name"
+        fi
+        put+=("$name")
+    done
+    (( ${#put[@]} )) || return 0
+    journal_write "added_ledger=$records" || return 1
+    restore_point ledger-noted
+    for name in "${put[@]}"; do
+        install -D -m 600 "$1/$name" "$LEDGER_DIR/$name" 2>/dev/null && sync -- "$LEDGER_DIR/$name" 2>/dev/null \
+            || { RESTORE_WHY="the record of when $name was seen could not be put back in $LEDGER_DIR"; return 1; }
+    done
 }
 restore_users_clash() {
     # restore_users_clash <the backup's files folder>: a profile that a user of the backup holds and another user of
@@ -294,7 +298,7 @@ restore_put_back() {
 restore_commit() {
     # From both swaps to OpenVPN running with them, under the CA lock. Each step can run again; none of them runs once
     # the restore is committed. What it changes besides the two folders is in the journal, so a rollback undoes it.
-    local stage file name added live
+    local stage file live
     stage=$(journal_value stage)
     # Forward only: a resume from "starting" does not write an earlier state.
     if (( $(journal_state_rank "$(journal_value state)") < 3 )); then journal_write state=swapped || return 1; fi
@@ -322,21 +326,7 @@ restore_commit() {
             restore_put_file "$stage/files/darban/$file" "$live" || return 1
         fi
     done
-    # When each client was seen: a record this server has stays; one only the backup has comes back (C.16.8).
-    for file in "$stage"/files/clients/*; do
-        [[ -f $file ]] || continue
-        name=${file##*/}
-        valid_existing_name "$name" || continue
-        added=$(journal_value added_ledger)
-        # One this restore added is its own: written again on every try, since a stop may have left it half written.
-        if [[ " $added " != *" $name "* ]]; then
-            [[ ! -e $LEDGER_DIR/$name ]] || continue
-            journal_write "added_ledger=${added:+$added }$name" || return 1
-            restore_point ledger-noted
-        fi
-        install -D -m 600 "$file" "$LEDGER_DIR/$name" 2>/dev/null && sync -- "$LEDGER_DIR/$name" 2>/dev/null \
-            || { RESTORE_WHY="the record of when $name was seen could not be put back in $LEDGER_DIR"; return 1; }
-    done
+    restore_put_records "$stage/files/clients" || return 1
     restore_extras_note "$stage/files/clients" || true
     restore_users_locked restore_put_users "$stage/files/users" || return 1
     # The users of the backup who are suspended, whose time is up by now, or whose volume is used up, are refused from the first moment: the list is

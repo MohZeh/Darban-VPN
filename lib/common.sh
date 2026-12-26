@@ -984,25 +984,18 @@ darban_crl_unknown_serials() {
 darban_crl_dropped_serials() {
     # Serials the published CRL revokes but the new CRL no longer does, unless the certificate has expired.
     # A published file this CA did not sign is no evidence, so it can never block a repair.
-    local new=$1 current kept serial norm now
-    local -A row_state=() row_expiry=() included=()
-    darban_crl_signature_ok "$DARBAN_CRL" || return 0
-    current=$(darban_crl_serials "$DARBAN_CRL") || return 1
-    kept=$(darban_crl_serials "$new") || return 1
-    darban_index_load || return 1
-    now=$(date -u +%s)
-    while IFS= read -r serial; do
-        [[ -n $serial ]] || continue
-        norm=$(darban_norm_serial "$serial") || return 1
-        included["$norm"]=1
-    done <<<"$kept"
-    while IFS= read -r serial; do
-        [[ -n $serial ]] || continue
-        norm=$(darban_norm_serial "$serial") || return 1
-        [[ -v included[$norm] ]] && continue
-        darban_index_row_expired "$norm" "$now" && continue
-        printf '%s\n' "$norm"
-    done <<<"$current"
+    # darban-core compares the two in one reading of each (internal/caindex, Dropped). Without its word that it compared
+    # them this fails, so what could not be compared is never called the same.
+    local out kind value compared=0
+    [[ -x $DARBAN_CORE ]] || return 1
+    out=$("$DARBAN_CORE" index --pki "$DARBAN_PKI" --view dropped --crl "$1" --published "$DARBAN_CRL" --now "$(date -u +%s)") || return 1
+    while IFS=$'\t' read -r kind value; do
+        case $kind in
+            compared) compared=1 ;;
+            dropped) printf '%s\n' "$value" ;;
+        esac
+    done <<<"$out"
+    (( compared ))
 }
 darban_rollback_hint() {
     printf 'The CA database looks older than the published CRL (restored backup?). Restore the current %s. Only if un-revoking is really intended: darban-crl-maintain --renew --allow-crl-shrink\n' "$DARBAN_PKI/index.txt"

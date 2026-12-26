@@ -76,6 +76,16 @@ var signatureAlgorithms = map[string]x509.SignatureAlgorithm{
 	"1.3.101.112":           x509.PureEd25519,
 }
 
+// signedByAny is whether one of the CA certificates signed the CRL.
+func (l *crlData) signedByAny(cas []*x509.Certificate) bool {
+	for _, ca := range cas {
+		if l.signedBy(ca) {
+			return true
+		}
+	}
+	return false
+}
+
 // signedBy is whether the CA certificate signed the CRL: the CRL names it as its issuer, it may sign CRLs, and its key
 // verifies the signature. A CA made again with the same key and another name is another issuer, to OpenVPN too. A
 // signature algorithm this does not know is not verified.

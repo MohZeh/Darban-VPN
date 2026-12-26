@@ -406,10 +406,8 @@ func crl(w *records.Writer, o options) error {
 	if o.ca != "" {
 		signature = "bad"
 		if cas, err := cafile.Read(o.ca); err == nil {
-			for _, ca := range cas {
-				if list.signedBy(ca) {
-					signature = "ok"
-				}
+			if list.signedByAny(cas) {
+				signature = "ok"
 			}
 		}
 	}

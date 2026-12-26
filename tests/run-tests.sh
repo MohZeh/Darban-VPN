@@ -291,9 +291,10 @@ D4 1 nor one the database does not know
 CASES
 }
 
-# A darban-core that reads everything as the real one, but the serials of a CRL only until $E/no-serials is there.
+# A darban-core that reads everything as the real one, but the serials of a CRL, to list or to compare them, only until
+# $E/no-serials is there.
 core_without_serials() {
-    printf '#!/usr/bin/env bash\nif [[ " $* " == *" --serials "* && -e "%s" && " $* " == *" $(cat "%s") "* ]]; then exit 1; fi\nexec "%s" "$@"\n' "$E/no-serials" "$E/no-serials" "$E/lib/darban-core" >"$E/core-stub"
+    printf '#!/usr/bin/env bash\nif [[ " $* " == *" --"@(serials|published)" "* && -e "%s" && " $* " == *" $(cat "%s") "* ]]; then exit 1; fi\nexec "%s" "$@"\n' "$E/no-serials" "$E/no-serials" "$E/lib/darban-core" >"$E/core-stub"
     chmod 755 "$E/core-stub"
 }
 
@@ -318,6 +319,10 @@ test_a_comparison_of_crls_that_fails_is_never_an_agreement() {
     out=$(lib_run 'DARBAN_CORE=$E/core-stub; darban_publish_crl "$2"' "$dir/new.pem"); rc_is 'then nothing is published' 1 "$?"
     has 'and it says why' 'Could not compare the new CRL with the published CRL; not publishing.' "$out"
     ok_if 'the CRL stays as it was' cmp -s "$CRL" "$E/crl.keep"
+    # An answer that does not say the two were compared, and no darban-core at all.
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$E/core-stub"
+    out=$(lib_run 'DARBAN_CORE=$E/core-stub; darban_crl_dropped_serials "$2"' "$dir/new.pem"); rc_not0 'a comparison that says nothing' "$?"
+    out=$(lib_run 'DARBAN_CORE=$E/none; darban_crl_dropped_serials "$2"' "$dir/new.pem"); rc_not0 'a comparison without darban-core' "$?"
 }
 
 test_the_dates_of_a_crl_are_judged_together() {
@@ -11423,6 +11428,48 @@ test_a_client_record_a_stopped_restore_left_half_written_is_written_whole() {
     : > "$E/varlib/clients/carol"
     has 'the resume finishes the restore' 'The restore is finished.' "$(restore_run --resume)"
     grep -qx 'first_seen=5' "$E/varlib/clients/carol"; rc_is 'and the record is written whole' 0 "$?"
+}
+
+test_a_restore_stopped_once_its_names_are_noted_goes_back_whole() {
+    # The names of the users, of what they used and of the client records are in the journal, each kind in one write, before
+    # the first copy. Stopped there, or with some of them copied, a rollback leaves none of them, and a resume all.
+    local fp late file files point how
+    template_server
+    events_here
+    backup_key_set
+    mgr user create Late --volume 1000 >/dev/null
+    late=$(user_id Late)
+    fp=$(ca_fp)
+    mkdir -p "$E/varlib/clients"; printf 'first_seen=5\n' > "$E/varlib/clients/carol"; printf 'first_seen=6\n' > "$E/varlib/clients/dave"
+    printf 'open %s %s 0 200\n' "$(cn_of Late)" "$(date -u +%s)" | users_of count >/dev/null
+    mgr backup-auto test >/dev/null
+    (cd "$E" && opened_backup "$E/backup.tar")
+    files=("$E/varlib/clients/carol" "$E/varlib/clients/dave" "$E/varlib/users/$late.json" "$E/varlib/usage/$late.json")
+    for file in "${files[@]}"; do ok_if "the server has ${file##*/varlib/}" test -s "$file"; done
+    for how in rollback resume; do
+        for point in ledger-noted users-noted; do
+            rm -f "${files[@]}" "$E/varlib/users/profiles.index"
+            printf '2\n' | DARBAN_TEST_RESTORE_STOP=after:$point bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" >/dev/null 2>&1
+            rc_is "$how, $point: stopped" 99 "$?"
+            grep -Eq '^added_ledger=(.* )?carol dave( .*)?$' "$E/varlib/restore.journal"; rc_is "$how, $point: the records are noted together" 0 "$?"
+            if [[ $point == users-noted ]]; then
+                grep -q "^added_users=.*$late" "$E/varlib/restore.journal" && grep -q "^added_usage=.*$late" "$E/varlib/restore.journal"
+                rc_is "$how, $point: and the user, with what they used" 0 "$?"
+                ok_if "$how, $point: before the user is copied" test ! -e "${files[2]}" -a ! -e "${files[3]}"
+                # What a stop half way through the first copy leaves.
+                : > "${files[2]}"
+            else
+                ok_if "$how, $point: before a record is copied" test ! -e "${files[0]}" -a ! -e "${files[1]}"
+                : > "${files[0]}"
+            fi
+            restore_run "--$how" >/dev/null; rc_is "$how, $point: it finishes" 0 "$?"
+            ok_if "$how, $point: no journal is left" test ! -e "$E/varlib/restore.journal"
+            for file in "${files[@]}"; do
+                if [[ $how == rollback ]]; then ok_if "$how, $point: ${file##*/varlib/} is not here" test ! -e "$file"
+                else ok_if "$how, $point: ${file##*/varlib/} is whole" test -s "$file"; fi
+            done
+        done
+    done
 }
 
 test_a_rollback_stopped_half_way_is_finished_by_the_next() {

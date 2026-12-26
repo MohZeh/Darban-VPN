@@ -27,13 +27,11 @@ lib/common.sh	darban_crl_unknown_serials	darban_index_row_expired "$norm" "$now"
 lib/common.sh	darban_crl_unknown_serials	darban_index_load || return 1	darban_index_load || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a database that cannot be read counts as one that agrees
 lib/common.sh	darban_crl_unknown_serials	Could not read the serials of the CRL.'; return 1;	Could not read the serials of the CRL.'; return 0;	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a CRL that cannot be read counts as one that agrees
 
-# What the published CRL revokes and a new one no longer does
-lib/common.sh	darban_crl_dropped_serials	darban_crl_signature_ok "$DARBAN_CRL" || return 0	return 0	test_index_rollback_cannot_unrevoke	no serial is ever missed
-lib/common.sh	darban_crl_dropped_serials	current=$(darban_crl_serials "$DARBAN_CRL") || return 1	current=$(darban_crl_serials "$DARBAN_CRL") || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a published CRL that cannot be read counts as empty
-lib/common.sh	darban_crl_dropped_serials	kept=$(darban_crl_serials "$new") || return 1	kept=$(darban_crl_serials "$new") || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a new CRL that cannot be read drops nothing
-lib/common.sh	darban_crl_dropped_serials	darban_index_load || return 1	darban_index_load || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	with a database that cannot be read, nothing is dropped
-lib/common.sh	darban_crl_dropped_serials	[[ -v included[$norm] ]] && continue	continue	test_index_rollback_cannot_unrevoke	no serial is ever missed, once the two are read
-lib/common.sh	darban_crl_dropped_serials	darban_index_row_expired "$norm" "$now" && continue	[[ -v row_expiry[$norm] ]] && continue	test_index_rollback_cannot_unrevoke	a certificate still valid may leave the CRL
+# What the published CRL revokes and a new one no longer does: compared in darban-core (Dropped, in golang.go)
+lib/common.sh	darban_crl_dropped_serials	dropped) printf '%s\n' "$value" ;;	dropped) ;;	test_index_rollback_cannot_unrevoke	no serial is ever missed, once the two are compared
+lib/common.sh	darban_crl_dropped_serials	"$(date -u +%s)") || return 1	"$(date -u +%s)") || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a comparison that failed counts as one that found nothing
+lib/common.sh	darban_crl_dropped_serials	(( compared ))	return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	an answer that does not say it compared counts as one that found nothing
+lib/common.sh	darban_crl_dropped_serials	[[ -x $DARBAN_CORE ]] || return 1	[[ -x $DARBAN_CORE ]] || return 0	test_a_comparison_of_crls_that_fails_is_never_an_agreement	without darban-core nothing is dropped
 
 # Whether a CRL is good
 lib/common.sh	darban_verify_crl	compared with the CA database. Install the tool again."; return 1;	compared with the CA database. Install the tool again."; return 0;	test_crl_check_names_each_problem	without darban-core every CRL is good

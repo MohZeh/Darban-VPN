@@ -23,6 +23,9 @@ type Options struct {
 	WarnDays     int64
 	CRL          string // a CRL whose signature the caller has verified
 	Pending      bool   // list: the pending names too
+	Published    string // dropped: the CRL OpenVPN reads now
+	Live         string // history: the PKI of this server, beside the backup's
+	SameCA       bool   // history: the PKI of this server is of the backup's CA
 }
 
 func (o Options) isServer(row Row) bool {
