@@ -195,7 +195,7 @@ func (a *attention) credentials(h *Host) {
 		var next time.Time
 		file, err := e.CRL()
 		if err == nil {
-			next, err = certcheck.CRLEnd(file)
+			next, err = certcheck.CRLEnd(file, h.CA)
 		}
 		if err != nil {
 			a.failed(v1.AttentionCRLEnding, err)

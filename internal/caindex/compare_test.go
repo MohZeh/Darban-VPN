@@ -250,3 +250,32 @@ func TestHistoryWithoutAReadableDatabaseOrCRL(t *testing.T) {
 		t.Errorf("a CRL that cannot be read: %q, %v", got, err)
 	}
 }
+
+// Every comparison reads the CRL of the CA of its PKI, also when the CRL of another CA comes first in the file.
+func TestTheCRLOfAnotherCAIsNotCompared(t *testing.T) {
+	p, other := newPKI(t), newPKI(t)
+	p.caFile()
+	p.row("V", "291231235959Z", "10", "/CN=server")
+	p.row("R", "291231235959Z", "12", "/CN=revoked")
+	idx := p.index()
+	p.write("two.pem", mustRead(t, other.named("other.pem", 0x10))+mustRead(t, p.named("own.pem", 0x12)))
+	two := filepath.Join(p.dir, "two.pem")
+	o := Options{PKI: p.dir, Now: now, ServerSerial: "10", CRL: two, Published: two}
+	if err := CheckCRL(idx, o); err != nil {
+		t.Errorf("complete: %v", err)
+	}
+	if got, err := compared(t, func(w *records.Writer) error { return Unknown(w, idx, o) }); err != nil || got != "compared signed" {
+		t.Errorf("unknown: got %q, %v", got, err)
+	}
+	if got, err := compared(t, func(w *records.Writer) error { return Dropped(w, idx, o) }); err != nil || got != "compared signed" {
+		t.Errorf("dropped, the same file: got %q, %v", got, err)
+	}
+	o.CRL = p.named("none.pem")
+	if got, err := compared(t, func(w *records.Writer) error { return Dropped(w, idx, o) }); err != nil || got != "compared signed; dropped 12" {
+		t.Errorf("dropped: got %q, %v", got, err)
+	}
+	o.CRL = two
+	if names, err := pendingNames(idx, o); err != nil || len(names) != 0 {
+		t.Errorf("pending: got %q, %v", names, err)
+	}
+}

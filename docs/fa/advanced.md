@@ -108,7 +108,7 @@ sudo bash -c 'set -o pipefail; curl -fsSL https://github.com/MohZeh/Darban-VPN/r
 - OpenVPN 2.7 روی IPv4، با خط‌های گوش دادنِ بخش [UDP، TCP یا هر دو](#udp-tcp-or-both)، و دقیقاً یک `tls-crypt` که از `/etc/openvpn/server/tls-crypt.key` استفاده کند
 - Easy-RSA 3 در `/usr/share/easy-rsa/easyrsa`، با PKI در `/root/pki` و کلید CA بدون رمز
 - ثبت گواهی سرور در `index.txt` همان PKI
-- `crl-verify /etc/openvpn/server/crl.pem` با یک CRL معتبر
+- `crl-verify /etc/openvpn/server/crl.pem` با یک CRL معتبر. اگر فایل `ca` گواهی CA‌های دیگر را هم دارد، CRL هر کدام را در همین فایل بگذارید: ابزار هنگام انتشار CRL خودش آن‌ها را نگه می‌دارد و **Diagnostics** هر CA را که CRL آن در فایل نیست نام می‌برد. ابزار CRL یک CA دیگر را تمدید نمی‌کند
 - سرویس فعال `openvpn-server@server.service`
 
 اگر یکی از این بررسی‌ها رد شود، نصب‌کننده پیش از نصب متوقف می‌شود و دلیل را می‌گوید. روی چنین سروری **Remove everything** انجام نمی‌شود و تغییر شبکهٔ VPN هم مجاز نیست، چون NAT آن را این ابزار مدیریت نمی‌کند. [رویدادهای اتصال](#connection-events) هم خاموش می‌مانند، چون به خطوطی در `server.conf` شما نیاز دارند.

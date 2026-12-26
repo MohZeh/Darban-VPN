@@ -766,7 +766,7 @@ func TestSignedSerials(t *testing.T) {
 			}
 		}
 	}
-	if got, err := Serials(good); err != nil || len(got) != 2 {
+	if got, err := Serials(good, caFile); err != nil || len(got) != 2 {
 		t.Errorf("serials: %q, %v", got, err)
 	}
 	if got, err := SignedSerials(write(t, dir, "none-revoked.pem", makeCRL(t, ca, last, next)), caFile); err != nil || len(got) != 0 {
@@ -789,7 +789,7 @@ func TestSignedSerials(t *testing.T) {
 		t.Errorf("a CA file that cannot be read: %q, %v", got, err)
 	}
 	for _, file := range []string{dir, filepath.Join(dir, "text.pem"), filepath.Join(dir, "none.pem")} {
-		if got, err := Serials(file); err == nil || got != nil {
+		if got, err := Serials(file, caFile); err == nil || got != nil {
 			t.Errorf("serials of %s: %q, %v", file, got, err)
 		}
 	}

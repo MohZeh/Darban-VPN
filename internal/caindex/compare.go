@@ -20,7 +20,7 @@ import (
 // no CRL, or is not signed by the CA of this PKI: it is no evidence, so it can never block a repair. Whatever else
 // cannot be read is an error, and never an agreement.
 func Dropped(w *records.Writer, idx *Index, o Options) error {
-	published, err := certcheck.SignedSerials(o.Published, o.PKI+"/ca.crt")
+	published, err := certcheck.SignedSerials(o.Published, o.ca())
 	if errors.Is(err, certcheck.ErrNotSigned) {
 		w.Write("compared", "none")
 		return nil
@@ -28,7 +28,7 @@ func Dropped(w *records.Writer, idx *Index, o Options) error {
 	if err != nil {
 		return err
 	}
-	kept, err := certcheck.Serials(o.CRL)
+	kept, err := certcheck.Serials(o.CRL, o.ca())
 	if err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func Dropped(w *records.Writer, idx *Index, o Options) error {
 // certificate has expired: the database is then older than the CRL, as one put back from an old copy. A CRL that cannot
 // be read is an error, worded as the manager words it.
 func Unknown(w *records.Writer, idx *Index, o Options) error {
-	serials, err := serialsOn(o.CRL)
+	serials, err := serialsOn(o.CRL, o.ca())
 	if err != nil {
 		return err
 	}
@@ -77,9 +77,12 @@ func Unknown(w *records.Writer, idx *Index, o Options) error {
 	return nil
 }
 
+// ca is the certificate of the CA of this PKI.
+func (o Options) ca() string { return o.PKI + "/ca.crt" }
+
 // serialsOn are the serials a CRL revokes. What is wrong with one that cannot be read is worded as the manager words it.
-func serialsOn(path string) ([]string, error) {
-	serials, err := CRLSerials(path)
+func serialsOn(path, ca string) ([]string, error) {
+	serials, err := CRLSerials(path, ca)
 	if err == ErrCRLSerial {
 		return nil, indexError("Malformed serial in CRL.")
 	}
@@ -120,7 +123,7 @@ func History(w *records.Writer, backup *Index, o Options) error {
 	var listed []string
 	if o.CRL != "" {
 		var err error
-		if listed, err = certcheck.Serials(o.CRL); err != nil {
+		if listed, err = certcheck.Serials(o.CRL, o.ca()); err != nil {
 			return err
 		}
 	}

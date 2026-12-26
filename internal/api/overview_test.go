@@ -239,6 +239,26 @@ func TestEachKindOfAttention(t *testing.T) {
 			o.crl(7*aDay - time.Second)
 			return []v1.AttentionItem{{Kind: v1.AttentionCRLEnding, Time: at(o, 7*aDay-time.Second)}}
 		},
+		"the CRL after the one of another CA": func(o *overview) []v1.AttentionItem {
+			key := o.key
+			var err error
+			if o.key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
+				o.t.Fatal(err)
+			}
+			o.crl(90 * aDay)
+			other, err := os.ReadFile(o.path("crl.pem"))
+			if err != nil {
+				o.t.Fatal(err)
+			}
+			o.key = key
+			o.crl(6 * aDay)
+			own, err := os.ReadFile(o.path("crl.pem"))
+			if err != nil {
+				o.t.Fatal(err)
+			}
+			o.put("crl.pem", string(other)+string(own))
+			return []v1.AttentionItem{{Kind: v1.AttentionCRLEnding, Time: at(o, 6*aDay)}}
+		},
 		"a CRL with 7 days": func(o *overview) []v1.AttentionItem { o.crl(7 * aDay); return nil },
 		"the CA": func(o *overview) []v1.AttentionItem {
 			o.authority(31*aDay - time.Second)

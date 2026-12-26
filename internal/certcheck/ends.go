@@ -2,7 +2,6 @@ package certcheck
 
 import (
 	"bytes"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -38,9 +37,10 @@ func LifeOfFile(path string) (Life, error) {
 	return LifeOf(data)
 }
 
-// CRLEnd is when the next update of the CRL in path is due: the zero time when it names none.
-func CRLEnd(path string) (time.Time, error) {
-	list, err := readCRL(path)
+// CRLEnd is when the next update of the CRL in path is due, the one of the CA in the file ca as readCRL finds it: the
+// zero time when it names none.
+func CRLEnd(path, ca string) (time.Time, error) {
+	list, err := readCRL(path, ca)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -53,7 +53,7 @@ var ErrNotSigned = errors.New("not a CRL signed by this CA")
 // SignedSerials are the serials a CRL file revokes, as Serials gives them, when a CA of the file ca signed it, and
 // ErrNotSigned when none did. A CRL or a CA file that is there and cannot be read is another error.
 func SignedSerials(path, ca string) ([]string, error) {
-	list, err := readCRL(path)
+	list, err := readCRL(path, ca)
 	var not notCRL
 	if errors.As(err, &not) || errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNotSigned
@@ -71,10 +71,10 @@ func SignedSerials(path, ca string) ([]string, error) {
 	return list.texts(), nil
 }
 
-// Serials are the serials a CRL file revokes, in its order, as darban_norm_serial of lib/common.sh gives them. Whether
-// the CA signed it is the caller's to know.
-func Serials(path string) ([]string, error) {
-	list, err := readCRL(path)
+// Serials are the serials a CRL file revokes, in its order, as darban_norm_serial of lib/common.sh gives them: those of
+// the CRL of the CA in the file ca, as readCRL finds it. Whether the CA signed it is the caller's to know.
+func Serials(path, ca string) ([]string, error) {
+	list, err := readCRL(path, ca)
 	if err != nil {
 		return nil, err
 	}
@@ -94,23 +94,11 @@ type notCRL string
 
 func (e notCRL) Error() string { return string(e) }
 
-// readCRL reads the first CRL of a PEM file.
-func readCRL(path string) (*crlData, error) {
-	data, err := readFile(path, maxCRL, nil)
+// readCRL reads the CRL of the CA in the file ca from a PEM file, as CRLOf finds it.
+func readCRL(path, ca string) (*crlData, error) {
+	der, err := CRLOf(path, ca)
 	if err != nil {
 		return nil, err
-	}
-	var der []byte
-	rest := data
-	for der == nil {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			return nil, notCRL(path + ": it holds no CRL")
-		}
-		if block.Type == "X509 CRL" {
-			der = block.Bytes
-		}
 	}
 	list, err := parseCRL(der)
 	if err != nil {

@@ -90,7 +90,7 @@ If `/etc/openvpn/server/server.conf` exists, the server setup is skipped, and th
 - OpenVPN 2.7 over IPv4, with the listener lines of [UDP, TCP or both](#udp-tcp-or-both), and exactly one `tls-crypt` directive using `/etc/openvpn/server/tls-crypt.key`
 - Easy-RSA 3 at `/usr/share/easy-rsa/easyrsa`, with its PKI in `/root/pki` and a CA key without a passphrase
 - The server certificate recorded in the PKI's `index.txt`
-- `crl-verify /etc/openvpn/server/crl.pem` with a valid CRL
+- `crl-verify /etc/openvpn/server/crl.pem` with a valid CRL. When the `ca` file holds other CAs too, put the CRL of each in the same file: the tool keeps them when it publishes its own, and **Diagnostics** name a CA whose CRL is not there. The tool does not renew the CRL of another CA
 - The unit `openvpn-server@server.service`, running
 
 If a check fails, the installer stops before installing anything and says why. On such a server **Remove everything** is refused, and changing the VPN network is refused because this tool does not manage its NAT. [Connection events](#connection-events) stay off, because they need lines in your `server.conf`.

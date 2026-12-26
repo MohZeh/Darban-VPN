@@ -30,6 +30,8 @@ var targets = []*target{
 		"certcheck.go": {"crl"},
 		// What Dropped compares, and whether the published CRL is evidence at all.
 		"ends.go": {"SignedSerials", "Serials", "texts"},
+		// Which CRL of a file is this tool's, and which stay in it.
+		"several.go": {"signedOf", "belongsTo", "OtherCRLs", "others"},
 	}},
 	{"internal/caindex", map[string][]string{
 		"views.go": {"CheckCRL"},

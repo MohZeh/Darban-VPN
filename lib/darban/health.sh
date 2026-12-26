@@ -41,6 +41,17 @@ server_ca_health() {
         check bad "The CA file of server.conf cannot be used with this tool's CA, so the clients it makes cannot connect: $(safe_text "$(grep -m1 '^ERROR: ' <<<"$rows" | sed 's/^ERROR: //')")"
     fi
 }
+server_ca_crl_health() {
+    # OpenVPN knows which clients of a CA are revoked only from a CRL of that CA in the CRL file. This tool keeps such
+    # a CRL when it publishes its own, and makes none for another CA.
+    local file rows id has name
+    file=$(server_ca_file) || return 0
+    rows=$("$DARBAN_CORE" cert crl-cas --file "$DARBAN_CRL" --ca "$DARBAN_PKI/ca.crt" --server "$file" 2>/dev/null) || return 0
+    while IFS=$'\t' read -r _ id has name; do
+        [[ $has == no ]] || continue
+        check warn "$DARBAN_CRL has no CRL of another CA that server.conf trusts, $(safe_text "$name") (ID ${id:0:16}${S_ELL}), so OpenVPN does not know which of its clients are revoked $S_ARROW add the CRL of that CA to the end of the file"
+    done <<<"$rows"
+}
 openvpn_reads() {
     # openvpn_reads <file>: OpenVPN reads the CRL at start as root, and again, after a change, as the user server.conf
     # names; its connection script always runs as that user. Without a user it stays root, which reads anything.
@@ -319,6 +330,7 @@ act_health() {
     else
         check bad "Published CRL problem: ${crl_err##*ERROR: } $S_ARROW Maintenance $S_CRUMB 2"
     fi
+    server_ca_crl_health
     if [[ -e $DARBAN_CRL ]] && ! openvpn_reads "$DARBAN_CRL"; then
         check bad "OpenVPN runs as $(darban_conf_single user 2>/dev/null) and cannot read the CRL. When the file changes, every connection may be refused, or the last list it read stays in use $S_ARROW sudo chmod 644 $DARBAN_CRL"
     fi

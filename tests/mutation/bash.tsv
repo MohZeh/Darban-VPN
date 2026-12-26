@@ -34,6 +34,9 @@ lib/common.sh	darban_verify_crl	--server-serial "$server_serial" >/dev/null	--se
 # Putting a CRL in place
 lib/common.sh	darban_publish_crl	darban_verify_crl "$file" || return 1	:	test_publishing_a_crl_never_half_succeeds	a CRL is published unchecked
 lib/common.sh	darban_publish_crl	not publishing.'; return 1;	not publishing.';	test_a_comparison_of_crls_that_fails_is_never_an_agreement	a comparison that failed counts as nothing dropped
+lib/common.sh	darban_publish_crl	so nothing is published.'; return 1;	so nothing is published.';	test_the_crls_of_other_cas_stay_when_one_is_published	the CRLs of other CAs that could not be read are left out
+lib/common.sh	darban_publish_crl	[[ -z $others ]] ||	true ||	test_the_crls_of_other_cas_stay_when_one_is_published	the CRLs of other CAs are left out
+lib/common.sh	darban_crl_others	[[ -x $DARBAN_CORE ]] || return 1	[[ -x $DARBAN_CORE ]] || return 0	test_the_crls_of_other_cas_stay_when_one_is_published	without darban-core there is no other CRL
 lib/common.sh	darban_publish_crl	DARBAN_ALLOW_CRL_SHRINK != 1	DARBAN_ALLOW_CRL_SHRINK == 1	test_index_rollback_cannot_unrevoke	a CRL that un-revokes a client is published without being asked for
 lib/common.sh	darban_publish_crl	! mv -f -- "$temp" "$DARBAN_CRL"; then	{ rm -f -- "$temp"; false; }; then	test_publishing_a_crl_never_half_succeeds	the new CRL is never put in place
 lib/common.sh	darban_publish_crl	! mv -f -- "$temp" "$DARBAN_CRL"; then	{ mv -f -- "$temp" "$DARBAN_CRL"; false; }; then	test_publishing_a_crl_never_half_succeeds	a rename that failed goes unnoticed
