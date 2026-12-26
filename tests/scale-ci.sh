@@ -188,6 +188,10 @@ menu_open() {
 # staged beside the installed one, sourcing its own libraries and modules from $BASE_DIR; both use the same server,
 # CA and settings. Each comparison runs the base and this change in turn, base first, and compares the best run of
 # each. Only a change more than 10% slower than its base fails the job.
+# Chance alone puts about 1 in 25 comparisons of creating a client over that limit after 3 runs each, since every run
+# makes a key pair. So a comparison over the limit is not judged yet: it goes on in the same order, up to 12 runs
+# each, and the best of all the runs decides. It stops early only at 5% or less, not at the first pass: a change that
+# is really 10% to 15% slower dips under the limit by chance now and then, and must not pass for that alone.
 BASE_DIR=$WORK/base
 COMPARE_TSV=$RESULTS/compare.tsv
 COMPARE=0
@@ -216,9 +220,10 @@ ratio() {
 }
 compare() {
     # compare <key> <what> <prepare function or ''> <command of this change> <command of the base>: base, new, base,
-    # new... up to 3 runs each, 2 when a run takes 20 seconds or more. @RUN@ in a command becomes the name of the run,
-    # such as base1, for a name that must differ between runs.
-    local key=$1 what=$2 prepare=$3 run side command start took rc most=3 best_new best_base shown result
+    # new... up to 3 runs each, 2 when a run takes 20 seconds or more. Over the limit after 3 runs each, up to 12 each;
+    # a run of 20 seconds or more ends that too. @RUN@ in a command becomes the name of the run, such as base1, for a
+    # name that must differ between runs.
+    local key=$1 what=$2 prepare=$3 run side command start took rc most=3 best_new best_base shown result first=''
     local -a new_runs=() base_runs=()
     (( COMPARE )) || return 0
     for (( run = 1; run <= most; run++ )); do
@@ -237,19 +242,27 @@ compare() {
             if [[ $side == base ]]; then base_runs+=("$took"); else new_runs+=("$took"); fi
             if (( took >= 20000000 )); then most=2; fi
         done
+        best_base=$(printf '%s\n' "${base_runs[@]}" | sort -n | head -n 1)
+        best_new=$(printf '%s\n' "${new_runs[@]}" | sort -n | head -n 1)
+        shown=$(ratio "$best_new" "$best_base")
+        if (( run == 3 && most == 3 && best_new * 100 > best_base * 110 )); then
+            first=$shown
+            most=12
+            echo "COMPARE: $what: new/base $first after 3 runs each is over the limit: more runs, up to $most each."
+        elif (( run > 3 && best_new * 100 <= best_base * 105 )); then
+            break
+        fi
     done
-    best_base=$(printf '%s\n' "${base_runs[@]}" | sort -n | head -n 1)
-    best_new=$(printf '%s\n' "${new_runs[@]}" | sort -n | head -n 1)
-    shown=$(ratio "$best_new" "$best_base")
     result=pass
     if (( best_new * 100 > best_base * 110 )); then
         result='FAIL: more than 10% slower'
         FAILED_BY[$CUR]+="${FAILED_BY[$CUR]:+, }$what"
         ALL_FAILED+="${ALL_FAILED:+, }$what"
     fi
+    if [[ -n $first ]]; then result+=" (needed more runs: $first after 3 each)"; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$key" "$what" "$(seconds "$best_base")" "$(seconds "$best_new")" "$shown" "${#new_runs[@]}" "$result" >>"$COMPARE_TSV"
     CMP_BY[$CUR]+="| $what | $(seconds "$best_base") | $(seconds "$best_new") | $shown | ${#new_runs[@]} | $result |"$'\n'
-    echo "COMPARE: $what: base $(seconds "$best_base") s, new $(seconds "$best_new") s, new/base $shown: $result"
+    echo "COMPARE: $what: base $(seconds "$best_base") s, new $(seconds "$best_new") s, new/base $shown, ${#new_runs[@]} runs each: $result"
     echo "  each run, in ms: base$(printf ' %d' "${base_runs[@]/%???/}"), new$(printf ' %d' "${new_runs[@]/%???/}")"
 }
 prepare_events() {
@@ -273,7 +286,7 @@ staged=0
 stage_base || staged=$?
 case $staged in
     0) COMPARE=1
-       CMP_NOTE="Base commit ${BASE_SHA:-unknown}: its manager is staged beside this change's, on this runner, with the same server, CA and data. Each command runs base, new, base, new, up to 3 runs each (2 when a run takes 20 s or more), and the best run of each is compared. Only new/base over 1.100 fails the job."
+       CMP_NOTE="Base commit ${BASE_SHA:-unknown}: its manager is staged beside this change's, on this runner, with the same server, CA and data. Each command runs base, new, base, new, up to 3 runs each (2 when a run takes 20 s or more), and the best run of each is compared. Over 1.100 after 3 runs each, it goes on up to 12 runs each, or until new/base is 1.050 or less, and the result says so. Only new/base over 1.100 in the end fails the job."
        for CUR in "${PARTS[@]}"; do
            CMPNOTE_BY[$CUR]=$CMP_NOTE
            if [[ $CUR == crl ]]; then CMPNOTE_BY[$CUR]+=" gen-crl, publishing the CRL and the client-connect script are not the manager (Easy-RSA, lib/common.sh, bin/darban-ovpn-event), so only the events worker is compared."; fi
