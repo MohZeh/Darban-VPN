@@ -229,8 +229,11 @@ restore_user_file() { [[ $1 =~ ^([0-9a-f]{32}\.json|plans\.json)$ ]]; }
 restore_put_users() {
     # restore_put_users <the backup's users folder>: the users and the plans, as the records of the clients: one this
     # server has stays, and one only the backup has comes back. Then the index of the profiles goes, so it is made again
-    # from them, and the users are made what the restored CA says (restore_users_follow). Under the users' lock.
-    local file name added
+    # from them, and the users are made what the restored CA says (restore_users_follow). Under the users' lock. What a user of
+    # the backup has used comes back with them; a user this server has keeps their count. RESTORE_NO_USAGE is 1 when users came
+    # back from a backup that knows nothing of what they used.
+    local file name added usage=${1%/*}/usage
+    RESTORE_NO_USAGE=0
     for file in "$1"/*; do
         [[ -f $file ]] || continue
         name=${file##*/}
@@ -243,6 +246,16 @@ restore_put_users() {
         fi
         install -d -m 700 "$USERS_DIR" && install -m 600 "$file" "$USERS_DIR/$name" && sync -- "$USERS_DIR/$name" 2>/dev/null \
             || { RESTORE_WHY="the user $name could not be put back in $USERS_DIR"; return 1; }
+        [[ $name != plans.json ]] || continue
+        if [[ ! -d $usage ]]; then RESTORE_NO_USAGE=1; continue; fi
+        [[ -f $usage/$name ]] || continue
+        added=$(journal_value added_usage)
+        if [[ " $added " != *" $name "* ]]; then
+            [[ ! -e $USAGE_DIR/$name ]] || continue
+            journal_write "added_usage=${added:+$added }$name" || return 1
+        fi
+        install -d -m 700 "$USAGE_DIR" && install -m 600 "$usage/$name" "$USAGE_DIR/$name" && sync -- "$USAGE_DIR/$name" 2>/dev/null \
+            || { RESTORE_WHY="what the user ${name%.json} has used could not be put back in $USAGE_DIR"; return 1; }
     done
     rm -f -- "$USERS_DIR/profiles.index"
 }
@@ -326,7 +339,7 @@ restore_commit() {
     done
     restore_extras_note "$stage/files/clients" || true
     restore_users_locked restore_put_users "$stage/files/users" || return 1
-    # The users of the backup who are suspended, or whose time is up by now, are refused from the first moment: the list is
+    # The users of the backup who are suspended, whose time is up by now, or whose volume is used up, are refused from the first moment: the list is
     # made from the users now here, before OpenVPN starts.
     # The list of the server folder this replaced says what was refused of a user whose file cannot be read.
     denied_sync "$DARBAN_SERVER_DIR.pre-restore/darban-denied" || { RESTORE_WHY='the list of the connections OpenVPN refuses could not be written'; return 1; }
@@ -457,6 +470,7 @@ restore_done_message() {
     info "What this replaced is kept in $RESTORE_KEPT until ${until:-$PRE_RESTORE_KEEP_DAYS days from now}, then deleted."
     extras=$(restore_extras_present | head -n 20 | tr '\n' ' ') || extras=''
     users_followed_say
+    if (( ${RESTORE_NO_USAGE:-0} )); then info 'The backup does not say how much its users have used, so the usage of those it brought back starts at 0.'; fi
     if [[ -n $extras ]]; then info "These records are in $LEDGER_DIR and not in the backup. They were left as they are: $(safe_text "$extras")"; fi
     if (( RESTORE_NAT_FAILED )); then
         urgent 'The NAT rules are not loaded, so clients may connect without reaching the internet. Run the installer again, or see: sudo darban status'
@@ -574,6 +588,11 @@ act_restore_rollback() {
         restore_user_file "$name" || continue
         restore_users_locked rm -f -- "$USERS_DIR/$name" "$USERS_DIR/profiles.index" 2>/dev/null || true
         if [[ -e $USERS_DIR/$name ]]; then failed+="${failed:+, }$USERS_DIR/$name"; fi
+    done
+    for name in $(journal_value added_usage); do
+        [[ $name =~ ^[0-9a-f]{32}\.json$ ]] || continue
+        rm -f -- "$USAGE_DIR/$name" 2>/dev/null || true
+        if [[ -e $USAGE_DIR/$name ]]; then failed+="${failed:+, }$USAGE_DIR/$name"; fi
     done
     # DNS on this server as it ran before the restore, before NAT, which reads the flag that sends DNS here.
     if [[ $(journal_value saved_dns) == yes ]] \

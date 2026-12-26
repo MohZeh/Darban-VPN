@@ -79,6 +79,7 @@ var names = []struct {
 	{users.ErrNoStore, "no_store"},
 	{users.ErrNotServable, "not_servable"},
 	{users.ErrEnded, "user_expired"},
+	{users.ErrUsedUp, "volume_used_up"},
 	{users.ErrUserLimit, "user_limit_reached"},
 	{users.ErrReferenceUsed, "reference_used"},
 	{users.ErrUnread, "unavailable"},

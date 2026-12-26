@@ -422,6 +422,68 @@ if want commands; then
     echo "PASS: the list shows $CLIENTS valid and $revoked revoked clients, and the diagnostics pass."
     compare list 'darban list' '' 'darban list' "bash $BASE_DIR/darban list"
     compare status 'darban status' '' 'darban status' "bash $BASE_DIR/darban status"
+    # G21: the five-minute check with a volume limit on every user, and the usage of the connected ones to write. The OpenVPN here
+    # has no clients, so what it would say of them is counted by the command the check runs, right before it.
+    # The users of these clients are made first, as the menu does it when it opens. A revoked client is a user too, without a limit here.
+    serial=$(bash -c '. /usr/local/lib/darban/common.sh; darban_server_serial')
+    "$CORE" users migrate --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --pki /root/pki --ledger /var/lib/darban/clients \
+        --server-serial "$serial" >"$WORK/migrate.log"
+    darban sweep >/dev/null
+    volumes() {
+        # volumes <bytes>: the volume of every user with a working profile, in the store itself.
+        python3 - /var/lib/darban/users "$1" <<'EOF'
+import glob, json, os, sys
+users = 0
+for path in glob.glob(sys.argv[1] + "/*.json"):
+    if len(os.path.basename(path)) != 37:
+        continue
+    user = json.load(open(path))
+    if all(p["status"] != "active" for p in user["profiles"]):
+        continue
+    users += 1
+    user["volume"] = int(sys.argv[2])
+    with open(path, "w") as out:
+        json.dump(user, out)
+print("users:", users, "volume:", sys.argv[2])
+EOF
+    }
+    volumes 1000000000000000 | tee "$WORK/volumes.log"
+    grep "^users: $CLIENTS " "$WORK/volumes.log" >/dev/null || { tail -n 5 "$WORK/migrate.log"; echo "FAIL: the clients are not $CLIENTS users."; exit 1; }
+    # The kernel's counters of as many addresses, in a table like the tool's own (usage_meter_load) with another name, so that the
+    # sweep, which may have the real one loaded, finds nobody there. An empty file is a table that was just loaded.
+    nft -f - <<EOF
+table ip darban_scale_meter {
+    set up { type ipv4_addr; size 1024; flags dynamic; counter; elements = { $(seq -f '10.8.0.%g counter packets 1000 bytes 1000000' -s ', ' 2 $((CONNECTED + 1))) } }
+    set down { type ipv4_addr; size 1024; flags dynamic; counter; elements = { $(seq -f '10.8.0.%g counter packets 1000 bytes 1000000' -s ', ' 2 $((CONNECTED + 1))) } }
+}
+EOF
+    : >"$WORK/meter.json"
+    cat >"$WORK/count-and-sweep.sh" <<'EOF'
+# count-and-sweep.sh <connections> <how many> <start of the sessions> <darban-core> <meter>: more bytes at each run, so each run
+# writes. The counters are read and passed on as usage_meter does it.
+set -o pipefail
+moved=$(( $(date +%s%N) / 1000 - $3 * 1000000 ))
+counters=$(nft -j list table ip darban_scale_meter) || exit 1
+counters=${counters//darban_scale_meter/darban_volume}
+{
+    head -n "$2" "$1" | awk -v start="$3" -v moved="$moved" '{print "open", $1, start, 0, moved, "10.8.0." (NR + 1)}'
+    printf 'meter all %s\n' "${counters//$'\n'/ }"
+} | "$4" users count --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --meter "$5" || exit 1
+darban sweep
+EOF
+    session=$(date +%s)
+    measure sweep "darban sweep with a volume limit on every user, after counting $CONNECTED sessions and the kernel's counters" 3 \
+        "bash $WORK/count-and-sweep.sh $SHARED/connections $CONNECTED $session $CORE $WORK/meter.json"
+    counted=$(find /var/lib/darban/usage -name '*.json' | wc -l)
+    [[ $counted == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the usage of $counted users was written, not of $CONNECTED."; exit 1; }
+    marked=$(python3 -c 'import json, sys; print(sum(1 for m in json.load(open(sys.argv[1]))["marks"] if m.get("session")))' "$WORK/meter.json")
+    [[ $marked == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the counters of $marked sessions were kept, not of $CONNECTED."; exit 1; }
+    nft delete table ip darban_scale_meter
+    took=$(awk -F '\t' '$1 == "sweep" {print $3}' "$TSV")
+    if [[ $took =~ ^[0-9]+\.[0-9]{3}$ ]] && (( 10#${took/./} < 1000 )); then goal='met'; else goal='**not met**'; fi
+    NOTE_BY[commands]+=" Goal of G21, the five-minute check with $CLIENTS limited users and $CONNECTED connected in less than 1.000 s: $goal ($took s)."
+    echo "GOAL: the five-minute check with $CLIENTS limited users and $CONNECTED connected in less than 1.000 s: $goal ($took s)"
+    volumes 0
 fi
 
 # ---------- the CRL part ----------

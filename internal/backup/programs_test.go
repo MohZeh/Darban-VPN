@@ -181,7 +181,4 @@ func TestABuildOfFormat6RefusesABackupWithPrograms(t *testing.T) {
 	if _, known := memberKind("darban/programs"); !known {
 		t.Error("darban/programs is not in the closed list of this version")
 	}
-	if DataFormat != 6 {
-		t.Errorf("data format %d: the member raised no format", DataFormat)
-	}
 }

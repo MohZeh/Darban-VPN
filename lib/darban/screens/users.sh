@@ -22,9 +22,11 @@ scr_users() {
         n=0
         row=''
         say
-        # The line of a user is shown once the next one is read: a line "time" after it says where the user's days stand.
+        # The line of a user is shown once the next one is read: a line "time" after it says where the user's days stand, and
+        # a line "usage" what is left of the volume.
         while IFS=$'\t' read -r kind id state count name; do
             if [[ $kind == time ]]; then row+=", $(user_time_text "$state" "$count")"; continue; fi
+            if [[ $kind == usage ]]; then row+=", $(user_left_text "$count" "${name%%$'\t'*}")"; continue; fi
             if [[ -n $row ]]; then say "$row"; row=''; fi
             case $kind in
                 user)
@@ -88,22 +90,38 @@ users_limit_text() {
     fi
     printf '%s\n' "$text"
 }
+user_left_text() {
+    # user_left_text <bytes left, "-" without a limit> <open|used_up|unread>: what is left of a user's volume, in a few words.
+    case $2 in
+        used_up) printf 'volume used up\n' ;;
+        unread) printf 'usage not readable\n' ;;
+        *) if [[ $1 == - ]]; then printf 'no volume limit\n'; else printf '%s left\n' "$(human_bytes "$1")"; fi ;;
+    esac
+}
 scr_user() {
     # scr_user <ID>: one user, its profiles, and what can be done with them.
-    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time='' ca unlisted
+    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time='' ca unlisted used='' bytes=0
     local -a profiles=() pnames=() pstates=()
     while :; do
         if ! data=$(users_core get --id "$user" 2>&1); then
             users_say_refusal "$data"
             return 1
         fi
-        profiles=() pnames=() pstates=() time=''
+        profiles=() pnames=() pstates=() time='' used=''
         while IFS=$'\t' read -r kind id state plan volume reset duration start started version name; do
             if [[ $kind == user ]]; then
-                uname=$name days=$duration status=$state
+                uname=$name days=$duration status=$state bytes=$volume
                 limits=$(users_limit_text "$volume" "$reset" "$duration" "$start" "$started")
             elif [[ $kind == time ]]; then
                 time=$(user_time_text "$state" "$plan")
+            elif [[ $kind == usage ]]; then
+                # usage USER USED LEFT STATE RESETS
+                if [[ $volume == unread ]]; then used='not readable: sudo darban status says what to do'
+                else
+                    used="$(human_bytes "$state") used"
+                    if [[ $plan != - ]]; then used+=", $(user_left_text "$plan" "$volume")"; fi
+                    if [[ $reset =~ ^[0-9]+$ ]]; then used+=" $S_SEP starts again $(utc_minute "$reset")"; fi
+                fi
             fi
         done <<<"$data"
         # A profile's line: profile ID STATUS CA_ID NAME.
@@ -123,6 +141,7 @@ scr_user() {
         section "User: $(safe_text "$uname")"
         kv State "$status${time:+, $time}"
         kv Limits "$limits"
+        kv Usage "$used"
         kv ID "$user"
         say
         if (( ${#profiles[@]} == 0 )); then
@@ -147,7 +166,8 @@ scr_user() {
             'Rename a profile' \
             'Revoke a profile (permanent)' \
             'Remove a profile (revoke it and hide it)' \
-            'Change the days (how long the user may connect)' || return 0
+            'Change the days (how long the user may connect)' \
+            'Change the volume (how much the user may download and upload)' || return 0
         say
         rc=0
         case $CHOSEN in
@@ -161,6 +181,7 @@ scr_user() {
             6) pick_profile 'Remove which profile?' any || continue
                scr_profile_remove "$user" "$PICKED_PROFILE" "$PICKED_STATE" || rc=$? ;;
             7) scr_user_days "$user" "$uname" "$days" || rc=$? ;;
+            8) scr_user_volume "$user" "$uname" "$bytes" || rc=$? ;;
         esac
         if (( rc == ACT_NOT_FOUND )); then pause; return 0; fi
         pause
@@ -254,6 +275,31 @@ scr_user_days() {
         return 0
     fi
     if (( rc == ACT_PARTIAL )); then warn 'The days are changed, but not all of it is done: see above.'; fi
+    return "$rc"
+}
+scr_user_volume() {
+    # scr_user_volume <user> <name> <bytes now, 0 for no limit>: how much all the user's devices may download and upload together.
+    # Gigabytes added raise the limit; a number sets it; r and n say whether the count starts again every 30 days.
+    local user=$1 uname=$2 now=$3 rc=0
+    if [[ $now == 0 ]]; then info "$(safe_text "$uname") has no volume limit."; else info "$(safe_text "$uname") has $(human_bytes "$now")."; fi
+    info 'It is what all devices of the user download and upload together. When it is used up, OpenVPN refuses every profile of'
+    info 'the user within five minutes. Nothing is revoked: with more volume the same profiles connect again.'
+    say
+    info '+10 adds 10 GB. 50 makes it 50 GB in all. 0 is no volume limit. r starts the count again every 30 days, n never does.'
+    if ! ask 'Volume (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if [[ $REPLY =~ ^\+[0-9]{1,6}$ ]] && (( 10#${REPLY#+} >= 1 )); then
+        act_user_volume add-volume "$user" --bytes "$((10#${REPLY#+} * 1000000000))" || rc=$?
+    elif [[ $REPLY =~ ^[0-9]{1,6}$ ]]; then
+        act_user_volume set-volume "$user" --bytes "$((10#$REPLY * 1000000000))" || rc=$?
+    elif [[ $REPLY == [rR] ]]; then
+        act_user_volume set-reset "$user" --reset 30d || rc=$?
+    elif [[ $REPLY == [nN] ]]; then
+        act_user_volume set-reset "$user" --reset never || rc=$?
+    else
+        warn "\"$(safe_text "$REPLY")\" is not a number of gigabytes: +10, 50, 0, r or n. Nothing was changed."
+        return 0
+    fi
+    if (( rc == ACT_PARTIAL )); then warn 'The volume is changed, but not all of it is done: see above.'; fi
     return "$rc"
 }
 scr_profile_rename() {

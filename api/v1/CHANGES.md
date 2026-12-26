@@ -385,10 +385,22 @@ the contract only grows (README.md).
   - The setting `user_ending_days` is new: from how many days before their end `user_expiring` lists a user, 1 to 30, 3 when it
     is not set. It applies at once (`settings.set`). `users.expiring` keeps its own `days`.
   - The kind `first_password` is gone: it was about a web panel, not the core. `user_volume` stays, and is not given yet: it
-    comes with the volume limit (G21).
+    comes with the history of the usage (G21).
   - `Health` has `engines`, each with whether it runs, where it had `openvpn`; `networks`, the free addresses of each, where it had
     `free_addresses`; `sessions`, null when it is not known; `link_service` as `idle`, `running`, `failing` or `unknown`, where it was true or
     false, since the service runs only while a link is open; and `problems` as objects, `code` and `level`, where they were strings.
 - A new verb, `persons.enable`: an owner lets a disabled person act again, with the role, the password and the
   second factor they had. It takes and gives what `persons.disable` does, needs `recheck`, and brings no old session back.
   Enabling a person who is not disabled changes nothing and is `ok`. This is an addition.
+
+## 2026-12-25
+
+- The volume of a user (G21, #131). One code is added, `volume_used_up` (DRB-USER-208). No verb is added.
+  - `User` has `used`, the bytes all its profiles moved in this period, download and upload together, as the engine counts them. It
+    is null when it cannot be read. `left` is what the limit leaves, left out without one; `used_up` is true once nothing is left;
+    and `resets` is when the period ends, left out with the reset `never`.
+  - Once the volume is used up the user is refused at connect, and their sessions end, within five minutes. `status` stays as it is.
+    `users.set_volume`, `users.set_reset`, `users.add_volume`, `groups.add_volume` and `users.addon` act on that at once, so they may
+    be `partial`, with the values of `what` that `users.set_duration` has: `connect`, `session` and `links`.
+  - The first limit of a user who had none counts from that moment: `used` is 0 then. Any other change keeps it.
+  - `profiles.add`, and every way to hand out a profile, is `volume_used_up` for such a user. They still count for `max_users`.

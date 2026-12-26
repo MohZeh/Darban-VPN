@@ -50,8 +50,8 @@ takes 64 MiB in all, so about 110 users as full as that, or far more ordinary on
 A user has no engine: each profile has its own, so one user could later hold profiles of two.
 
 The owner and operators set the volume, the duration, the start and the reset, always; nobody else does. The duration and
-the start are enforced ([below](#the-time-of-a-user-g21)). The volume and its reset are only stored and shown: nothing
-counts usage yet, and `users.renew`, `usage.user` and `usage.server` are in the table of verbs but not built.
+the start are enforced ([below](#the-time-of-a-user-g21)), and so are the volume and its reset
+([below](#the-volume-of-a-user-g21)). `users.renew`, `usage.user` and `usage.server` are in the table of verbs but not built.
 
 ## A profile
 
@@ -80,8 +80,8 @@ links of their profiles at that moment; a resume brings no link back (B5-06).
 
 A new connection is refused by `bin/darban-ovpn-event`, which OpenVPN runs at each connection. It reads
 `darban-denied`, beside `server.conf`: a first line `# darban-denied 1`, then the active profiles of the users
-who are suspended or whose time is up, one for each line, and the removed profiles the CA does not have ([below](#the-users-follow-the-ca)). Root writes the file whole, from the users (`darban-core users denied`): at a suspend and a
-resume, at a change of a user's days, in a restore before OpenVPN starts, and by the five-minute check,
+who are suspended, whose time is up or whose volume is used up, one for each line, and the removed profiles the CA does not have ([below](#the-users-follow-the-ca)). Root writes the file whole, from the users (`darban-core users denied`): at a suspend and a
+resume, at a change of a user's days or volume, in a restore before OpenVPN starts, and by the five-minute check,
 which makes a lost or stale file again and writes nothing when the list is the same. A suspended user gets no new profile (`profiles.add` and an add-on that gives profiles are refused, under the CA lock
 that a suspension takes too), so the list needs no write for one. A file that is missing or does not
 start with that line refuses nothing, so the script never holds up a connection for any other reason. It works only
@@ -124,13 +124,13 @@ profiles. `darban-core users connected` records that moment in `started`, under 
 **The end.** The profiles of a user whose time is up join the list `darban-denied`, which the connection script reads already; it
 does not know the two reasons apart. The five-minute check (`sweep_limits`) writes the list, ends the open sessions of those
 users, as of all on the list, and then removes their links and kept files, as for a suspension. So access ends within five minutes after the time.
-The check reads the users once, without the CA lock; it asks OpenVPN only when a user waits or a profile is refused, and takes the lock and
-writes only when something is to be done. Ending is not revoking: every certificate stays valid.
+The check asks OpenVPN once who is connected and what each session moved, reads the users once, without the CA lock, and takes the lock and
+writes the list only when something is to be done. Ending is not revoking: every certificate stays valid.
 
 A session is ended through the management interface. Where there is none, it lasts until OpenVPN restarts; where the connection
 events are off, the script refuses nobody, and only the check ends what connects. `darban status` says both while a user has a
-duration. `/var/lib/darban/users-ended` holds the users whose time was up at the last look and when it ended, so
-the audit log says each end once. It is made again when it is missing, and is in no backup.
+duration. `/var/lib/darban/users-ended` holds the users whose time was up at the last look and when it ended, and those whose
+volume was used up and what it was, so the audit log says each end once. It is made again when it is missing, and is in no backup.
 
 **A change of the days** acts at once. `users_limits_act` (`lib/darban/clients.sh`) is the one place for it, under the CA lock and
 after the change is written: for the menu, `darban user set-days`, `set-start` and `add-days`, `darban batch add-days`, an add-on, and
@@ -140,6 +140,170 @@ time left. What fails after the change makes it `partial`.
 **Suspended and ended** are two things. A resume does not let in a user whose time is up, and more days do not let in one who is
 suspended. A suspension does not stop the clock. A user whose time is up gets no new profile; an add-on that gives profiles and enough
 days is put on them.
+
+### The volume of a user (G21)
+
+Usage is OpenVPN's own count of the bytes inside the tunnel, download and upload together, of all profiles of the user, with
+about 24 bytes for each packet. The record of it decides who is refused.
+
+**What was checked** (OpenVPN 2.7.10 with DCO, kernel 7.0, Ubuntu 24.04 and 26.04, UDP and TCP, in CI):
+
+- `time_unix` of the disconnect event is `Connected Since (time_t)` of `status 3`, to the second.
+- `status 3` asks the kernel, so its bytes are those of that moment.
+- **With DCO the bytes of the event are not the last ones.** They are what OpenVPN heard from the kernel the last time something
+  asked it, `status 3` or its own status file. A session of about 4.2 MB ended with 4 to 6 thousand bytes when nothing had asked, and
+  with 2.1 MB when a `status` came halfway: after a clean end, a second connection of the profile, a client that vanished and
+  a killed session. Only when OpenVPN itself stops or restarts does it ask first, and the event has everything. Neither a newer
+  OpenVPN nor the kernel's message about the end says more. Asking more often costs little but proves nothing: OpenVPN writes its
+  file only when something wakes it.
+- Without DCO, OpenVPN moves the bytes itself, and every event has all of them.
+- The counters of nftables go on until the last packet, and stay after the session. They count the packet inside the tunnel
+  only: OpenVPN's number was 5% higher for downloads, and 19% for packets of 128 bytes.
+
+#### The rest of a session
+
+With DCO, `table ip darban_volume` counts what each address in the tunnel sent and got, for everybody, with a limit or without. It is a
+table of its own, since loading `nat.nft` deletes `table ip darban`. It refuses nothing. In CI it took 0.7% to 2% of the highest speed.
+
+- **The mark.** Each five-minute check asks `status 3` and then reads the counters. For each address, `/run/darban-events/meter.json` keeps what
+  the counters said and which session was open there, with its bytes (`internal/usage/meter.go`).
+- **The end.** The event names the address. The job that reads the events asks `status 3` and the counters again. What the address moved since its
+  mark, less what OpenVPN says of the sessions there since then, is the rest of the session that ended last. An event that has everything
+  leaves no rest. Bytes that OpenVPN reports of a new session at the same address come off first, so nothing counts twice.
+- **A lost event.** A marked session that is not open at the next check gets its rest then.
+- **No answer of OpenVPN** at an end: the event's own number is counted, and the next check that has an answer adds the rest.
+- **A user whose file cannot be written.** The mark moves on, and the end is kept in `meter.json` until it can be written.
+- **Loading.** The first connection after a start loads the table, and so does each check that finds it gone. `darban status` warns when it
+  is not there. Without DCO it is not loaded. Uninstalling removes it.
+
+What is still not exact, and only for what a session moved after the last look:
+
+- It is counted without OpenVPN's part of each packet, so it is up to about 5% low for downloads, and 16% for the smallest packets. A user who
+  reconnects all the time gains no more than that.
+- When the table is deleted by somebody else, what it held is lost.
+- Between OpenVPN's answer and the reading of the counters a few thousandths of a second pass.
+- OpenVPN gives a free address to somebody else at once only when the network is nearly full. What they move before the event is
+  applied, normally within a second, and before OpenVPN lists them, may then count for the one before.
+
+#### Counted once
+
+A user's file of usage holds what each profile used in this period, and for each profile its last 8 sessions: the
+boot, the start, and the bytes counted so far. The key of a session is **(boot, profile, start)**. A number that arrives,
+from `status 3` or from the event, adds only what it is above the number kept for its key, and both are one write. So an
+event applied twice, a sample after its event, or two samples in the wrong order add nothing, and a lost event loses only what
+passed since the last sample. A late event finds the entry of its own session, whatever connected since.
+
+- The certificate's serial is not in the key: `status 3` does not give it, and a profile has one certificate. Neither are the
+  client's address and port: they were the same in both sources, but a UDP client may change them while it is connected.
+- **Two sessions of one profile that start in the same second** share one entry, which keeps the higher number. The smaller
+  of the two is not counted; nothing is counted twice. OpenVPN ends the first when the second is accepted, so that is
+  normally a few kilobytes, and at most what the first moved while the second was still in its handshake.
+- When a ninth session comes, the oldest entry goes, and the latest start that went is kept. An event of this boot that is not
+  in the list and is not newer than that adds nothing: it was counted, or it is lost, but never counted twice. An open session is
+  always counted. Entries of another boot go, since the queue is a tmpfs and takes no event of another boot.
+- An event's usage is written first. When it cannot be, the event waits, as for a client's record.
+- **An event without a start or without bytes** (`-`, a value that did not look right) has no key, so it adds nothing. What the samples
+  counted stays, the rest of the event is applied, and it leaves the queue. OpenVPN gave all three at every end that was measured.
+- A profile that is revoked or removed stays in the user's file, so it keeps its bytes until the period ends.
+
+#### Periods
+
+Bytes belong to the period in which they are read. The file keeps when the count began and when it starts again (`resets`).
+
+- **Reset.** With `30d`, the count starts again 30, 60, 90... days after `started`, or after `created` when there is none. The
+  first look after that moment puts the profiles at 0 and keeps the sessions, so an open one goes on from its last
+  number. Up to five minutes of traffic before the reset may count after it.
+- **A first limit.** Everybody's usage is counted, so a user who had no limit may have used more than the one they get now. The
+  count then starts from that moment, as days given to a user who had none do. An open session goes on from its last number, and the
+  history stays. The file says whether it counts against a limit, and the first look that finds a limit and no such mark starts the
+  count, so a stop between the two writes changes nothing. The command and the menu say that the count starts now.
+- **Any other change** of the limit, the reset or the start never puts the count at 0. It only sets `resets` anew.
+- **A clock that jumps.** A reset keeps the numbers and the start of the period before it. When the time now is before the start
+  of the period, the clock had jumped ahead: the period before comes back, with what was counted since added to it. So nobody keeps a
+  fresh volume after the clock is right again. One period is kept, and a renewal or a first limit drops it. Days and hours of the
+  history that the jump pushed out are lost.
+- **Renewal.** One function starts the count again from now, for `users.renew` (#114). Like a change of the limit, it asks `status 3`
+  first, before any lock, so what an open session moved before it is in the old period.
+- With no sample at all (no management interface), a session counts whole in the period in which it ends.
+
+#### At the end
+
+The profiles of a user whose volume is used up join `darban-denied` as those of one whose time is up: the same check ends the open
+sessions and removes the links and the kept files, with a reason of its own (`volume_used_up`) wherever the owner sees it. After the
+reset the same check lets them in again, within five minutes. The user still counts as an active one. The check asks every five
+minutes, so a user can pass the limit by what their devices move in that time; all of it is in the record.
+
+A change of the volume or of the reset acts at once, in `users_limits_act`, as a change of the days: for the menu, `darban user set-volume`,
+`add-volume` and `set-reset`, `darban batch add-volume` and an add-on, and so for the verbs that run them.
+
+#### What can be forged
+
+The end of a session is written by OpenVPN's own system user, so whoever runs as that user can report an end that never was, and use up a
+user's volume. An end is not counted when it cannot be true (`odd`, `internal/users/volume.go`):
+
+- it began more than 5 seconds after now;
+- it began before its profile was made, and no sample of `status 3` ever showed it;
+- it says more bytes than 20 Gbit/s move in the time since it began.
+
+It leaves the queue, the rest of it is applied, and the audit log says how many there were and why, in one line for each run. A number that is
+possible is believed. The samples of the open sessions come from OpenVPN itself, and are not judged. The guides say what remains, in
+"Trust boundary".
+
+#### Users from before
+
+`usage/began` holds when this server began to count: at the update, or when the users' store is made. A session that began before it is a
+baseline: its bytes up to its first sample are not counted, and what follows is. So everybody's usage begins at 0 at the update, and a client that
+stays connected through it loses nothing after it. The installer and the guides say so.
+
+#### Where it lives
+
+`/var/lib/darban/usage/<USER ID>.json`, one file for each user who has used anything, read strictly and written on
+`internal/ledger`, by `internal/usage` only. Not in the user's own file: a write every five minutes would change `version` under a
+caller's `if_version`. From the first version it also holds the bytes of each profile by hour (24) and by day (30), with the node, so
+the history (`usage.server`, `usage.user`, not built yet) brings no second format.
+
+- **Size.** At most 768 KiB. The hours and the days are lists of numbers from one start for the whole file, not a time beside each, and
+  one number is at most 2^53, 16 digits. A profile with a name of 128 characters, 8 sessions, 24 hours, 30 days and the period before is then
+  about 1.4 KB, and 500 of them about 690 KiB; with a time beside each number they would be 1.2 MB. A test holds the worst case. Should a file
+  still be too large, the oldest days and then the hours are left out, never the count of the period or the sessions.
+- **Locks.** `usage.lock` is held only to read and write these files. The order is the CA lock, the users' lock, the usage lock.
+  OpenVPN is asked before any of them.
+- **A damaged file** is left as it is, and concerns only its user: nothing more is counted, the user's events wait, whoever is on
+  `darban-denied` stays there, and nobody is added. `darban status` names the file and
+  says what to do: put it back from a backup, or delete it, and then this user's count starts at 0.
+- **Backup.** `usage/<USER ID>.json` are members, with their version in `stores.usage`. A restore puts back the usage of
+  the users it adds, so a new server goes on from the backup's numbers; a user this server has keeps the usage it has. A rollback
+  removes what the restore added.
+- **An older version.** The data format rises to 7. A version before it would ignore the folder, count nothing and refuse nobody
+  for the volume, without a word. So *Restore previous version* is refused, as for every newer format, and the update says so
+  before it starts. Such a version also refuses a backup that holds usage, by the member and by `stores.usage`. A backup of
+  format 6 is restored here; it has no usage, and the restore says that the counts start at 0.
+- **Removal.** Removing the server removes the files. Uninstalling the tool only keeps them, and `darban-denied`.
+
+#### When something is missing
+
+| Missing | What still holds | `darban status` |
+| --- | --- | --- |
+| The connection events | The check counts and ends sessions. A connection is not refused, and lasts until the next check. | a warning, with how to turn them on |
+| The management interface | A session is counted when it ends, and a user whose volume is used up is refused at the next connection. An open session is not ended. | a warning |
+| One answer of OpenVPN | The next answer, or the end of the session, has everything. | nothing |
+| The kernel's counters, with DCO | What the last check counted, and what the event says. The next check loads them. | a warning |
+| The server stops suddenly | What the last check wrote. At most five minutes are lost, also at a reboot that ends the queue before it is read. | nothing |
+
+Each warning is given only while a user has a volume limit.
+
+#### The cost of the five-minute check
+
+At most 253 clients are connected, since the VPN network is a /24. Measured parts, on the CI runners:
+
+| Part | 253 users | 1,000 users |
+| --- | ---: | ---: |
+| The check today | 86 to 104 ms | 118 to 121 ms |
+| Reading the files of usage, with 30 days | 16 to 25 ms (a quarter of the 1,000) | 62 to 100 ms |
+| Writing those of 253 connected users, 16 at a time | 26 to 60 ms | the same |
+
+With the start of the added processes and the question to OpenVPN, about 0.2 to 0.35 s. The Scale run measures the whole, and its limit
+is one second. A slow disk makes the writes longer; only the usage lock waits for them.
 
 ### Who is an active user
 
@@ -165,7 +329,7 @@ no price: a program that sells keeps the price itself, by the plan's ID (docs/de
 `users.addon` puts an add-on on a user. Its volume and days are added to the limits the user has under the lock, never to
 those the caller last saw. A user without a volume limit has nothing to add volume to, and one without a time limit
 nothing to add days to: both are refused. Each profile it gives is a new certificate, named with the next of `P1`,
-`P2`...; such an add-on is refused for a suspended user. Everything is checked under the CA lock before any certificate is issued, and
+`P2`...; such an add-on is refused for a suspended user, and for one who has no days or no volume left even with it. Everything is checked under the CA lock before any certificate is issued, and
 again under the users' lock when the user is written. The user, its limits and its new profiles are one write, so an
 add-on is on the user whole or not at all. A certificate issued before a write that failed is valid and no user's: the
 result is partial and names it.

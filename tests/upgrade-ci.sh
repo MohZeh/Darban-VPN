@@ -116,6 +116,8 @@ gone_within "$url" 30
 disconnect
 grep -q '^last_connect=' "$LEDGER/up1"
 journalctl -t darban --no-pager | grep 'temporary link ended: up1 connected' >/dev/null
+# G21: what each user moves is counted from this update on, and from 0. The update says so once.
+grep 'NEW: what each user downloads and uploads is counted from now on, from 0' "$LOG/upgrade.log" >/dev/null
 echo 'PASS: the update from rc.10 restarts OpenVPN once, turns connection events on, and the event ends the link.'
 
 # L1 and T31: the file rc.10 kept gets a record at the first check, with the whole time from then, and its first
@@ -270,6 +272,7 @@ echo "PASS: going back to $REL, which cannot read the data of this code, is refu
 # A restore that is allowed, against real files: this code installed a second time stores itself as the previous
 # version, which reads the same data format, so going back to it succeeds, and the copy of v1.0.1 is still there.
 bash setup/install.sh >"$LOG/second-install.log" 2>&1
+if grep 'NEW: what each user downloads' "$LOG/second-install.log" >/dev/null; then echo 'FAIL: a second install says again that the count begins.'; exit 1; fi
 copies_after_install=$(find /var/backups/darban -mindepth 1 -maxdepth 1 -type d | wc -l)
 printf '9\n4\n2\n' | darban 2>&1 | tee "$LOG/restore-same-format.log"
 grep -F "Restored v$(cat VERSION)." "$LOG/restore-same-format.log" >/dev/null

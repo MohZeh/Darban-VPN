@@ -156,7 +156,7 @@ func TestWhoseAUserIs(t *testing.T) {
 	refused(t, "assign to a console", assign(srv.owner, srv.omid, srv.console.id), "invalid")
 	refused(t, "assign at another version", srv.as(srv.owner, "users.assign", fmt.Sprintf(`{"user":%q,"if_version":9}`, srv.omid)), "conflict")
 	var u v1.User
-	shaped(t, "users.assign", assign(srv.owner, srv.omid, srv.mine.id), &u, "plan", "started", "time", "ends")
+	shaped(t, "users.assign", assign(srv.owner, srv.omid, srv.mine.id), &u, "plan", "started", "time", "ends", "left")
 	if u.Program != srv.mine.id || len(u.Profiles) != 1 {
 		t.Errorf("assign: %+v", u)
 	}

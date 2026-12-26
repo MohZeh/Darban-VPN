@@ -23,6 +23,8 @@ Usage: darban user create NAME [--plan ID] [--volume BYTES] [--days N] [--reset 
        darban user set-days USER DAYS [--if-version N] [--caller CALLER]
        darban user set-start USER first|created|DATE|SECONDS [--if-version N] [--caller CALLER]
        darban user add-volume USER BYTES [--reference TEXT] [--caller CALLER]
+       darban user set-volume USER BYTES [--if-version N] [--caller CALLER]
+       darban user set-reset USER never|30d [--if-version N] [--caller CALLER]
        darban user addon USER PLAN [--reference TEXT] [--caller CALLER]
        darban user suspend USER
        darban user resume USER
@@ -63,6 +65,9 @@ nothing; resuming lets the profiles that are not revoked connect again, and brin
 The days of a user count from the first connection, from when the user was made, or from a time: a DATE such as 2027-01-31 (UTC),
 or SECONDS since 1970. set-days 0 is no time limit. When the days end, the user is refused as a suspended one is, within five
 minutes, and nothing is revoked; more days, or a later start, let the same profiles connect again at once.
+The volume of a user is what all their profiles download and upload together, as OpenVPN counts it. set-volume 0 is no volume
+limit, and the first limit counts from then on. When the volume is used up, the user is refused as one whose days ended, within five
+minutes. With set-reset 30d the count starts again every 30 days from the user's start, and the same profiles connect again.
 A group is 1 to 50 users, each by ID and once, under one lock; each user has a result of its own, and the exit status is 3 when
 any of them is not done.
 KEY is the public key the next backups are locked with, as age-keygen prints it: age1 and 58 more characters. The private
@@ -227,6 +232,16 @@ cli_parse() {
             (( ${#words[@]} == 2 )) || { cli_bad 'user set-days takes the user and the days, 0 for no time limit.'; return 2; }
             if [[ ! ${words[1]} =~ ^[0-9]{1,6}$ ]] || (( 10#${words[1]} > 36500 )); then cli_bad 'user set-days takes 0 to 36500 days.'; return 2; fi
             CLI_REF=${words[0]} CLI_NUMBER=$(( 10#${words[1]} )) ;;
+        'user set-volume')
+            cli_allow caller if-version || return 2
+            (( ${#words[@]} == 2 )) || { cli_bad 'user set-volume takes the user and the bytes, 0 for no volume limit.'; return 2; }
+            if [[ ! ${words[1]} =~ ^[0-9]{1,19}$ ]]; then cli_bad 'user set-volume takes a number of bytes, 0 for no volume limit.'; return 2; fi
+            CLI_REF=${words[0]} CLI_NUMBER=${words[1]} ;;
+        'user set-reset')
+            cli_allow caller if-version || return 2
+            (( ${#words[@]} == 2 )) || { cli_bad 'user set-reset takes the user, and never or 30d.'; return 2; }
+            case ${words[1]} in never|30d) ;; *) cli_bad 'The volume starts again never, or every 30d.'; return 2 ;; esac
+            CLI_REF=${words[0]} CLI_RESET=${words[1]} ;;
         'user set-start')
             cli_allow caller if-version || return 2
             (( ${#words[@]} == 2 )) || { cli_bad 'user set-start takes the user, and first, created, a date or a time.'; return 2; }
@@ -465,8 +480,20 @@ cli_do_user_set_start() {
 cli_do_user_add_volume() {
     users_ready || true
     cli_find_user "$CLI_REF" || return
-    act_users_change add-volume --id "$CLI_USER_ID" --bytes "$CLI_NUMBER" \
+    act_user_volume add-volume "$CLI_USER_ID" --bytes "$CLI_NUMBER" \
         ${CLI_CALLER:+--caller "$CLI_CALLER"} ${CLI_REFERENCE:+--reference "$CLI_REFERENCE"}
+}
+cli_do_user_set_volume() {
+    users_ready || true
+    cli_find_user "$CLI_REF" || return
+    act_user_volume set-volume "$CLI_USER_ID" --bytes "$CLI_NUMBER" \
+        ${CLI_CALLER:+--caller "$CLI_CALLER"} ${CLI_IF_VERSION:+--if-version "$CLI_IF_VERSION"}
+}
+cli_do_user_set_reset() {
+    users_ready || true
+    cli_find_user "$CLI_REF" || return
+    act_user_volume set-reset "$CLI_USER_ID" --reset "$CLI_RESET" \
+        ${CLI_CALLER:+--caller "$CLI_CALLER"} ${CLI_IF_VERSION:+--if-version "$CLI_IF_VERSION"}
 }
 cli_do_user_addon() {
     users_ready || true

@@ -67,6 +67,8 @@ else
         rm -f -- "$UNITS/$unit"
     done
 fi
+# The counters of what each client moved, in a table of their own. The rules that give clients internet stay.
+nft delete table ip darban_volume >/dev/null 2>&1 || true
 # The ways in of programs: the socket, the SSH account with its processes and home, the group, and their units. A request
 # under way is ended too, since its program goes. A group or an account of that name this tool did not make stays.
 systemctl stop 'darban-api@*.service' >/dev/null 2>&1 || true
@@ -112,7 +114,7 @@ else
 fi
 if [[ -d $STATE_DIR ]]; then
     printf '\nKept, so a new install of the tool finds them again. Delete it only if you will not install the tool again:\n'
-    printf '  %s   (the users and their limits, the managers and the programs)\n' "$STATE_DIR"
+    printf '  %s   (the users and their limits, what they have used, the managers and the programs)\n' "$STATE_DIR"
 fi
 cat <<'EOF'
 
@@ -160,7 +162,7 @@ if [[ -e $CONFIG_DIR/backup-send.conf ]]; then
     printf '  The small files darban-send-* in %s/backup-hooks no longer work. Delete them too.\n' "$CONFIG_DIR"
 fi
 if [[ -e $(dirname -- "$server_conf")/darban-denied ]]; then
-    printf '\nKept: %s/darban-denied   (the profiles of users who are suspended or whose time is up, which the kept script above still refuses)\n' "$(dirname -- "$server_conf")"
+    printf '\nKept: %s/darban-denied   (the profiles of users who are suspended, whose time is up or whose volume is used up, which the kept script above still refuses)\n' "$(dirname -- "$server_conf")"
     printf '  To let them connect again, empty it: sudo rm %s/darban-denied\n' "$(dirname -- "$server_conf")"
 fi
 for name in "${hook_left[@]}"; do

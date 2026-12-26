@@ -33,6 +33,8 @@
       "started": 1794441600,
       "time": "running",
       "ends": 1797033600,
+      "used": 21474836480,
+      "left": 32212254720,
       "program": "8f6d4b2a0c1e4395b7d9f1a3c5e70921",
       "profiles": [
         {

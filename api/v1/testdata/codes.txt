@@ -61,3 +61,4 @@ DRB-AUTH-308 program_refused
 DRB-AUTH-309 program_not_allowed
 DRB-USER-207 reference_used
 DRB-USER-302 user_limit_reached
+DRB-USER-208 volume_used_up

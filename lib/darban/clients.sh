@@ -562,7 +562,7 @@ profile_ca_state() {
 users_ready() { [[ -e $USERS_DIR/profiles.index ]] || users_migrate; }
 profile_servable() {
     # profile_servable <name>: the profile may be handed out now (H4), by a link or as a file kept on the server: its user
-    # is active and their time is not up, and the profile is active. Says why not. A store that cannot be read refuses
+    # is active, their time is not up and their volume is not used up, and the profile is active. Says why not. A store that cannot be read refuses
     # too. A certificate no user holds yet is the CA's to decide.
     # PROFILE_UNTIL is when its user's time is up, in seconds since 1970, or empty.
     local out
@@ -573,7 +573,7 @@ profile_servable() {
         return 0
     fi
     case $out in
-        'REFUSED: not_servable: '*|'REFUSED: user_expired: '*) warn "$(safe_text "$(client_label "$1")") is not handed out: $(safe_text "${out#*: *: }")." ;;
+        'REFUSED: not_servable: '*|'REFUSED: user_expired: '*|'REFUSED: volume_used_up: '*) warn "$(safe_text "$(client_label "$1")") is not handed out: $(safe_text "${out#*: *: }")." ;;
         *) warn "Could not read the state of the user of $(safe_text "$(client_label "$1")"), so it is not handed out: $(safe_text "$out")" ;;
     esac
     return 1
@@ -608,6 +608,7 @@ users_say_refusal() {
         'REFUSED: user_limit_reached: '*) warn "Not changed: $(safe_text "${said#REFUSED: user_limit_reached: }")." ;;
         'REFUSED: conflict'*) warn 'Not changed: this user changed meanwhile.' ;;
         'REFUSED: user_expired: '*) warn "Not changed: $(safe_text "${said#REFUSED: user_expired: }")." ;;
+        'REFUSED: volume_used_up: '*) warn "Not changed: $(safe_text "${said#REFUSED: volume_used_up: }")." ;;
         'REFUSED: reference_used: '*) warn 'Not changed: this reference was used before, by another request.' ;;
         'REFUSED: users_unread: '*) warn "Not changed: $(safe_text "${said#REFUSED: users_unread: }")." ;;
         'REFUSED: invalid: '*) warn "Not changed: $(safe_text "${said#REFUSED: invalid: }")." ;;
@@ -624,7 +625,7 @@ act_users_change() {
     # limit as it is. Sets CHANGED_VERSION to the version of the user after it.
     local out rc=0 verb=$1 user line what value profile='' given='' arg prev=''
     for arg in "$@"; do
-        case ${prev:-} in --profile) profile=$arg ;; --days|--start) given=$arg ;; esac
+        case ${prev:-} in --profile) profile=$arg ;; --days|--start|--bytes|--reset) given=$arg ;; esac
         prev=$arg
     done
     # DARBAN_TEST_FAIL=users_change makes the store refuse once, as a full disk would.
@@ -641,6 +642,8 @@ act_users_change() {
             resume) record user "$user" resumed ;;
             set-duration) record limit "$user" duration "$given" ;;
             set-start) record limit "$user" start "$given" ;;
+            set-volume) record limit "$user" volume "$given" ;;
+            set-reset) record limit "$user" reset "$given" ;;
             add-days|add-volume)
                 line=$(sed -n 's/^limit\t//p' <<<"$out")
                 IFS=$'\t' read -r what value <<<"$line"
@@ -657,8 +660,8 @@ users_denied() {
     users_core denied --list "${1:-$DARBAN_DENIED}" --pki "$DARBAN_PKI"
 }
 denied_sync() {
-    # denied_sync [the list as it was, when it is not in its place]: the profiles of the users who are suspended, or whose time is up, are the ones OpenVPN refuses at
-    # connect: the list is written from the users, whole, so a connection is never judged by a half-written one. Sets
+    # denied_sync [the list as it was, when it is not in its place]: the profiles of the users who are suspended, whose time is up, or whose volume is
+    # used up, are the ones OpenVPN refuses at connect: the list is written from the users, whole, so a connection is never judged by a half-written one. Sets
     # LIMITS_NOW to what darban-core users denied says, and LIMITS_READ to 1; when it cannot be read they are "" and 0, which
     # is not the same as nobody. 1: it could not be read or written, and the list stays as it was.
     LIMITS_NOW='' LIMITS_READ=1
@@ -724,6 +727,7 @@ act_user_suspend() {
     else
         audit "user resumed: $user"
         if user_time_over "$user"; then warn "The time of this user is up, so they still cannot connect. Give more days: sudo darban user add-days $user DAYS"; fi
+        if user_volume_over "$user"; then warn "The volume of this user is used up, so they still cannot connect. Give more: sudo darban user add-volume $user BYTES"; fi
     fi
     ca_unlock
     if (( left )); then return "$ACT_PARTIAL"; fi
@@ -733,14 +737,23 @@ user_time_over() {
     # user_time_over <user>: the time of the user is up, as LIMITS_NOW has it.
     [[ $'\n'$LIMITS_NOW == *$'\nended\t'"$1"$'\t'* ]]
 }
+user_volume_over() {
+    # user_volume_over <user>: the volume of the user is used up, as LIMITS_NOW has it.
+    [[ $'\n'$LIMITS_NOW == *$'\nused_up\t'"$1"$'\t'* ]]
+}
+users_over() {
+    # users_over <what darban-core users denied said>: a line for each user whose time is up, "<user> <when>", and for each whose
+    # volume is used up, "<user> volume <the volume>", tab-separated.
+    sed -n -e 's/^ended\t//p' -e 's/^used_up\t\([^\t]*\)\t/\1\tvolume\t/p' <<<"$1"
+}
 users_ended_note() {
-    # users_ended_note: one line in the audit log for each user of LIMITS_NOW whose time ended since the last look, and the
-    # list of them in $USERS_ENDED, under the CA lock. The same end is never said twice; a later end, after more days, is
-    # another one. A list that cannot be written says nothing, and the next look tries again. Users who
+    # users_ended_note: one line in the audit log for each user of LIMITS_NOW whose time ended, or whose volume was used up, since
+    # the last look, and the list of them in $USERS_ENDED, under the CA lock. The same end is never said twice; a later end, after
+    # more days or more volume, or in another period, is another one. A list that cannot be written says nothing, and the next look tries again. Users who
     # could not be read change nothing: their ends are not over.
     local now old='' line
     if (( ! LIMITS_READ )); then return 0; fi
-    now=$(sed -n 's/^ended\t//p' <<<"$LIMITS_NOW")
+    now=$(users_over "$LIMITS_NOW")
     if [[ -f $USERS_ENDED ]]; then old=$(cat -- "$USERS_ENDED" 2>/dev/null) || old=''; fi
     if [[ $now == "$old" ]]; then return 0; fi
     if ! (umask 077 && printf '%s\n' "$now" >"$USERS_ENDED.new") 2>/dev/null || ! mv -f -- "$USERS_ENDED.new" "$USERS_ENDED" 2>/dev/null; then
@@ -749,32 +762,35 @@ users_ended_note() {
     fi
     while IFS= read -r line; do
         if [[ -z $line || $'\n'$old$'\n' == *$'\n'"$line"$'\n'* ]]; then continue; fi
-        audit "user's time ended: ${line%%$'\t'*}, at $(utc_minute "${line##*$'\t'}")"
+        if [[ $line == *$'\tvolume\t'* ]]; then audit "user's volume used up: ${line%%$'\t'*}, all $(human_bytes "${line##*$'\t'}") of it"
+        else audit "user's time ended: ${line%%$'\t'*}, at $(utc_minute "${line##*$'\t'}")"; fi
     done <<<"$now"
 }
 users_limits_act() {
-    # users_limits_act <session|open_session> <user>...: what a change of the days of these users, or of their start, means
-    # for who may connect, under the CA lock, once the change is written. It is the one place for it, whatever the
-    # way the change came. The list OpenVPN refuses by is written again, so whoever has time again connects at once; whoever of
-    # them has none is refused, and their sessions and links end now, as for a suspension. Records: open_session, or partial
+    # users_limits_act <session|open_session> <user>...: what a change of the days of these users, of their start, of their
+    # volume or of its reset means for who may connect, under the CA lock, once the change is written. It is the one place for
+    # it, whatever the way the change came. The list OpenVPN refuses by is written again, so whoever has time and volume again
+    # connects at once; whoever of them has not is refused, and their sessions and links end now, as for a suspension. Records: open_session, or partial
     # for each step that was not done; LIMITS_LEFT is " <user> ..." of the users with a partial. ACT_PARTIAL: there is one.
-    local open=$1 id
+    local open=$1 id why
     shift
     LIMITS_LEFT=' '
     if ! denied_sync; then
         for id in "$@"; do
-            record partial connect "$id" 'the days are changed, but the list of the connections OpenVPN refuses could not be written, so who may connect has not changed yet: the five-minute check writes it'
+            record partial connect "$id" 'the limits are changed, but the list of the connections OpenVPN refuses could not be written, so who may connect has not changed yet: the five-minute check writes it'
             LIMITS_LEFT+="$id "
         done
     fi
     users_ended_note
     for id in "$@"; do
-        user_time_over "$id" || continue
+        if user_time_over "$id"; then why="the user's time is up"
+        elif user_volume_over "$id"; then why="the user's volume is used up"
+        else continue; fi
         if ! engine_deny_ready; then
-            record partial connect "$id" "the user's time is up, but the connection events are not on in OpenVPN, so a new connection is not refused, and lasts until the five-minute check: sudo darban status says how to turn them on"
+            record partial connect "$id" "$why, but the connection events are not on in OpenVPN, so a new connection is not refused, and lasts until the five-minute check: sudo darban status says how to turn them on"
             LIMITS_LEFT+="$id "
         fi
-        user_shut_out "$id" "the user's time is up" "$open" 'the five-minute check ends them'
+        user_shut_out "$id" "$why" "$open" 'the five-minute check ends them'
         if (( SHUT_LEFT )); then LIMITS_LEFT+="$id "; fi
     done
     if [[ $LIMITS_LEFT != ' ' ]]; then return "$ACT_PARTIAL"; fi
@@ -826,19 +842,128 @@ act_user_days() {
     ca_unlock
     return "$rc"
 }
+usage_ask() {
+    # What the open sessions moved so far, for usage_count, as OpenVPN says it now: "open <profile> <start> <received> <sent>", a
+    # line each; nothing when it cannot be asked. Asked before any lock is taken, since OpenVPN may be slow to answer.
+    if engine_sessions_available; then MGMT_TIMEOUT=3 engine_sessions 2>/dev/null | usage_open || true; fi
+}
+usage_open() { awk -F '\t' '$4 ~ /^[0-9]+$/ {print "open", $1, $4, $5, $6, ($8 == "" ? "-" : $8)}'; }
+usage_meter_load() {
+    # The counters of the kernel for what each address in the tunnel sent and got, in a table of their own: loading nat.nft
+    # deletes the other one. All begin at 0, and an empty file says so to darban-core. They refuse nothing, and count nothing
+    # but the VPN.
+    local dev=${VPN_DEVICE##*/}
+    [[ -e $EVENT_DIR/.mounted ]] || return 1
+    nft -f - >/dev/null 2>&1 <<EOF || return 1
+    table ip darban_volume
+    delete table ip darban_volume
+    table ip darban_volume {
+        set up { type ipv4_addr; size 1024; flags dynamic; counter; }
+        set down { type ipv4_addr; size 1024; flags dynamic; counter; }
+        chain sent { type filter hook prerouting priority filter; policy accept; iifname "$dev" update @up { ip saddr }; }
+        chain got { type filter hook postrouting priority filter; policy accept; oifname "$dev" update @down { ip daddr }; }
+    }
+EOF
+    if [[ ! -e $USAGE_METER ]]; then : >"$USAGE_METER"; fi
+}
+usage_meter_on() {
+    # The counters are loaded, or are now. Only where the kernel moves the bytes: elsewhere OpenVPN's event has them all. A
+    # connection asks this first, so they count from the first one after a start.
+    [[ -e $USAGE_METER ]] || { engine_kernel_moves && usage_meter_load; }
+}
+usage_meter() {
+    # usage_meter <all|some>: what the counters say now, a line for usage_count; nothing without them. all: every open session is
+    # among the lines that go with it. A table somebody deleted is loaded again: what it held is lost.
+    local out
+    usage_meter_on || return 0
+    if out=$(nft -j list table ip darban_volume 2>/dev/null) && [[ -n $out ]]; then printf 'meter %s %s\n' "$1" "${out//$'\n'/ }"
+    elif engine_kernel_moves; then usage_meter_load || true; fi
+}
+usage_rest() {
+    # What usage_count needs besides the ends of sessions to find what OpenVPN did not say of them: who is there now, then the
+    # counters. A server that cannot say who is connected has counted nobody before the end, so nobody is as good as an answer.
+    local rows how=some
+    usage_meter_on || return 0
+    if ! engine_sessions_available; then how=all
+    elif rows=$(MGMT_TIMEOUT=3 engine_sessions 2>/dev/null); then how=all; usage_open <<<"$rows"; fi
+    usage_meter "$how"
+}
+usage_count() {
+    # usage_count <lines of usage_ask, or "ended <profile> <start> <received> <sent> <address in the tunnel>" for the end of a
+    # session, and what usage_rest or usage_meter said>: adds to the usage of the users what is above what was counted of each
+    # session (darban-core users count), so a line twice counts once.
+    # USAGE_LATER[N] is why line N could not be counted now; line 0 stands for all of them. The end of a session that cannot be
+    # true is never counted, and the audit log says how many there were.
+    local out kind n why odd=0 last=''
+    USAGE_LATER=()
+    [[ -n $1 && -d $USERS_DIR ]] || return 0
+    # DARBAN_TEST_FAIL=usage_count makes it fail once, as a full disk would.
+    if darban_failpoint usage_count || ! out=$(users_core count --meter "$USAGE_METER" 2>/dev/null <<<"$1"); then USAGE_LATER[0]='the usage could not be written'; return 1; fi
+    while IFS=$'\t' read -r kind n why; do
+        case $kind in
+            later) USAGE_LATER[n]=$why ;;
+            odd) odd=$((odd + 1)) last="$(sed -n "${n}s/^[a-z]* \([^ ]*\) .*/\1/p" <<<"$1"): $why" ;;
+        esac
+    done <<<"$out"
+    if (( odd )); then audit "connection events whose usage was not counted, since it cannot be true: $odd; the last: $last"; fi
+}
+user_volume_say() {
+    # user_volume_say <user> <the volume before>: after a change of the volume or of its reset: what is used and left, and when the
+    # count starts again.
+    local out kind a b c d state='' status='' volume=0 used='' left='' resets=''
+    out=$(users_core get --id "$1" 2>/dev/null) || return 0
+    while IFS=$'\t' read -r kind _ a b c d _; do
+        case $kind in
+            user) status=$a volume=$c ;;
+            usage) used=$a left=$b state=$c resets=$d; break ;;
+        esac
+    done <<<"$out"
+    if [[ $volume == 0 ]]; then info 'This user has no volume limit. Their usage is counted all the same.'; return 0; fi
+    if [[ $2 == 0 ]]; then info 'The user had no volume limit before, so the count starts now.'; fi
+    case $state in
+        unread) warn "The usage of this user cannot be read, so the limit does not act: sudo darban status says what to do." ;;
+        used_up) warn "The volume of this user is used up ($(human_bytes "$used") of $(human_bytes "$volume")), so they cannot connect. Nothing is revoked: with more volume, or when the count starts again, the same profiles connect again." ;;
+        *) info "Used $(human_bytes "$used") of $(human_bytes "$volume"); $(human_bytes "$left") left." ;;
+    esac
+    if [[ $resets =~ ^[0-9]+$ ]]; then info "The count starts again at $(utc_minute "$resets")."; fi
+    if [[ $status == suspended ]]; then info "The user is suspended, whatever their volume: sudo darban user resume $1"; fi
+    if ! engine_deny_ready; then warn 'The connection events are off, so OpenVPN does not refuse a connection once the volume is used up: sudo darban status says how to turn them on.'; fi
+}
+act_user_volume() {
+    # act_user_volume <set-volume|add-volume|set-reset> <user> <option of darban-core users>...: a change of the volume of a user, or
+    # of its reset, and what it means for who may connect (users_limits_act), all under the CA lock. What the open sessions moved
+    # until now is counted first, so it is on the right side of a count that starts anew. Records and status as act_user_days,
+    # with limit <user> volume|reset <value>.
+    local verb=$1 user=$2 rc=0 moved version='' volume=''
+    shift 2
+    moved=$(usage_ask)
+    ca_lock || return 1
+    usage_count "$moved" || true
+    read -r version volume < <(users_core get --id "$user" 2>/dev/null | awk -F '\t' '$1 == "user" {print $10, $5}') || true
+    act_users_change "$verb" --id "$user" "$@" || rc=$?
+    if (( rc == 0 )); then
+        if [[ $CHANGED_VERSION != "$version" ]]; then audit "volume of user $user changed: $verb ${2:-}"; fi
+        users_limits_act open_session "$user" || rc=$?
+        user_volume_say "$user" "$volume"
+    fi
+    ca_unlock
+    return "$rc"
+}
 act_batch() {
     # act_batch <suspend|resume|add-days|add-volume> <the number to add, or ''> <user ID>...: one action on each user, under
     # one CA lock, and a result for each, in the order asked (record item <user> ok|partial|failed <reason or ->). A user
     # that fails does not stop the others. A suspension writes the list of refused connections once for the group, then
-    # ends the sessions and removes the links of every user it suspended; a resume writes it once, and so do days added, after
-    # which whoever has time again may connect (users_limits_act). Whatever is not done
+    # ends the sessions and removes the links of every user it suspended; a resume writes it once, and so do days or bytes added,
+    # after which whoever has time and volume again may connect (users_limits_act). Whatever is not done
     # for a user is partial <what> <user> <detail>, and the status is ACT_PARTIAL as soon as one user is not ok.
     # 1: nothing was done (the lock).
-    local verb=$1 number=$2 id out rc p behind=0
+    local verb=$1 number=$2 id out rc p behind=0 moved=''
     local -A status=() why=()
     local -a changed=()
     shift 2
+    if [[ $verb == add-volume ]]; then moved=$(usage_ask); fi
     ca_lock || return 1
+    usage_count "$moved" || true
     for id in "$@"; do
         rc=0
         case $verb in
@@ -889,7 +1014,7 @@ act_batch() {
             if (( SHUT_LEFT )); then status[$id]=partial behind=1; fi
         done
     fi
-    if [[ $verb == add-days ]] && (( ${#changed[@]} )) && ! users_limits_act session "${changed[@]}"; then
+    if [[ $verb == add-days || $verb == add-volume ]] && (( ${#changed[@]} )) && ! users_limits_act session "${changed[@]}"; then
         for id in $LIMITS_LEFT; do status[$id]=partial; done
         behind=1
     fi
@@ -1028,11 +1153,13 @@ act_user_addon() {
     # ACT_INVALID, ACT_CONFLICT, ACT_LIMIT, ACT_REFERENCE, ACT_UNAVAILABLE, 1: nothing was changed;
     # ACT_PARTIAL: certificates were issued, or one was signed, and the add-on was not put on the user; or it was, and a step
     # after it was not done (users_limits_act).
-    local user=$1 plan=$2 out name uname='' kind state rows valid in_use used reused client rc=0 line what value
+    local user=$1 plan=$2 out name uname='' kind state rows valid in_use used reused client rc=0 line what value moved
     local -a caller=() names=() ids=() core_args=()
     if [[ -n ${ADDON_CALLER:-} ]]; then caller=(--caller "$ADDON_CALLER"); fi
     if [[ -n ${ADDON_REFERENCE:-} ]]; then caller+=(--reference "$ADDON_REFERENCE"); fi
+    moved=$(usage_ask)
     ca_lock || return 1
+    usage_count "$moved" || true
     out=$(users_core addon-check --id "$user" --plan "$plan" "${caller[@]}" 2>&1) || {
         users_say_refusal "$out"
         return "$(users_refusal_rc "$out")"
@@ -1091,7 +1218,7 @@ act_user_addon() {
     done <<<"$out"
     for line in "${ids[@]}"; do record member "$user" "$line" added; done
     audit "add-on $plan put on user $user"
-    # Its days may give the user time again: they connect at once, not at the next check.
+    # Its days or its bytes may let the user in again: they connect at once, not at the next check.
     users_limits_act open_session "$user" || rc=$?
     backup_auto "add-on put on user $user"
     ca_unlock
@@ -1393,5 +1520,5 @@ act_sessions() {
     [[ -n $rows ]] || return 0
     while IFS=$'\t' read -r name address since epoch received sent transport; do
         record session "$name" "$address" "$since" "$epoch" "$received" "$sent" "$transport"
-    done <<<"$rows"
+    done < <(cut -f 1-7 <<<"$rows")
 }

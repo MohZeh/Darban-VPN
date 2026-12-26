@@ -279,7 +279,7 @@ func (h *Host) userShown(u users.UserView) (*v1.User, error) {
 // alone, and a partial says so.
 func (h *Host) userAfter(c *Call, id string, partial []v1.Partial) (*v1.User, []v1.Partial) {
 	if u, err := h.user(c, id); err == nil {
-		if now, err := h.apiUser(u.View()); err == nil {
+		if now, err := h.apiUser(h.Users.View(u)); err == nil {
 			return now, partial
 		}
 	}
@@ -611,8 +611,12 @@ func profilesAdd(s *Service, c *Call) (Outcome, error) {
 	if u.Status != users.Active {
 		return Outcome{Target: p.User}, fmt.Errorf("%w: the user is %s", users.ErrNotServable, u.Status)
 	}
-	if h.Users.TimeState(u.View()) == users.TimeEnded {
+	now := h.Users.View(u)
+	if h.Users.TimeState(now) == users.TimeEnded {
 		return Outcome{Target: p.User}, fmt.Errorf("%w: the user's time is up", users.ErrEnded)
+	}
+	if now.UsedUp {
+		return Outcome{Target: p.User}, fmt.Errorf("%w: the user's volume is used up", users.ErrUsedUp)
 	}
 	caller, err := callerOf(c.Request)
 	if err != nil {
@@ -626,6 +630,6 @@ func profilesAdd(s *Service, c *Call) (Outcome, error) {
 	if err != nil {
 		return Outcome{Target: p.User}, err
 	}
-	now, partial := h.userAfter(c, u.ID, partial)
-	return Outcome{Result: now, Partial: partial, Target: p.User}, nil
+	after, partial := h.userAfter(c, u.ID, partial)
+	return Outcome{Result: after, Partial: partial, Target: p.User}, nil
 }

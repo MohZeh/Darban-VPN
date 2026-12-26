@@ -17,6 +17,7 @@ import (
 
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/programs"
+	"github.com/MohZeh/Darban-VPN/internal/usage"
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
@@ -31,7 +32,10 @@ type PackOptions struct {
 	Programs string
 	// Users is the users' folder (internal/users): each user's file and the plans; none when empty. The index of the
 	// profiles is not in a backup: the core makes it again from the users.
-	Users                 string
+	Users string
+	// Usage is the folder of what the users have used (internal/usage), each user's file; none when empty. A file that cannot
+	// be read is left out: the count of one user stops no backup.
+	Usage                 string
 	Host, Version         string
 	ServerIDFile, Backups string
 	now                   func() time.Time
@@ -130,6 +134,15 @@ func collect(o PackOptions) ([]source, error) {
 			try("users/"+n, filepath.Join(o.Users, n))
 		}
 	}
+	if o.Usage != "" {
+		for _, n := range list(o.Usage) {
+			if user, ok := usage.UserFile(n); ok {
+				if r, readErr := usage.Read(o.Usage, user); readErr == nil && r != nil {
+					try("usage/"+n, filepath.Join(o.Usage, n))
+				}
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -154,11 +167,14 @@ func readSmall(path string, most int64) ([]byte, error) {
 	return data, nil
 }
 
-// contentHash is the checksum of what a backup holds, without the manifest: equal for two backups of the same files.
+// contentHash is the checksum of what a backup holds, without the manifest: equal for two backups of the same files. What the
+// users have used is not in it: it changes every few minutes, and an automatic backup is made when something else did.
 func contentHash(members map[string]Member) string {
 	names := make([]string, 0, len(members))
 	for n := range members {
-		names = append(names, n)
+		if !strings.HasPrefix(n, "usage/") {
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	var b strings.Builder
@@ -269,8 +285,11 @@ func writeBackup(o PackOptions) (*Inner, []byte, error) {
 	if _, ok := members["darban/programs"]; ok {
 		inner.Stores.Programs = programs.FormatVersion
 	}
-	if holdsUsers(members) {
+	if holdsUnder(members, "users/") {
 		inner.Stores.Users = users.FormatVersion
+	}
+	if holdsUnder(members, "usage/") {
+		inner.Stores.Usage = usage.FormatVersion
 	}
 	data, err := encode(&inner, false)
 	if err != nil {
@@ -476,10 +495,10 @@ func nextSequence(dir string) (uint64, error) {
 	return high + 1, nil
 }
 
-// holdsUsers reports whether a backup holds the users' store: a user's file or the plans.
-func holdsUsers[T any](members map[string]T) bool {
+// holdsUnder reports whether a backup holds a member in the folder: users/ is the users' store, a user's file or the plans.
+func holdsUnder[T any](members map[string]T, folder string) bool {
 	for name := range members {
-		if strings.HasPrefix(name, "users/") {
+		if strings.HasPrefix(name, folder) {
 			return true
 		}
 	}

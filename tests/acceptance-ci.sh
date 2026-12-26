@@ -614,6 +614,67 @@ t1_disconnect_ns
 ip netns exec "$NS-t" nft delete table inet t1drop
 echo "PASS: with UDP dropped, a profile with both reaches TCP, in $T1_SECONDS s."
 
+# G21: the usage of a user, counted by the real OpenVPN over UDP and TCP: the open session at the check, the rest with its end, and the
+# volume, which ends the session at the check and refuses the profile until there is more. The five-minute timer is off meanwhile.
+vol_user=$("$CORE" users list --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --search t1both | awk -F '\t' '$1 == "user" && $5 == "t1both" {print $2}')
+[[ $vol_user =~ ^[0-9a-f]{32}$ ]] || { echo 'FAIL: t1both is no user.'; exit 1; }
+# The setup picks the VPN network by itself; the server is its first address.
+vol_server=$(awk '$1 == "server" {sub(/0$/, "1", $2); print $2; exit}' "$CONF")
+vol_usage() { "$CORE" users get --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --id "$vol_user" | awk -F '\t' -v f="$1" '$1 == "usage" {print $f}'; }
+vol_move() { ip netns exec "$NS-t" ping -q -c 50 -i 0.05 -s 1200 -W 2 "$vol_server" >"$LOG/vol-ping.log" || { cat "$LOG/vol-ping.log"; echo 'FAIL: nothing answers inside the tunnel.'; exit 1; }; }
+vol_open() { [[ -n $(t1_rows) ]]; }
+vol_check() { systemctl start darban-sweep.service || { journalctl -u darban-sweep.service -n 20 --no-pager; echo 'FAIL: the five-minute check failed.'; exit 1; }; }
+systemctl stop darban-sweep.timer
+sed 's/^remote 127\.0\.0\.1 /remote 198.18.0.9 /' "$LOG/t1both-tcp.ovpn" >"$LOG/t1ns-tcp.ovpn"
+for vol_proto in UDP TCP; do
+    vol_profile=$LOG/t1ns.ovpn; if [[ $vol_proto == TCP ]]; then vol_profile=$LOG/t1ns-tcp.ovpn; fi
+    darban user set-volume "$vol_user" 0 >/dev/null
+    darban user set-volume "$vol_user" 1000000000 | grep 'so the count starts now' >/dev/null
+    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto.log" 30 || { echo "FAIL: no connection over $vol_proto."; tail -n 20 "$LOG/vol-$vol_proto.log"; exit 1; }
+    [[ $(t1_transport "$LOG/vol-$vol_proto.log") == "$vol_proto" ]]
+    vol_move
+    vol_check
+    vol_seen=$(vol_usage 3)
+    # 50 packets of 1228 bytes each way are 122,800 bytes inside the tunnel; OpenVPN adds some tens of bytes to each.
+    (( vol_seen >= 122800 && vol_seen < 200000 )) || { echo "FAIL: over $vol_proto the check counted $vol_seen bytes, not about 125,000."; exit 1; }
+    vol_move
+    t1_disconnect_ns
+    for _ in $(seq 1 60); do if (( $(vol_usage 3) > vol_seen )); then break; fi; sleep 0.5; done
+    vol_used=$(vol_usage 3)
+    (( vol_used >= 245600 && vol_used < 400000 )) || { echo "FAIL: over $vol_proto the end of the session makes it $vol_used bytes, not about 250,000."; journalctl -u darban-events.service -n 20 --no-pager; exit 1; }
+    vol_check
+    [[ $(vol_usage 3) == "$vol_used" ]] || { echo 'FAIL: a check after the end of the session counted it again.'; exit 1; }
+
+    # A session that no check saw: only its event and the kernel's counters tell of it.
+    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-short.log" 30 || { echo "FAIL: no second connection over $vol_proto."; tail -n 20 "$LOG/vol-$vol_proto-short.log"; exit 1; }
+    vol_move
+    t1_disconnect_ns
+    for _ in $(seq 1 60); do if (( $(vol_usage 3) >= vol_used + 122800 )); then break; fi; sleep 0.5; done
+    vol_short=$(( $(vol_usage 3) - vol_used ))
+    (( vol_short >= 122800 && vol_short < 200000 )) || { echo "FAIL: over $vol_proto a session between two checks counted $vol_short bytes, not about 125,000."; journalctl -u darban-events.service -n 20 --no-pager; exit 1; }
+    vol_used=$(( vol_used + vol_short ))
+    # 100,000 bytes more than now: the next packets use them up, and the check ends the session.
+    darban user set-volume "$vol_user" "$(( vol_used + 100000 ))" >/dev/null
+    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-2.log" 30
+    for _ in $(seq 1 20); do if vol_open; then break; fi; sleep 0.5; done
+    vol_open || { echo 'FAIL: the session of the user is not listed.'; exit 1; }
+    vol_move
+    vol_check
+    [[ $(vol_usage 5) == used_up ]] || { echo "FAIL: the volume is not used up: $(vol_usage 3) bytes."; exit 1; }
+    for _ in $(seq 1 20); do if ! vol_open; then break; fi; sleep 0.5; done
+    if vol_open; then echo 'FAIL: the session of a user whose volume is used up stays open.'; exit 1; fi
+    t1_disconnect_ns
+    if t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-3.log" 8; then echo 'FAIL: a user whose volume is used up connects.'; exit 1; fi
+    t1_disconnect_ns
+    darban user add-volume "$vol_user" 100000000 >/dev/null
+    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-4.log" 30 || { echo 'FAIL: the same profile does not connect with more volume.'; tail -n 20 "$LOG/vol-$vol_proto-4.log"; exit 1; }
+    t1_disconnect_ns
+    t1_summary "- Usage over $vol_proto: $vol_used bytes counted for 368,400 inside the tunnel, in two sessions, one of which no check saw."
+    echo "PASS: over $vol_proto the usage of a user is counted, and once the volume is used up the check ends the session and the profile is refused until there is more."
+done
+darban user set-volume "$vol_user" 0 >/dev/null
+systemctl start darban-sweep.timer
+
 # A measurement, never a failure: 300 ms more and 10% loss on UDP alone, and which protocol the client ends on.
 if [[ ${MEASURE:-0} != 1 ]]; then
     t1_summary '- UDP with 300 ms delay and 10% loss: not measured in a pull request, it runs weekly, by hand, or with the label scale.'
@@ -1171,6 +1232,7 @@ if [[ -e /etc/unbound/unbound.conf.d/darban.conf ]]; then echo "FAIL: the tool's
 echo 'PASS: DNS on this server answers a real client, over TLS too, catches DNS sent elsewhere, and goes when turned off.'
 if modinfo -k "$(uname -r)" ovpn >/dev/null 2>&1; then
     ip -d link show tun0 | grep -w ovpn >/dev/null
+    nft list table ip darban_volume | grep 'iifname "tun0"' >/dev/null || { echo 'FAIL: with DCO the counters of the usage are not loaded.'; exit 1; }
     echo 'PASS: the server uses the in-kernel ovpn module (DCO).'
 fi
 # A path with a smaller MTU that drops IP fragments, as many mobile and home networks do: without the TCP
@@ -2367,6 +2429,7 @@ done
 if getent passwd darban-link >/dev/null || getent group darban-link >/dev/null; then echo 'FAIL: darban-link is still there after removal.'; exit 1; fi
 if dpkg-query -W -f='${Status}' openvpn 2>/dev/null | grep 'install ok installed' >/dev/null; then echo 'FAIL: the openvpn package is still installed.'; exit 1; fi
 if nft list table ip darban >/dev/null 2>&1; then echo 'FAIL: the NAT table is still loaded.'; exit 1; fi
+if nft list table ip darban_volume >/dev/null 2>&1; then echo 'FAIL: the counters of the usage are still loaded.'; exit 1; fi
 if (( USE_UFW )) && ufw status | grep '1194\|tun0' >/dev/null; then echo 'FAIL: the ufw rules are still there.'; exit 1; fi
 if (( USE_UFW )); then ufw status | grep '^18999/udp' >/dev/null || { echo "FAIL: the owner's ufw rule was removed."; exit 1; }; ufw delete allow 18999/udp >/dev/null; echo "PASS: the owner's ufw rule survived the removal."; fi
 # Of the data of the tool, only the record of the certificates issued stays, with the certificate that was kept.

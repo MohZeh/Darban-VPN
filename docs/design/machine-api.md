@@ -266,11 +266,11 @@ An action has one path, whoever asks for it: the menu, the command line or a pro
 
 | Verbs | What answers them |
 | --- | --- |
-| `users.list`, `users.get`, `users.rename`, `users.set_*`, `users.assign`, `profiles.rename`, `plans.*` | the store of users and plans (`internal/users`), which is the whole action |
+| `users.list`, `users.get`, `users.rename`, `users.assign`, `profiles.rename`, `plans.*` | the store of users and plans (`internal/users`), which is the whole action |
 | `persons.*` | the directory (`internal/identity`), as `darban persons` |
 | `account.*`, `auth.*` | `internal/auth` |
 | `programs.*` | the store of programs, as `darban-core programs` |
-| `profiles.remove`, `profiles.revoke`, `profiles.add`, `users.create`, `shares.*`, and what else changes the CA, a file or a link | a command of `darban` with `--json`, which is the menu's own action |
+| `users.set_*`, `profiles.remove`, `profiles.revoke`, `profiles.add`, `users.create`, `shares.*`, and what else changes the CA, a file, a link or who may connect | a command of `darban` with `--json`, which is the menu's own action |
 
 - **The version.** `if_version` is compared by the store, under the lock the change is written under. Of two callers who saw
   the same version one wins, and the other gets `conflict`, with nothing changed. It is compared only after the caller is
@@ -448,6 +448,8 @@ command (H1). The installer, its checksums and the way back are those of the men
 - **`users.set_duration` and `users.set_start`** run `darban user set-days` and `set-start`, under the CA lock, since a change of
   the days decides at once who may connect ([The time of a user](users-and-profiles.md#the-time-of-a-user-g21)). A session
   that could not be ended, or a list that could not be written, is `partial`. `if_version` is checked again under the users' lock.
+- **`users.set_volume` and `users.set_reset`** run `darban user set-volume` and `set-reset`, in the same way and with the same `partial`
+  ([The volume of a user](users-and-profiles.md#the-volume-of-a-user-g21)).
 - **`users.add_days` and `users.add_volume`** run `darban user add-days` and `add-volume`, with the bounds and refusals
   of the group actions: a user with no limit has nothing to add to. The result is the user after the change. One whose
   `reference` did it before is answered with the user, before `if_version` and the limits are looked at.

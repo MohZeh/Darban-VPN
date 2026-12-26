@@ -98,6 +98,8 @@ var Errors = []ErrorDef{
 		[]string{"internal/users.ErrNotServable"}},
 	{"reference_used", "DRB-USER-207", "this caller used the reference for another request, or for a user it does not reach any more; nothing was changed",
 		[]string{"internal/users.ErrReferenceUsed", "ACT_REFERENCE (48), reason reference_used"}},
+	{"volume_used_up", "DRB-USER-208", "the user's volume is used up, until the count starts again or the volume grows",
+		[]string{"internal/users.ErrUsedUp"}},
 	{"user_limit_reached", "DRB-USER-302", "the service has as many active users as its max_users allows, and the request would make one more; nothing was changed",
 		[]string{"internal/users.ErrUserLimit", "ACT_LIMIT (47), reason user_limit_reached"}},
 

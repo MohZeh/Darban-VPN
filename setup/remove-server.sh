@@ -23,7 +23,7 @@ LOCK_FILE=/run/darban.lock
 UNIT=openvpn-server@server.service
 MARKER=$CONFIG_DIR/.server-setup-started
 CERT_LOG=/var/lib/darban/link-certificates.log
-# What the tool keeps of this server: the users and their limits, the names of the clients, when each was seen, the
+# What the tool keeps of this server: the users, their limits and what they have used, the names of the clients, when each was seen, the
 # managers and the programs with their keys, the jobs, the events, and a change of settings that waits.
 STATE_DIR=/var/lib/darban
 # The marks that the groups of programs and of the link service are this tool's, each a GID.

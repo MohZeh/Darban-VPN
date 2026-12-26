@@ -37,6 +37,8 @@
       "duration": 30,
       "start": "first",
       "time": "waiting",
+      "used": 0,
+      "left": 53687091200,
       "profiles": [
         {
           "id": "k7m2p9xq4tw8n3ra",

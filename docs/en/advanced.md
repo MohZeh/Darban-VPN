@@ -119,7 +119,7 @@ sudo darban enable-events
 
 **Diagnostics** show the group **Connection events**: the queue, its path unit and the five-minute check, events waiting more than 10 minutes, lines set aside, and the process limits of OpenVPN. Darban shows the faults it can see. If one connection's event is lost silently, that link stays open until it expires.
 
-**Trust boundary.** The queue takes what OpenVPN's user, `nobody`, writes. Any other program that runs as `nobody` on this server can write there too. It can end a client's temporary link early, make the table of certificates show a wrong `LAST SEEN`, or fill the queue, so that links end only when their time is up. It cannot open a link, let a client in, or touch a file outside the queue. So run no other service as `nobody` on a VPN server.
+**Trust boundary.** The queue takes what OpenVPN's user, `nobody`, writes. Any other program that runs as `nobody` on this server can write there too. It can end a client's temporary link early, make the table of certificates show a wrong `LAST SEEN`, or fill the queue, so that links end only when their time is up. It can also report the end of a session that moved more than it did, and so use up a user's volume. Darban does not count what cannot be true: a session that began after now or before its profile was made, or more bytes than a connection can move in that time. Below that it cannot tell. It cannot open a link, let a client in, or touch a file outside the queue. So run no other service as `nobody` on a VPN server.
 
 **Uninstall this tool only** stops the timer for kept files first, then removes the units and the queue, and keeps the script and its lines, so OpenVPN needs no restart and every client still connects; the script then records nothing. The summary shows the command that removes them, in this order: the lines, a restart of OpenVPN, then the script. **Remove everything** removes all of it.
 
@@ -255,7 +255,7 @@ A restore onto a server that does not run it tells clients the upstream DNS inst
 
 ## Darban next to the host's firewall and ban tools
 
-**What Darban touches.** In nftables, only its own `table ip darban`: Darban deletes and rebuilds that table and nothing else, and never flushes the whole ruleset. With ufw, only the rules it adds itself, each labelled `Darban-OVPN`; it never resets ufw. Rules you or another tool add stay as they are. To see Darban's part: `sudo nft list table ip darban`.
+**What Darban touches.** In nftables, only its own two tables: `table ip darban`, and with [DCO](glossary.md#dco) `table ip darban_volume`, which counts what each client moves and blocks nothing. Darban deletes and rebuilds these and nothing else, and never flushes the whole ruleset. With ufw, only the rules it adds itself, each labelled `Darban-OVPN`; it never resets ufw. Rules you or another tool add stay as they are. To see Darban's part: `sudo nft list table ip darban`, and the same with `darban_volume`.
 
 **A ban on an address.** With **Share the TCP port** on, the VPN and the link page use one port, so a ban on a source address blocks both for that address. Behind CGNAT many users share one address, so one ban can block many of them.
 
@@ -303,7 +303,7 @@ Only the CRL renews automatically. The menu warns 30 days before the CA or serve
 
 **Maintenance › Back up the CA now** makes an encrypted backup of the CA. With it, a lost server comes back with its CA, every client and its blocklist, and the profiles already on devices keep working.
 
-**What it holds:** the CA and its private key, the index of the CA, every client certificate and key, the CRL, the server certificate, key and `tls-crypt.key`, `server.conf`, the settings of this tool, the list of the server's endpoints when there is one, when each client was last seen, the users with their limits and plans, the persons who manage the server, and the [programs](programs.md#backups) with a hash of each key. It never holds the profile files, the NAT file, the backup settings, the key of a program or any software.
+**What it holds:** the CA and its private key, the index of the CA, every client certificate and key, the CRL, the server certificate, key and `tls-crypt.key`, `server.conf`, the settings of this tool, the list of the server's endpoints when there is one, when each client was last seen, the users with their limits, their plans and what they have used, the persons who manage the server, and the [programs](programs.md#backups) with a hash of each key. It never holds the profile files, the NAT file, the backup settings, the key of a program or any software.
 
 **Encrypted for a key only you have.** The backup is encrypted with [age](https://age-encryption.org). On your own computer, make a key once:
 
@@ -311,7 +311,7 @@ Only the CRL renews automatically. The menu warns 30 days before the CA or serve
 age-keygen -o darban-backup.key
 ```
 
-It prints a public key that starts with `age1`. Give the tool only that public key; keep the file on your computer. The server can then make backups at any time, and can never open one. With a key set, a backup is also made after each change to the CA, such as a new client or a revocation, and once a day when something changed. The daily backup runs right after the daily blocklist (CRL) check, and only when that check succeeds; when it fails, **Diagnostics** show the failed check. Without a key, **Back up the CA now** can use a passphrase instead, for that one backup.
+It prints a public key that starts with `age1`. Give the tool only that public key; keep the file on your computer. The server can then make backups at any time, and can never open one. With a key set, a backup is also made after each change to the CA, such as a new client or a revocation, and once a day when something changed. The daily backup runs right after the daily blocklist (CRL) check, and only when that check succeeds; when it fails, **Diagnostics** show the failed check. What users have used is in a backup as it was when that backup was made, and a change of it alone makes no new one, so on a new server the count goes on from that number. Without a key, **Back up the CA now** can use a passphrase instead, for that one backup.
 
 **Diagnostics** show a short fingerprint of the key, when it was set and by whom: `root`, or the ID of a person who manages the server. When it replaced another key, they warn for a week, so a change you did not make does not go unseen. After a change of the key, the next automatic backup is made even when nothing else changed, because the older ones open only with the old private key. Keep that key as long as you keep those backups.
 
@@ -382,7 +382,7 @@ sudo darban restore --acknowledge
 
 <a id="users-after-a-restore"></a>
 
-**Users after a restore.** The users of this server stay, and those of the backup come back. Then the list is put right by the restored CA. A user of this server whose certificate came from another CA can no longer connect: the restore says how many such profiles there are, **Diagnostics** name them, and the menu marks them `unlisted`. They are never removed by themselves. Remove the ones you do not want in **2 Users and profiles**, or with `sudo darban profile remove ID --yes`. When the tool cannot tell which CA a certificate came from, it says that the profile may still connect; once you remove it, OpenVPN refuses it. That needs [connection events](#connection-events).
+**Users after a restore.** The users of this server stay, with their own usage, and those of the backup come back, with the usage the backup has. Then the list is put right by the restored CA. A user of this server whose certificate came from another CA can no longer connect: the restore says how many such profiles there are, **Diagnostics** name them, and the menu marks them `unlisted`. They are never removed by themselves. Remove the ones you do not want in **2 Users and profiles**, or with `sudo darban profile remove ID --yes`. When the tool cannot tell which CA a certificate came from, it says that the profile may still connect; once you remove it, OpenVPN refuses it. That needs [connection events](#connection-events).
 
 A profile you revoked after the backup may be valid again in the restored CA. When the users of this server still know that it was revoked, the restore and **Diagnostics** name it. Nothing is revoked by itself: revoke it again in `4` **Revoke client**, or with `sudo darban profile revoke ID --yes`.
 
@@ -404,7 +404,7 @@ What the restore replaced is kept, readable only by root and **not encrypted**, 
 
 ### The copy Remove everything offers
 
-The backup that **Remove everything** offers is a `.tar.gz` file in `/root`, readable only by root. It holds the CA with its private key, the OpenVPN server files, the profiles, the settings, and the data of the tool in `/var/lib/darban`: the users and their limits, the names of the clients, the managers and the programs. It is **not encrypted**. Move it off the server, and keep it encrypted. When it cannot be made completely, nothing is removed.
+The backup that **Remove everything** offers is a `.tar.gz` file in `/root`, readable only by root. It holds the CA with its private key, the OpenVPN server files, the profiles, the settings, and the data of the tool in `/var/lib/darban`: the users, their limits and what they have used, the names of the clients, the managers and the programs. It is **not encrypted**. Move it off the server, and keep it encrypted. When it cannot be made completely, nothing is removed.
 
 **It is a copy to look things up in, not one the tool restores.** `sudo darban restore` takes only the backups of [**Back up the CA now**](#backup). To be able to bring this server back, make one of those first and keep it, with its key, off the server. To take a file out of the `.tar.gz`, open it in a folder of its own, which changes nothing else on the server:
 
@@ -422,7 +422,7 @@ sudo tar -xzf /root/darban-backup-<time>.tar.gz -C /root/old-server
 
 | Option | Removes | Keeps |
 |---|---|---|
-| **Setup › Uninstall this tool only** | The tool, its timers, open links, the units and queue of connection events, this tool's hook in certbot's renewal file, and the temporary folders of a restore, unless one is unfinished | OpenVPN, PKI, CRL, `server.conf`, profiles, settings, the users, managers and programs in `/var/lib/darban`, the backups, the link certificate from Let's Encrypt, which certbot goes on renewing, and the event script with its lines in `server.conf`, so OpenVPN needs no restart |
+| **Setup › Uninstall this tool only** | The tool, its timers, open links, the units and queue of connection events, the counters of the usage, this tool's hook in certbot's renewal file, and the temporary folders of a restore, unless one is unfinished | OpenVPN, PKI, CRL, `server.conf`, profiles, settings, the users, managers and programs in `/var/lib/darban`, the backups, the link certificate from Let's Encrypt, which certbot goes on renewing, and the event script with its lines in `server.conf`, so OpenVPN needs no restart |
 | **Setup › Remove everything** | The tool, OpenVPN, CA, profiles, NAT, connection events, all of `/var/lib/darban` (the users, managers, programs and the record of when clients were seen), the copies of profiles this tool made in the home of an SSH user, the `pre-restore-*` folders, the repository, the packages and the certbot the setup added | The link certificate it got from Let's Encrypt, unless you choose to delete it, so a new install here uses it without a new request; the Virtual HWE kernel unless you choose otherwise, the encrypted backups, the optional backup, a copy of a profile that was changed after this tool made it, and what was there before: other files in the profile folder, `ufw` rules, and repository files, which are put back |
 
 **After Uninstall, do not delete `/etc/darban` while the VPN is in use.** It holds the NAT rules, and without them clients have no internet after the next restart of the server. `/var/lib/darban` holds the users, the managers and the programs, which a new install finds again. The last message of the uninstall names what else stays and holds a private key: the profiles, a `pre-restore-*` folder, and copies in the home of an SSH user. Nothing deletes those by itself any more. Where the tool installed acme.sh, its timer goes on renewing the certificate, and the message says how to stop it.

@@ -4,6 +4,9 @@ package api
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -12,9 +15,9 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
-// users.set_duration and users.set_start run darban user set-days|set-start for the caller, so the list of refused
-// connections and the open sessions follow the change at once. What was not done after it is partial.
-func TestTheDaysAreChangedThroughDarban(t *testing.T) {
+// users.set_duration, users.set_start, users.set_volume and users.set_reset run darban user set-days|set-start|set-volume|
+// set-reset for the caller, so the list of refused connections and the open sessions follow the change at once. What was not done after it is partial.
+func TestTheLimitsAreChangedThroughDarban(t *testing.T) {
 	srv := newServer(t)
 	viewer := srv.add(identity.Viewer)
 	sara, err := srv.Host.Users.Read(srv.sara)
@@ -27,6 +30,10 @@ func TestTheDaysAreChangedThroughDarban(t *testing.T) {
 		{"users.set_start", `,"start":"at","at":1796083200`, "set-start", "1796083200", `,"start":"at"`},
 		{"users.set_start", `,"start":"created"`, "set-start", "created", `,"start":"created","at":5`},
 		{"users.set_start", `,"start":"first"`, "set-start", "first", `,"start":"soon"`},
+		{"users.set_volume", `,"volume":5368709120`, "set-volume", "5368709120", fmt.Sprintf(`,"volume":%d`, uint64(users.MaxVolume)+1)},
+		{"users.set_volume", `,"volume":0`, "set-volume", "0", `,"volume":18446744073709551615`},
+		{"users.set_reset", `,"reset":"30d"`, "set-reset", "30d", `,"reset":"weekly"`},
+		{"users.set_reset", `,"reset":"never"`, "set-reset", "never", `,"reset":""`},
 	} {
 		on := func(user string, rest string) string { return fmt.Sprintf(`{"user":%q%s}`, user, rest) }
 		srv.asked = nil
@@ -103,5 +110,59 @@ func TestAUserSaysWhenTheirDaysEnd(t *testing.T) {
 	refused(t, "a profile for an ended user", srv.as(srv.mine, "profiles.add", fmt.Sprintf(`{"user":%q}`, srv.sara)), "user_expired")
 	if len(srv.asked) != before {
 		t.Errorf("darban was asked for it: %q", srv.asked)
+	}
+}
+
+// A user says what they have used and what is left. Once nothing is left they get no new profile, and darban is not asked for one.
+func TestAUserSaysWhatTheyUsed(t *testing.T) {
+	srv := newServer(t)
+	now := srv.now.Unix()
+	srv.set(srv.sara, func(u map[string]any) { u["volume"], u["reset"] = 1000, users.Reset30 })
+	look := func() v1.User {
+		t.Helper()
+		var got v1.User
+		result(t, srv.as(srv.mine, "users.get", fmt.Sprintf(`{"user":%q}`, srv.sara)), &got)
+		var page v1.UsersPage
+		result(t, srv.as(srv.mine, "users.list", `{}`), &page)
+		if len(page.Users) != 1 || !reflect.DeepEqual(page.Users[0], got) {
+			t.Errorf("users.list: %+v, users.get: %+v", page.Users, got)
+		}
+		return got
+	}
+	moved := func(bytes uint64) {
+		t.Helper()
+		// The first count of a server says when it began.
+		out, err := srv.Host.Users.Count("11111111-2222-3333-4444-555555555555", []users.Traffic{{Profile: saraProfile, Start: now, Bytes: bytes, Open: true}}, nil)
+		if err != nil || out[0] != (users.Counted{}) {
+			t.Fatalf("%+v, %v", out, err)
+		}
+	}
+	if u := look(); u.Used == nil || *u.Used != 0 || u.Left == nil || *u.Left != 1000 || u.UsedUp || u.Resets != u.Created+30*86400 {
+		t.Errorf("before the first byte: %+v", u)
+	}
+	moved(400)
+	if u := look(); *u.Used != 400 || *u.Left != 600 || u.UsedUp {
+		t.Errorf("after 400 bytes: %+v", u)
+	}
+	moved(1100)
+	if u := look(); *u.Used != 1100 || *u.Left != 0 || !u.UsedUp || u.Status != v1.UserActive {
+		t.Errorf("when nothing is left: %+v", u)
+	}
+	before := len(srv.asked)
+	add := fmt.Sprintf(`{"user":%q}`, srv.sara)
+	refused(t, "a profile for a user without volume", srv.as(srv.mine, "profiles.add", add), "volume_used_up")
+	if len(srv.asked) != before {
+		t.Errorf("darban was asked for it: %q", srv.asked)
+	}
+	// Without a limit the usage is shown all the same.
+	srv.set(srv.sara, func(u map[string]any) { u["volume"], u["reset"] = 0, users.ResetNever })
+	if u := look(); *u.Used != 1100 || u.Left != nil || u.UsedUp || u.Resets != 0 {
+		t.Errorf("without a limit: %+v", u)
+	}
+	if err := os.WriteFile(filepath.Join(srv.Host.Users.UsageDir(), srv.sara+".json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if u := look(); u.Used != nil {
+		t.Errorf("a file that cannot be read: %+v", u)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/programs"
 	"github.com/MohZeh/Darban-VPN/internal/settings"
 	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/internal/usage"
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
@@ -169,8 +170,11 @@ func inspect(archive string) (*inspected, error) {
 	if (inner.Stores != nil && inner.Stores.Programs != 0) != (byName["darban/programs"] != nil) {
 		return nil, refuse("manifest.json and the members do not agree on the programs")
 	}
-	if (inner.Stores != nil && inner.Stores.Users != 0) != holdsUsers(byName) {
+	if (inner.Stores != nil && inner.Stores.Users != 0) != holdsUnder(byName, "users/") {
 		return nil, refuse("manifest.json and the members do not agree on the users")
+	}
+	if (inner.Stores != nil && inner.Stores.Usage != 0) != holdsUnder(byName, "usage/") {
+		return nil, refuse("manifest.json and the members do not agree on the usage of the users")
 	}
 	fingerprint, err := caFingerprint(byName["pki/ca.crt"].data)
 	if err != nil {
@@ -411,6 +415,9 @@ func checkData(k kind, data []byte) error {
 		return users.ParseUser(data)
 	case kindPlans:
 		return users.ParsePlans(data)
+	case kindUsage:
+		_, err := usage.Parse(data)
+		return err
 	}
 	return nil
 }

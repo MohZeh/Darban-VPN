@@ -12,7 +12,7 @@ mgmt_core() {
 }
 connected_rows() {
     # One line per connected client, tab-separated: name, address, connected since, since as epoch, bytes received,
-    # bytes sent, transport. Fails when the interface cannot answer. OpenVPN 2.7 writes the real address with the
+    # bytes sent, transport, address in the tunnel or -. Fails when the interface cannot answer. OpenVPN 2.7 writes the real address with the
     # socket's protocol first, as udp4:198.51.100.7:51234 or tcp4-server:198.51.100.7:51234: the address loses that
     # prefix and its port, and the transport is udp or tcp, or empty when there is no prefix, as with older OpenVPN.
     # The address is for display only: behind a relay every client has the relay's address.
@@ -22,7 +22,7 @@ connected_rows() {
         a = $3; t = ""
         if (match(a, /^(udp[46]?|tcp[46]?(-server)?):/)) { t = substr(a, 1, 3); a = substr(a, RLENGTH + 1) }
         sub(/:[0-9]+$/, "", a)
-        print $2 "\t" a "\t" $8 "\t" $9 "\t" $6 "\t" $7 "\t" t }' <<<"$reply"
+        print $2 "\t" a "\t" $8 "\t" $9 "\t" $6 "\t" $7 "\t" t "\t" ($4 == "" ? "-" : $4) }' <<<"$reply"
 }
 duration_since() {
     # duration_since <epoch>: "3 h 12 min", "12 min", or "?" when the epoch is not a number.

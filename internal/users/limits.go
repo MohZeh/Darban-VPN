@@ -13,7 +13,7 @@ import (
 )
 
 // The duration of a user, enforced (G21, docs/design/users-and-profiles.md): when it starts, when it ends, and who may
-// not connect now.
+// not connect now, for whatever reason. The volume is in volume.go.
 
 const day = 86400
 
@@ -53,10 +53,25 @@ type Over struct {
 	Profiles []string
 }
 
+// Full is a user whose volume is used up, that volume, and their active profiles, sorted.
+type Full struct {
+	ID       string
+	Volume   uint64
+	Profiles []string
+}
+
 // Limits is what the users say now about who may connect.
 type Limits struct {
-	// Denied are the active profiles that may not connect, sorted: those of a suspended user, and of one whose time is up.
+	// Denied are the active profiles that may not connect, sorted: those of a suspended user, of one whose time is up, and of
+	// one whose volume is used up.
 	Denied []string
+	// Full are the users whose volume is used up, suspended or not.
+	Full []Full
+	// Metered is how many users have a volume limit.
+	Metered int
+	// Unread are the users with a volume limit whose usage cannot be read, by ID, sorted. Whoever of their profiles is refused
+	// stays so, and nobody is added.
+	Unread []string
 	// Over are the users whose time is up, suspended or not.
 	Over []Over
 	// Waiting are the active profiles of the users whose days wait for the first connection, sorted.
@@ -126,12 +141,36 @@ func (s *Store) Limits(r Refusals) (Limits, error) {
 	}
 	out.Denied = left
 	now := s.now()
-	for _, u := range all {
+	full, unread := make([]bool, len(all)), make([]bool, len(all))
+	each(len(all), func(i int) {
+		if u := all[i]; u.Volume > 0 {
+			r, err := s.usage(u)
+			full[i], unread[i] = err == nil && r.Used() >= u.Volume, err != nil
+		}
+	})
+	var refused []string
+	for i, u := range all {
 		if u.Duration > 0 {
 			out.Limited++
 		}
+		if u.Volume > 0 {
+			out.Metered++
+		}
+		if unread[i] {
+			if out.Unread == nil {
+				if refused, err = r.names(); err != nil {
+					return Limits{}, err
+				}
+			}
+			out.Unread = append(out.Unread, u.ID)
+			for _, p := range u.Profiles {
+				if p.Status == ProfileActive && slices.Contains(refused, p.ID) {
+					out.Denied = append(out.Denied, p.ID)
+				}
+			}
+		}
 		over := u.Ended(now)
-		if u.Status != Suspended && !over && !u.waits() {
+		if u.Status != Suspended && !over && !full[i] && !u.waits() {
 			continue
 		}
 		var active []string
@@ -141,8 +180,11 @@ func (s *Store) Limits(r Refusals) (Limits, error) {
 			}
 		}
 		sort.Strings(active)
-		if u.Status == Suspended || over {
+		if u.Status == Suspended || over || full[i] {
 			out.Denied = append(out.Denied, active...)
+		}
+		if full[i] {
+			out.Full = append(out.Full, Full{ID: u.ID, Volume: u.Volume, Profiles: active})
 		}
 		if over {
 			out.Over = append(out.Over, Over{ID: u.ID, Ends: u.Ends(), Profiles: active})
@@ -207,8 +249,8 @@ func (s *Store) refusedStill(all []*User, damaged bool, r Refusals) ([]string, e
 	return out, nil
 }
 
-// Denied lists the profiles that may not connect now, because their user is suspended or their time is up: the active
-// ones, sorted. The connection script reads them from a file that darban writes from this list.
+// Denied lists the profiles that may not connect now, because their user is suspended, their time is up or their volume is used
+// up: the active ones, sorted. The connection script reads them from a file that darban writes from this list.
 func (s *Store) Denied() ([]string, error) {
 	l, err := s.Limits(Refusals{})
 	return l.Denied, err
@@ -259,6 +301,9 @@ func (s *Store) Connected(up int64, seen []Seen) ([]Started, error) {
 	ix, _, err := s.loadIndex()
 	if err != nil {
 		return nil, err
+	}
+	if len(seen) > 0 {
+		s.beginUsage()
 	}
 	now := s.now()
 	var out []Started

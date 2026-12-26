@@ -17,6 +17,7 @@ sudo darban status
 | The server's address changed | Change it under **Settings › Server address**, and send the profile again |
 | The network blocks UDP | Try another network, such as mobile data. If it works there, turn TCP on too: **Settings › OpenVPN protocol**, `3` **Both**. Open the TCP port in the provider's panel, and send the profile again |
 | The user's days are over | Open the user in menu `2`: **State** says `time ended`. [Give more days](usage.md#give-a-user-a-number-of-days), such as `+30`. The same profile works again |
+| The user's volume is used up | Open the user in menu `2`: **Usage** says `volume used up`. [Give more volume](usage.md#give-a-user-a-volume), such as `+10`. The same profile works again |
 | The user is suspended | Open the user in menu `2`: **State** says `suspended`. Let them in again with `sudo darban user resume USER`, with the ID from that screen |
 | The client was revoked or expired | Check with `sudo darban list --all`, and create a new client |
 

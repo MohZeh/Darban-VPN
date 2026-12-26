@@ -59,17 +59,17 @@ func clients(taken Taken) []string {
 func TestEventsAreGivenOldestFirstAndMovedOutOfReach(t *testing.T) {
 	q := newQueue(t)
 	put(t, q.path("new", "a"), line("connect", "late", 900))
-	put(t, q.path("new", ".b"), line("disconnect", "early", 20))
+	put(t, q.path("new", ".b"), strings.TrimSuffix(line("disconnect", "early", 20), "\n")+" @10.8.0.2\n")
 	put(t, q.path("new", "c"), strings.TrimSuffix(line("connect", "shared", 100), "\n")+" 0123456789abcdef\n")
 	got := take(t, q, 500, 500)
 	if want := []string{"early", "shared", "late"}; !slices.Equal(clients(got), want) || got.Claimed != 3 || got.Left || got.Rejected != 0 {
 		t.Fatalf("%+v", got)
 	}
-	if e := got.Entries[1]; len(e.Fields) != 12 || e.Fields[0] != "connect" || e.Fields[6] != "1a:2B" || e.Fields[11] != "0123456789abcdef" || e.Again {
+	if e := got.Entries[1]; len(e.Fields) != 13 || e.Fields[0] != "connect" || e.Fields[6] != "1a:2B" || e.Fields[11] != "0123456789abcdef" || e.Fields[12] != "-" || e.Again {
 		t.Errorf("%+v", e)
 	}
-	if e := got.Entries[0]; e.Fields[11] != "-" {
-		t.Errorf("without a share: %+v", e)
+	if e := got.Entries[0]; e.Fields[11] != "-" || e.Fields[12] != "10.8.0.2" {
+		t.Errorf("without a share, with an address in the tunnel: %+v", e)
 	}
 	if left, _ := list(q.path("new")); len(left) != 0 {
 		t.Errorf("still in new/: %v", left)
@@ -97,6 +97,7 @@ func TestWhatIsNotAnEventIsSetAside(t *testing.T) {
 		"two":      {func(p string) { put(t, p, line("connect", "bob", 5)+line("connect", "carol", 5)) }, "not an event line"},
 		"nul":      {func(p string) { put(t, p, strings.Replace(line("connect", "bob", 5), "bob", "b\x00ob", 1)) }, "not an event line"},
 		"path":     {func(p string) { put(t, p, line("connect", "../../bob", 5)) }, "not an event line"},
+		"address":  {func(p string) { put(t, p, strings.TrimSuffix(line("disconnect", "bob", 5), "\n")+" 10.8.0.2\n") }, "not an event line"},
 		"old boot": {func(p string) { put(t, p, strings.Replace(line("connect", "bob", 5), "0b5f", "1b5f", 1)) }, "from another boot"},
 	}
 	for name, c := range cases {

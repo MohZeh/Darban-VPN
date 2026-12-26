@@ -8,7 +8,7 @@ import (
 )
 
 // The refusals of Servable (H4): ErrNotServable for a suspended user or a profile that is not active, ErrEnded for a
-// user whose time is up. Each says why in words after it.
+// user whose time is up, and ErrUsedUp (volume.go). Each says why in words after it.
 var (
 	ErrNotServable = errors.New("not_servable")
 	ErrEnded       = errors.New("user_expired")
@@ -16,10 +16,10 @@ var (
 
 // Servable is the one check of every route that hands a profile out (H4): a share link when it is made and while it
 // waits, the link service through the sweep that ends its links, the machine interface, and a download through a console.
-// A profile a user holds is servable only when it is active, and its user is active and their time is not up; it
-// returns that user. A certificate no user holds (a store not made yet) is the CA's alone, whose checks decide, and
+// A profile a user holds is servable only when it is active, its user is active, their time is not up and their volume is not
+// used up; it returns that user. A certificate no user holds (a store not made yet) is the CA's alone, whose checks decide, and
 // gives nil without an error: the machine interface reaches a profile only through its user, so it never meets one.
-// A refusal is ErrNotServable or ErrEnded; a store that cannot be read is an error of its own, and refuses too. It reads the
+// A refusal is ErrNotServable, ErrEnded or ErrUsedUp; a store that cannot be read is an error of its own, and refuses too. It reads the
 // store as it is now, under its lock, and writes nothing.
 func (s *Store) Servable(profile string) (*User, error) {
 	unlock, err := lock(s.lockPath())
@@ -46,6 +46,8 @@ func (s *Store) Servable(profile string) (*User, error) {
 		return u, fmt.Errorf("%w: its user is %s", ErrNotServable, u.Status)
 	case u.Ended(s.now()):
 		return u, fmt.Errorf("%w: its user's time is up", ErrEnded)
+	case s.usedUp(u):
+		return u, fmt.Errorf("%w: its user's volume is used up", ErrUsedUp)
 	}
 	return u, nil
 }
@@ -82,9 +84,6 @@ func (s *Store) Holders(profiles []string) (map[string]string, error) {
 	}
 	return out, nil
 }
-
-// View is u as the verbs show it: without its removed profiles.
-func (u *User) View() UserView { return u.view() }
 
 // Profile is the profile id of u, removed or not, or nil when u has none with that ID.
 func (u *User) Profile(id string) *Profile { return u.profile(id) }

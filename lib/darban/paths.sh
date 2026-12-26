@@ -38,7 +38,16 @@ IDENTITY_FILE=/var/lib/darban/identity.json
 # The users and their profiles, a file for each user, and the plans: a client of the menu is a user with one profile.
 # Only darban-core users reads and writes them (internal/users); they are in each backup, as users/.
 USERS_DIR=/var/lib/darban/users
-# The users whose time was up at the last look, "<ID> <when it ended>" each, so the audit log says it once for each end.
+# What the users have used, a file for each user, beside the users: only darban-core users and backup read and write them
+# (internal/usage). They are in each backup, as usage/.
+USAGE_DIR=${USERS_DIR%/*}/usage
+# What the kernel's counters said at the last look, in the tmpfs of the events: root's, and gone with a reboot as they are. Only
+# darban-core users count writes it.
+USAGE_METER=$EVENT_DIR/meter.json
+# The device of the VPN, as the kernel shows it.
+VPN_DEVICE=/sys/class/net/tun0
+# The users whose time was up at the last look, "<ID> <when it ended>" each, and those whose volume was used up, "<ID> volume
+# <the volume>", so the audit log says it once for each end.
 USERS_ENDED=${USERS_DIR%/*}/users-ended
 # The events of the machine interface's events.since, beside the users: written by darban-core eventlog only.
 EVENTLOG_DIR=${USERS_DIR%/*}/events

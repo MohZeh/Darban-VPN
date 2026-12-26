@@ -106,7 +106,13 @@ type UserView struct {
 	Start    string `json:"start"`
 	Started  int64  `json:"started,omitempty"`
 	// Ends is when the days end, 0 with no limit and while they wait for the first connection.
-	Ends     int64     `json:"ends,omitempty"`
+	Ends int64 `json:"ends,omitempty"`
+	// Used are the bytes that count now, nil when the file of the user's usage cannot be read. Left is what a volume limit
+	// leaves, nil without one, and UsedUp says that it is nothing. Resets is when the count starts again, 0 for never.
+	Used     *uint64   `json:"used"`
+	Left     *uint64   `json:"left,omitempty"`
+	UsedUp   bool      `json:"used_up,omitempty"`
+	Resets   int64     `json:"resets,omitempty"`
 	Program  string    `json:"program,omitempty"`
 	Profiles []Profile `json:"profiles"`
 }
@@ -192,9 +198,11 @@ func (s *Store) list(d identity.Decision, q Query) (Page, error) {
 		match = s.matcher(q.Search)
 	}
 	var found []UserView
+	of := map[string]*User{}
 	for _, u := range users {
 		if reaches(d, u) && (q.Status == "" || u.Status == q.Status) && (q.Program == "" || u.Program == q.Program) && match(u) {
 			found = append(found, u.view())
+			of[u.ID] = u
 		}
 	}
 	sort.Slice(found, func(i, j int) bool {
@@ -209,6 +217,8 @@ func (s *Store) list(d identity.Decision, q Query) (Page, error) {
 		from = (q.Page - 1) * q.PerPage
 	}
 	out.Users = append([]UserView{}, found[from:min(from+q.PerPage, len(found))]...)
+	// The usage of the users of the page only.
+	each(len(out.Users), func(i int) { s.meter(&out.Users[i], of[out.Users[i].ID]) })
 	if d.Access == identity.All {
 		out.Damaged = damaged
 	}
@@ -261,7 +271,7 @@ func (s *Store) Get(req identity.Request, id string) (UserView, error) {
 		if err != nil {
 			return err
 		}
-		out = u.view()
+		out = s.view(u)
 		return nil
 	})
 	return out, err
@@ -301,7 +311,7 @@ func (s *Store) Create(req identity.Request, in NewUser) (UserView, error) {
 		now := s.now()
 		if made, err := s.created(d, in.named()); err != nil || made != nil {
 			if made != nil {
-				out = made.view()
+				out = s.view(made)
 			}
 			return err
 		}
@@ -335,7 +345,7 @@ func (s *Store) Create(req identity.Request, in NewUser) (UserView, error) {
 		if err := s.writeUser(u); err != nil {
 			return err
 		}
-		out = u.view()
+		out = s.view(u)
 		return nil
 	})
 	return out, err
@@ -488,7 +498,7 @@ func (s *Store) ProfileName(req identity.Request, user, name string) (string, er
 			return err
 		}
 		now := s.now()
-		if err := u.notEnded(now); err != nil {
+		if err := s.mayAdd(u); err != nil {
 			return err
 		}
 		return s.room(d, with(u, 1), counts(u, now), now)
@@ -542,7 +552,7 @@ func (s *Store) changeNamed(req identity.Request, verb, id string, n Named, fn f
 				return err
 			}
 		}
-		out = u.view()
+		out = s.view(u)
 		return nil
 	})
 	return out, err
@@ -553,7 +563,7 @@ func (s *Store) changeNamed(req identity.Request, verb, id string, n Named, fn f
 // index it is written first: the index never lacks a profile a user holds.
 func (s *Store) alter(d identity.Decision, u *User, n Named, fn func() (index, error)) error {
 	now := s.now()
-	counted := counts(u, now)
+	counted, terms := counts(u, now), u.terms()
 	ix, err := fn()
 	if err != nil {
 		return err
@@ -568,7 +578,11 @@ func (s *Store) alter(d identity.Decision, u *User, n Named, fn func() (index, e
 			return err
 		}
 	}
-	return s.writeUser(u)
+	if err := s.writeUser(u); err != nil {
+		return err
+	}
+	s.followUsage(u, terms)
+	return nil
 }
 
 // Rename is the verb users.rename.
@@ -584,7 +598,7 @@ func (s *Store) Rename(req identity.Request, id, name string) (UserView, error) 
 }
 
 // SetVolume is the verb users.set_volume: the bytes the user may move, download and upload together; 0 is no limit.
-// For the owner and operators only, always. G21 enforces it.
+// For the owner and operators only, always. A first limit counts from now on; another one keeps the count (volume.go).
 func (s *Store) SetVolume(req identity.Request, id string, bytes uint64) (UserView, error) {
 	if bytes > MaxVolume {
 		return UserView{}, fmt.Errorf("%w: a volume is at most %d bytes", identity.ErrInvalid, uint64(MaxVolume))
@@ -671,7 +685,7 @@ func (s *Store) setStatus(req identity.Request, verb, id, status string) (UserVi
 				return err
 			}
 		}
-		out = u.view()
+		out = s.view(u)
 		return nil
 	})
 	return out, err
@@ -707,7 +721,7 @@ func (s *Store) Assign(req identity.Request, id, program string) (UserView, erro
 				return err
 			}
 		}
-		out = u.view()
+		out = s.view(u)
 		return nil
 	})
 	return out, err
@@ -771,7 +785,7 @@ func (s *Store) AddProfile(req identity.Request, user string, p NewProfile) (Use
 		if err := s.alter(d, u, Named{}, func() (index, error) { return ix, s.addProfile(ix, u, p, s.now()) }); err != nil {
 			return err
 		}
-		out = u.view()
+		out = s.view(u)
 		return nil
 	})
 	return out, err
@@ -807,7 +821,7 @@ func (s *Store) profileVerb(req identity.Request, verb, user, profile string, fn
 		if err := s.alter(d, u, Named{}, func() (index, error) { return nil, fn(u, p) }); err != nil {
 			return err
 		}
-		out = u.view()
+		out = s.view(u)
 		return nil
 	})
 	return out, err
