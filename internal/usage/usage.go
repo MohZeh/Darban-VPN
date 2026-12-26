@@ -359,6 +359,33 @@ func (r *Record) Count(boot string, s Sample, now int64) (uint64, error) {
 	return added, nil
 }
 
+// LastHours are the bytes of all profiles in each of the last n hours, the oldest first and the one of now last.
+func (r *Record) LastHours(now int64, n int) []uint64 {
+	out := make([]uint64, n)
+	for _, p := range r.Profiles {
+		for i, b := range last(p.Hours, r.Hour, now/hour, n) {
+			out[i] = sum(out[i], b)
+		}
+	}
+	return out
+}
+
+// LastDays are the bytes of p, one of r's profiles, in each of the last n days, the oldest first and the one of now last.
+func (r *Record) LastDays(p *Profile, now int64, n int) []uint64 {
+	return last(p.Days, r.Day, now/day, n)
+}
+
+// last are the n slots of a list up to the slot at, when first is the list's first one. A slot the list does not have is 0.
+func last(list []uint64, first, at int64, n int) []uint64 {
+	out := make([]uint64, n)
+	for i := range out {
+		if slot := at - int64(n-1-i) - first; slot >= 0 && slot < int64(len(list)) {
+			out[i] = list[slot]
+		}
+	}
+	return out
+}
+
 // slide moves the lists of every profile so that the slot at fits in them, and gives their new first slot. What is older
 // than most slots goes. A clock set back to before the first slot begins the lists anew.
 func slide(profiles []Profile, list func(*Profile) *[]uint64, first, at, most int64) int64 {

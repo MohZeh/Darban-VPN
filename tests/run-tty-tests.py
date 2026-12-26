@@ -434,12 +434,12 @@ def settings_and_menu_six_name_the_share_time(m):
     subprocess.run(['bash', m.env_dir + '/manager.sh'], input='1\nbob\n0\n', env=m.env, text=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
     m.press('7', ENTER)
-    check('Settings opens', m.wait_for('Choose [0-10'), m.seen)
+    check('Settings opens', m.wait_for('Choose [0-11'), m.seen)
     screen = plain(m.seen)
     check('the time is in the sharing group, named for every share',
           re.search(r'SHARING\s+3\s+Shares expire after\s+24 hours', screen), screen)
-    check('the time before the end of a user is the last item',
-          re.search(r'USERS\s+10\s+Users ending soon\s+3 days before the end', screen), screen)
+    check('when a user needs attention is the last group',
+          re.search(r'USERS\s+10\s+Users ending soon\s+3 days before the end\s+11\s+Users near their volume\s+from 90% used', screen), screen)
     m.drain()
     m.press(ENTER)
     assert m.wait_for('Choose [0-9]')

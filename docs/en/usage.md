@@ -123,6 +123,8 @@ The same menu holds the sharing settings: `3` **Shares expire after**, for links
 
 `10` **Users ending soon** is for a web panel or a bot: from how many days before their time ends a user is shown there as needing attention, from `1` to `30`. The default is `3`. It changes nothing for the user, and applies at once.
 
+`11` **Users near their volume** is the same for the volume: from how much of it used a user is shown there, from `50` to `99` percent. The default is `90`.
+
 ## Update the tool
 
 Run the install command again, or use **9 Setup**, then `2` **Check for updates**:

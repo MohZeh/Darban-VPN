@@ -3304,6 +3304,38 @@ test_user_ending_days_setting() {
     has 'and the default is used' 'Users ending soon        3 days before the end' "$out"
 }
 
+test_user_volume_percent_setting() {
+    # From what part of their volume a user needs attention is a setting, in whole percent from 50 to 99.
+    local out rc
+    has 'Settings shows the default' '11  Users near their volume  from 90% used' "$(menu '7\n0\n0\n')"
+    out=$(menu '7\n11\n100\n49\nabc\n\n0\n0\n')
+    has 'a number out of range is refused' 'Enter a whole number of percent from 50 to 99.' "$out"
+    has 'Enter keeps what it was' 'Cancelled; nothing changed.' "$out"
+    if grep -q '^USER_VOLUME_PERCENT=' "$E/cfg/config"; then result 0 'nothing is saved then'; else result 1 'nothing is saved then'; fi
+    out=$(menu '7\n11\n80\n0\n0\n')
+    has 'a number is saved' 'Saved: a user needs attention from 80% of the volume.' "$out"
+    has 'and Settings shows it at once' 'Users near their volume  from 80% used' "$out"
+    grep -qx 'USER_VOLUME_PERCENT=80' "$E/cfg/config"; rc_is 'it is in the file' 0 "$?"
+    menu '7\n10\n6\n0\n0\n' >/dev/null
+    [[ $(grep -c '^USER_VOLUME_PERCENT=80$' "$E/cfg/config") == 1 ]]; rc_is 'another setting keeps it, once' 0 "$?"
+    out=$(mgr settings set user_volume_percent=95 --json); rc=$?
+    rc_is 'darban settings set changes it' 0 "$rc"
+    has 'and records it' '"name":"user_volume_percent","value":"95"' "$out"
+    out=$(mgr settings set user_volume_percent=95)
+    has 'the value it has already changes nothing' 'user_volume_percent is 95 already; nothing changed.' "$out"
+    out=$(mgr settings set user_volume_percent=100 --json); rc=$?
+    rc_is 'a value out of range fails' 1 "$rc"
+    has 'as invalid' '"reason":"invalid"' "$out"
+    out=$(mgr settings set user_volume_percent= --json); rc=$?
+    rc_is 'an empty value is the default' 0 "$rc"
+    has 'which is 90' '"name":"user_volume_percent","value":"90"' "$out"
+    sed -i '/^USER_VOLUME_PERCENT=/d' "$E/cfg/config"
+    printf 'USER_VOLUME_PERCENT=100\n' >> "$E/cfg/config"
+    out=$(menu '7\n0\n0\n')
+    has 'a bad value in the file is said' 'Invalid USER_VOLUME_PERCENT' "$out"
+    has 'and the default is used' 'Users near their volume  from 90% used' "$out"
+}
+
 test_link_page_language_follows_the_preference_order() {
     local h url
     start_links_stub
@@ -12697,6 +12729,7 @@ test_g16_no_writer_changes_anything_while_a_change_waits() {
         'act_set_client_days 100'
         'act_set_link_hours 6'
         'act_set_user_ending_days 7'
+        'act_set_user_volume_percent 80'
         'act_toggle_update_notice'
         'act_set_countries kz'
         'act_set_country_mode no'
@@ -12748,6 +12781,7 @@ test_g16_no_writer_changes_anything_while_a_change_waits() {
         'act_set_client_days 100'
         'act_set_link_hours 6'
         'act_set_user_ending_days 7'
+        'act_set_user_volume_percent 80'
         'act_toggle_update_notice'
         'act_block_address 1.2.3.4'
         'act_set_dns_upstream 9.9.9.9'

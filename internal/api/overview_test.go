@@ -134,6 +134,13 @@ func (o *overview) days(id string, left time.Duration) int64 {
 	return ends
 }
 
+// volume gives a user a limit of 1000 bytes, of which used are used.
+func (o *overview) volume(id, profile string, used uint64) {
+	o.t.Helper()
+	o.set(id, func(u map[string]any) { u["volume"] = 1000 })
+	o.moves(o.now.Unix(), profile, used)
+}
+
 func (o *overview) attention() v1.Attention {
 	o.t.Helper()
 	var out v1.Attention
@@ -190,8 +197,36 @@ func TestEachKindOfAttention(t *testing.T) {
 			ends := o.days(o.sara, 0)
 			return []v1.AttentionItem{{Kind: v1.AttentionUserExpiring, Object: o.sara, Name: "Sara", Time: ends, Ended: true}}
 		},
+		"a user near the volume limit": func(o *overview) []v1.AttentionItem {
+			o.volume(o.sara, saraProfile, 900)
+			o.volume(o.omid, omidProfile, 899)
+			return []v1.AttentionItem{{Kind: v1.AttentionUserVolume, Object: o.sara, Name: "Sara"}}
+		},
+		"a volume that starts again": func(o *overview) []v1.AttentionItem {
+			o.volume(o.sara, saraProfile, 950)
+			start := o.now.Add(-2 * aDay).Unix()
+			o.set(o.sara, func(u map[string]any) { u["reset"], u["created"] = users.Reset30, start })
+			return []v1.AttentionItem{{Kind: v1.AttentionUserVolume, Object: o.sara, Name: "Sara", Time: start + 30*86400}}
+		},
+		"a volume that is used up": func(o *overview) []v1.AttentionItem {
+			o.volume(o.sara, saraProfile, 1000)
+			return []v1.AttentionItem{{Kind: v1.AttentionUserVolume, Object: o.sara, Name: "Sara", Ended: true}}
+		},
+		"a volume from the part the owner set": func(o *overview) []v1.AttentionItem {
+			o.put("config", "USER_VOLUME_PERCENT=50\n")
+			o.volume(o.sara, saraProfile, 500)
+			o.volume(o.omid, omidProfile, 499)
+			return []v1.AttentionItem{{Kind: v1.AttentionUserVolume, Object: o.sara, Name: "Sara"}}
+		},
+		"a part the settings refuse is the default": func(o *overview) []v1.AttentionItem {
+			o.put("config", "USER_VOLUME_PERCENT=49\n")
+			o.volume(o.sara, saraProfile, 900)
+			o.volume(o.omid, omidProfile, 899)
+			return []v1.AttentionItem{{Kind: v1.AttentionUserVolume, Object: o.sara, Name: "Sara"}}
+		},
 		"a suspended user": func(o *overview) []v1.AttentionItem {
 			o.days(o.sara, aDay)
+			o.volume(o.sara, saraProfile, 1000)
 			o.set(o.sara, func(u map[string]any) { u["status"] = "suspended" })
 			return nil
 		},
@@ -344,6 +379,25 @@ func TestTheOrderAndTheBoundOfAttention(t *testing.T) {
 	if !slices.Equal(names, []string{"Kian", "Omid", "Sara"}) {
 		t.Errorf("the users: %v", names)
 	}
+
+	// Those near their volume limit are between them, the fullest first, and whoever has used all of it is refused already too.
+	o.volume(o.sara, saraProfile, 910)
+	o.volume(o.omid, omidProfile, 920)
+	names = nil
+	for _, item := range o.attention().Items {
+		names = append(names, item.Kind+" "+item.Name)
+	}
+	if want := []string{"user_expiring Kian", "user_volume Omid", "user_volume Sara", "user_expiring Omid", "user_expiring Sara"}; !slices.Equal(names, want) {
+		t.Errorf("the users with a volume: %v, want %v", names, want)
+	}
+	o.moves(o.now.Unix(), omidProfile, 1000)
+	names = nil
+	for _, item := range o.attention().Items {
+		names = append(names, item.Kind+" "+item.Name)
+	}
+	if want := []string{"user_expiring Kian", "user_volume Sara", "user_volume Omid", "user_expiring Omid", "user_expiring Sara"}; !slices.Equal(names, want) {
+		t.Errorf("the users once a volume is used up: %v, want %v", names, want)
+	}
 }
 
 // A source that cannot be read is named by its kind, hides no other, and says nothing of a path.
@@ -363,6 +417,12 @@ func TestAttentionWithASourceThatCannotBeRead(t *testing.T) {
 				o.t.Fatal(err)
 			}
 		},
+		v1.AttentionUserVolume: func(o *overview) {
+			o.volume(o.omid, omidProfile, 1000)
+			if err := os.WriteFile(filepath.Join(o.Host.Users.UsageDir(), o.omid+".json"), []byte("{"), 0o600); err != nil {
+				o.t.Fatal(err)
+			}
+		},
 	} {
 		t.Run(kind, func(t *testing.T) {
 			o := newOverview(t)
@@ -375,7 +435,12 @@ func TestAttentionWithASourceThatCannotBeRead(t *testing.T) {
 			o.days(o.sara, aDay)
 			spoil(o)
 			got := o.attention()
-			if !slices.Equal(got.Unread, []string{kind}) {
+			unread := []string{kind}
+			if kind == v1.AttentionUserExpiring {
+				// Of a user whose own file cannot be read nobody knows the volume either.
+				unread = append(unread, v1.AttentionUserVolume)
+			}
+			if !slices.Equal(got.Unread, unread) {
 				t.Errorf("unread: %v", got.Unread)
 			}
 			kinds := map[string]bool{}
@@ -413,7 +478,7 @@ func TestAttentionWithoutTheSettingsFile(t *testing.T) {
 	if len(got.Items) != 1 || got.Items[0] != want {
 		t.Errorf("the items: %+v", got.Items)
 	}
-	if !slices.Equal(got.Unread, []string{v1.AttentionListStale, v1.AttentionUserExpiring}) {
+	if !slices.Equal(got.Unread, []string{v1.AttentionListStale, v1.AttentionUserExpiring, v1.AttentionUserVolume}) {
 		t.Errorf("unread: %v", got.Unread)
 	}
 }

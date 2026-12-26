@@ -2108,6 +2108,23 @@ else:
     assert r["networks"][0]["free"] == 253 - r["sessions"] and r["link_service"] in ("idle", "running")
 EOF
 done
+# G21 (#131): the history of that user and of the server, from the files of the usage.
+usage_user=$(api_send "{\"verb\":\"usage.user\",\"session\":$api_session,\"params\":{\"user\":\"$dl_user\"}}")
+usage_server=$(api_send "{\"verb\":\"usage.server\",\"session\":$api_session,\"params\":{}}")
+python3 -I - "$dl_user" "$dl_cn" "$usage_user" "$usage_server" <<'EOF' || { echo "FAIL: the history of the usage: $usage_user $usage_server"; exit 1; }
+import json, sys
+user, profile, one, server = sys.argv[1:]
+one, server = json.loads(one), json.loads(server)
+assert one["status"] == "ok" and server["status"] == "ok"
+one, server = one["result"], server["result"]
+assert one["user"] == user and len(one["days"]) == 30 and all(d["start"] % 86400 == 0 for d in one["days"])
+moved = [p for d in one["days"] for p in d["profiles"]]
+assert all(p["profile"] == profile and p["node"] == "local" for p in moved) and sum(p["bytes"] for p in moved) == one["used"]
+total = sum(h["bytes"] for h in server["hours"])
+assert server["node"] == "local" and server["unread"] == 0 and len(server["hours"]) == 24 and total >= one["used"]
+print("the user moved", one["used"], "bytes, the server", total)
+EOF
+echo 'PASS: the history gives the days of a user, split by profile, and the hours of the server.'
 [[ $(ending_days 3) == absent ]] || { echo 'FAIL: user_ending_days 3 does not hold again.'; exit 1; }
 echo 'PASS: user_ending_days says from when a user needs attention.'
 echo 'PASS: the overview shows the connected client, what needs attention, and the health of the server.'

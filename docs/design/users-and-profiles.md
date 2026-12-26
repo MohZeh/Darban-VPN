@@ -51,7 +51,7 @@ A user has no engine: each profile has its own, so one user could later hold pro
 
 The owner and operators set the volume, the duration, the start and the reset, always; nobody else does. The duration and
 the start are enforced ([below](#the-time-of-a-user-g21)), and so are the volume and its reset
-([below](#the-volume-of-a-user-g21)). `users.renew`, `usage.user` and `usage.server` are in the table of verbs but not built.
+([below](#the-volume-of-a-user-g21)). `users.renew` is in the table of verbs but not built.
 
 ## A profile
 
@@ -305,7 +305,7 @@ stays connected through it loses nothing after it. The installer and the guides 
 `/var/lib/darban/usage/<USER ID>.json`, one file for each user who has used anything, read strictly and written on
 `internal/ledger`, by `internal/usage` only. Not in the user's own file: a write every five minutes would change `version` under a
 caller's `if_version`. From the first version it also holds the bytes of each profile by hour (24) and by day (30), with the node, so
-the history (`usage.server`, `usage.user`, not built yet) brings no second format.
+[the history](#the-history) brought no second format.
 
 - **Size.** At most 768 KiB. The hours and the days are lists of numbers from one start for the whole file, not a time beside each, and
   one number is at most 2^53, 16 digits. A profile with a name of 128 characters, 8 sessions, 24 hours, 30 days and the period before is then
@@ -324,6 +324,36 @@ the history (`usage.server`, `usage.user`, not built yet) brings no second forma
   before it starts. Such a version also refuses a backup that holds usage, by the member and by `stores.usage`. A backup of
   format 6 is restored here; it has no usage, and the restore says that the counts start at 0.
 - **Removal.** Removing the server removes the files. Uninstalling the tool only keeps them, and `darban-denied`.
+
+#### The history
+
+Two verbs read what the files of usage hold already. They write nothing, take no lock, since a file is only ever replaced whole, and start
+no process. No format changed for them, so nothing of a backup, an update or a way back did.
+
+| Verb | Who | What it gives |
+| --- | --- | --- |
+| `usage.server` | every person; a service with the reach `all` | the bytes of all users together, for each of the last 24 hours |
+| `usage.user` | every person; a service, of its own users | what counts against the volume now, and the bytes of each of the last 30 days, split by profile |
+
+- **Every period is there.** The answer has one entry for each hour or day asked for, the oldest first and the running one last, with 0 bytes, or no
+  profile, where nothing was counted. That is also so for the time before this server began to count. A program needs to fill no gap.
+- **An hour and a day are those of UTC,** and `start` says when each begins. A day of another time zone cannot be made of them.
+- **Bytes belong to the hour and the day in which they are read,** as they belong to a period: at the check every five minutes and at the end of a session. Where OpenVPN
+  has no management interface, a session is in the hour in which it ended.
+- **The history is not the count.** A reset, a first limit or a renewal puts the count at 0 and leaves the hours and the days, so their sum may be more than `used`.
+- **A revoked or removed profile** stays in the days it had, by its ID, until 30 days are over. No list shows a removed profile, so a program has no name for it. No
+  verb removes a user; a suspended one, or one whose time is up, keeps the history like any other.
+- **`node`** is `local` in both. The bytes are stored for each profile on each node, so several servers can be summed later.
+- **A file that cannot be read.** `usage.server` leaves that user out and counts them in `unread`, so nobody takes a sum that is too low for the whole. `usage.user` of that
+  user fails.
+- **After a restore** the users it added have the days of the backup, and a user this server had keeps their own.
+- **After an update from a version that did not count,** and after going back to a version that keeps this format, there is nothing to change: the first begins empty, the
+  second reads the same files.
+- **Bounds.** 24 hours and 30 days for each profile are in the 768 KiB of a file ([above](#where-it-lives)), and `hours` and `days` of the verbs are at most that.
+
+**Near the limit.** `overview.attention` lists an active user from 90% of their volume on, as `user_volume`, with when the count starts again. Whoever has used all of it is there
+too, as `ended`. The owner sets the part with `user_volume_percent`, 50 to 99, in Settings, item 11. It changes nothing for the user. It is read when a program
+asks, so nothing is sent.
 
 #### When something is missing
 

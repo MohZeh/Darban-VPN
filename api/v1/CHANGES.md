@@ -404,3 +404,15 @@ the contract only grows (README.md).
     be `partial`, with the values of `what` that `users.set_duration` has: `connect`, `session` and `links`.
   - The first limit of a user who had none counts from that moment: `used` is 0 then. Any other change keeps it.
   - `profiles.add`, and every way to hand out a profile, is `volume_used_up` for such a user. They still count for `max_users`.
+
+## 2026-12-26
+
+- The history of the usage (G21, #131). `usage.server` and `usage.user` have a handler now.
+  - `ServerUsage` has `unread`: of how many users the usage could not be read, so their bytes are missing from `hours`.
+  - `hours` and `days` have one entry for each period that was asked for, the oldest first and the running one last, also where nothing
+    was counted. All 24 hours, or all 30 days, when the request does not say how many; more than that is `invalid`. Both are of UTC.
+  - `period_start` of `UserUsage` is left out while nothing was counted.
+- `overview.attention` gives `user_volume` (#132): an active user who has used 90% of their volume or more. `time` is when the
+  count starts again, left out with the reset `never`; `ended` is true once the volume is used up.
+- The setting `user_volume_percent` is new: from what part of their volume `user_volume` lists a user, 50 to 99, 90 when it is not
+  set. It applies at once (`settings.set`).
