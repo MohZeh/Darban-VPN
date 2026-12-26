@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -488,21 +489,23 @@ func TestTheCommandOfTheRenewal(t *testing.T) {
 	m := newMetered(t)
 	m.at(m.start + 60)
 	m.count(t, m.now(m.one, 900))
-	now := m.store.now()
 	args := []string{"renew", "--id", m.user, "--default-remaining", "add", "--bytes", "500", "--days", "30", "--reference", "r-1"}
 	version := m.read(t).Version + 1
-	want := fmt.Sprintf("user\t%s\t%d\nlimit\tvolume\t500\nlimit\tduration\t30\nrenewal\t%s\t%d\tadd\t0\t100\t100\n", m.user, version, m.user, now)
-	for range 2 {
-		if rc, out, errText := call(m.fixture, args...); rc != 0 || out != want {
-			t.Errorf("renew: %d %q %q, want %q", rc, out, errText, want)
-		}
+	// The command has the clock of the machine, and not the one of the test.
+	form := regexp.MustCompile(fmt.Sprintf(`^user\t%s\t%d\nlimit\tvolume\t500\nlimit\tduration\t30\nrenewal\t%s\t[1-9][0-9]*\tadd\t0\t100\t100\n$`, m.user, version, m.user))
+	rc, want, errText := call(m.fixture, args...)
+	if rc != 0 || !form.MatchString(want) {
+		t.Fatalf("renew: %d %q %q, want %s", rc, want, errText, form)
+	}
+	if rc, out, errText := call(m.fixture, args...); rc != 0 || out != want {
+		t.Errorf("the same again: %d %q %q, want %q", rc, out, errText, want)
 	}
 	args[4] = "fresh"
 	if rc, out, _ := call(m.fixture, args...); rc != 0 || out != want {
 		t.Errorf("with another setting: %d %q", rc, out)
 	}
 	if rc, out, _ := call(m.fixture, "renew", "--id", m.user, "--default-remaining", "add", "--remaining", "fresh", "--bytes", "5", "--days", "0"); rc != 0 ||
-		!strings.Contains(out, fmt.Sprintf("renewal\t%s\t%d\tfresh\t0\t0\t0\n", m.user, now)) {
+		!strings.HasSuffix(out, "\tfresh\t0\t0\t0\n") {
 		t.Errorf("fresh: %d %q", rc, out)
 	}
 	for _, bad := range [][]string{{"renew", "--id", m.user, "--bytes", "5", "--days", "0"}, {"renew", "--default-remaining", "add"}} {

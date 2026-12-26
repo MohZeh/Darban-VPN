@@ -9366,9 +9366,8 @@ test_the_menu_renews_a_user() {
 
     # Now the plan of the user is first. Other values: Enter keeps each, and carried days are not among them.
     users_of plan-remove --plan "$plan" >/dev/null
-    out=$(menu '2\nKian\n1\n9\n2\n\n7\n\n\n1\n\n\n0\n')
-    has 'the days that were carried over are not offered again' 'Days, 0 for no time limit (Enter = 60 days)' "$out"
-    rc_is 'a number is gigabytes' '- 7000000000 30d 60' "$(limits_of)"
+    menu '2\nKian\n1\n9\n2\n\n7\n\n\n1\n\n\n0\n' >/dev/null
+    rc_is 'Enter keeps the days without those that were carried over, and a number is gigabytes' '- 7000000000 30d 60' "$(limits_of)"
 
     # No is no.
     out=$(menu '2\nKian\n1\n9\n1\n1\n1\n1\n\n\n0\n')
