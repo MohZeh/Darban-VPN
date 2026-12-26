@@ -1,7 +1,7 @@
 [Unit]
 Description=Darban OVPN volumes of the connected users
 # Started only by darban-watch.path, while a user with a volume limit is connected, and ends by itself. It reads the kernel's
-# counters every five seconds and asks for the five-minute check when most of a volume is gone. It refuses and ends nothing itself.
+# counters every ten seconds and asks for the five-minute check when most of a volume is gone. It refuses and ends nothing itself.
 
 [Service]
 Type=simple

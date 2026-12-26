@@ -114,7 +114,7 @@ Every screen but the setup of a server, uninstalling this tool, and Remove every
 - Settings: the server address (`act_set_domain`), the OpenVPN protocol and ports (`act_set_listeners`,
   `act_port_share_on`, `act_port_share_off`), how long shares last (`act_set_link_hours`), the link port
   (`act_set_link_port`), the link certificate (`act_link_cert_set`) and from when a user needs attention
-  (`act_set_user_ending_days`).
+  (`act_set_user_ending_days`, `act_set_user_volume_percent`).
 - Advanced: routing (`act_set_routing`), DNS for clients (`act_set_client_dns`), the VPN network
   (`act_set_vpn_network`), ciphers, keepalive and log detail (`act_set_ciphers`, `act_set_keepalive`,
   `act_set_verb`), client lifetime (`act_set_client_days`), download access (`act_set_download_access`) and TCP MSS

@@ -190,7 +190,7 @@ func TestTheCheckIsAskedForAtTheBorder(t *testing.T) {
 
 // A user who moves without a pause is asked about at each reading once the end is near, and few times before.
 func TestTheLastFifthNeedsNoWait(t *testing.T) {
-	const speed = 60 * mib // in one reading, about 100 Mbit/s
+	const speed = 120 * mib // in one reading, about 100 Mbit/s
 	left := int64(20 << 30)
 	e, f := newEye(), file(1, uint64(left), one)
 	e.looks(1, f, one, 0)
@@ -215,11 +215,15 @@ func TestACheckThatChangesNothingIsAskedForLessAndLess(t *testing.T) {
 	f := file(1, 10*mib, one)
 	e.looks(1, f, one, 0)
 	got := e.looks(200, f, one, 10*mib)
-	if want := []int{1, 3, 7, 15, 31, 63, 123, 183}; !reflect.DeepEqual(got, want) {
+	if want := []int{1, 2, 4, 8, 16, 32, 62, 92, 122, 152, 182}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("OpenVPN does not answer: %v, not %v", got, want)
 	}
+	// Each wait is twice the one before, up to 5 minutes, whatever the time between two readings is.
+	if first, last := firstWait*Every, lastWait*Every; first != 10*time.Second || last != 5*time.Minute {
+		t.Errorf("the waits are %v to %v", first, last)
+	}
 	// An answer in which the user has as much left as before, since nothing could be written, is no reason to hurry.
-	if got := e.looks(20, file(2, 10*mib, one), one, 10*mib); got != nil {
+	if got := e.looks(10, file(2, 10*mib, one), one, 10*mib); got != nil {
 		t.Errorf("nothing is counted: %v", got)
 	}
 	// One that counted something is: the next border asks at once.
@@ -239,7 +243,7 @@ func TestCountersThatCannotBeRead(t *testing.T) {
 	f := file(1, 10*mib, one)
 	e.fails = errors.New("no table")
 	// The first connection may come before the counters. Then the check loads them, or it is asked for less and less.
-	if got := e.looks(20, f, one, 0); !reflect.DeepEqual(got, []int{2, 4, 8, 16}) {
+	if got := e.looks(20, f, one, 0); !reflect.DeepEqual(got, []int{2, 3, 5, 9, 17}) {
 		t.Errorf("without counters: %v", got)
 	}
 	// Counters that are loaded after that began at 0.
@@ -264,7 +268,7 @@ func TestCountersThatCannotBeRead(t *testing.T) {
 			t.Fatal("no error")
 		}
 	}
-	if asked != 4 {
+	if asked != 5 {
 		t.Errorf("a damaged file asked %d times", asked)
 	}
 }
@@ -324,20 +328,20 @@ func TestAStartAfterAGapAsksOnce(t *testing.T) {
 		}
 	}
 	joined := &File{Users: []User{{ID: ann, Left: mib, Addresses: []Address{{"10.8.0.2", 90000}, {"10.8.0.3", 90400}}}}}
-	try("right after an answer", file(90000, mib, "10.8.0.2"), 90500, false)
-	try("right after the first connection", joined, 90500, false)
+	try("right after an answer", file(90000, mib, "10.8.0.2"), 91000, false)
+	try("right after the first connection", joined, 91000, false)
 	try("an answer of a time to come", file(99000, mib, "10.8.0.2"), 90500, false)
-	try("long after an answer", file(90000, mib, "10.8.0.2"), 90501, true)
-	try("again", file(90000, mib, "10.8.0.2"), 91000, false)
-	try("long after the first connection, and again", joined, 96500, false)
-	try("a minute later", joined, 96501, true)
+	try("long after an answer", file(90000, mib, "10.8.0.2"), 91001, true)
+	try("again", file(90000, mib, "10.8.0.2"), 91500, false)
+	try("long after the first connection, and again", joined, 97000, false)
+	try("a minute later", joined, 97001, true)
 	for _, mark := range []string{"", "x", "999999999"} {
 		if err := os.WriteFile(filepath.Join(dir, startName), []byte(mark), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		try("with the mark "+mark, joined, 97000, true)
+		try("with the mark "+mark, joined, 97500, true)
 	}
-	if got, err := missed(filepath.Join(dir, "none"), joined, 97000); got || err == nil {
+	if got, err := missed(filepath.Join(dir, "none"), joined, 97500); got || err == nil {
 		t.Errorf("without a mark: %v %v", got, err)
 	}
 

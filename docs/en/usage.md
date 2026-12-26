@@ -81,7 +81,7 @@ In the same place, `+10` adds 10 GB, `0` is no volume limit, and `n` never start
 
 When the volume is used up, the user is refused and disconnected as when [the days end](#give-a-user-a-number-of-days), and nothing is revoked. With more volume the same profiles connect at once. After a reset they connect within five minutes.
 
-**How exact it is:** the tool watches a connected user every five seconds, and usually disconnects them within 5 seconds after the volume is used up. What their devices move in that time passes the limit: up to about 60 MB at 100 Mbit/s without a pause, and more on a faster line. That is in the usage too. What a connection moves in its last minutes, after the last look, can be counted a little low, normally by about 5%. If the server stops suddenly, up to five minutes of usage can be lost.
+**How exact it is:** the tool looks every ten seconds at what a connected user has moved, and disconnects them at most about 13 seconds after the volume is used up. What their devices move in that time passes the limit: up to about 160 MB at 100 Mbit/s without a pause, and more on a faster line. That is in the usage too. What a connection moves in its last minutes, after the last look, can be counted a little low, normally by about 5%. If the server stops suddenly, up to five minutes of usage can be lost.
 
 `sudo darban status` warns when something stands in the way of the limit, and names a usage file that cannot be read, with what to do.
 
@@ -122,6 +122,8 @@ After changing either one, send the profiles again, because each profile holds t
 The same menu holds the sharing settings: `3` **Shares expire after**, for links and files kept on the server, `4` **Link port** and `5` **Link certificate**. `6` **Advanced** holds the VPN settings; see [Advanced settings](advanced.md#advanced-settings). `7` **Blocked destinations** keeps VPN clients from reaching the addresses of chosen countries, such as Iran, Russia or China, or addresses of your own, through this server, so those sites never see its address, and can send the sites of those countries outside the VPN, so they still open; see [Blocked destinations](advanced.md#blocked-destinations). `8` **DNS on this server** makes clients ask this server for names, with its own settings; see [DNS on this server](advanced.md#dns-on-this-server).
 
 `10` **Users ending soon** is for a web panel or a bot: from how many days before their time ends a user is shown there as needing attention, from `1` to `30`. The default is `3`. It changes nothing for the user, and applies at once.
+
+`11` **Users near their volume** is the same for the volume: from how much of it used a user is shown there, from `50` to `99` percent. The default is `90`.
 
 ## Update the tool
 

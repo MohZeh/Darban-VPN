@@ -230,7 +230,7 @@ before that too.
 | Writer | Writes | While a change waits |
 |---|---|---|
 | `darban settings set`, `settings.set` | the settings file | refused once, before the first key: nothing changes, never partial |
-| Download access, client days, link hours, users ending soon, link port, update notice | the settings file | refused |
+| Download access, client days, link hours, users ending soon, users near their volume, link port, update notice | the settings file | refused |
 | Countries, their sites, own addresses (`blocked_commit`) | NAT, the settings file | refused |
 | DNS on this server, its upstream and its switches | `server.conf`, NAT, the settings file | refused |
 | Name lists and own names (`names_commit`) | the settings file | refused |

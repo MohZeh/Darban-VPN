@@ -522,6 +522,7 @@ func TestAServiceReachesOnlyItsOwn(t *testing.T) {
 		"profiles.rename": on(profile + `,"name":"P"`), "profiles.revoke": on(profile), "profiles.remove": on(profile),
 		"profiles.download": on(profile), "shares.create": on(profile + `,"transport":"udp"`), "shares.list": on(""),
 		"shares.end": fmt.Sprintf(`{"share":%q}`, link), "sessions.list": on(""), "sessions.end": `{"session":"18"}`,
+		"usage.user": on(""),
 	}
 	// These name no object, or one of the server that every program reads.
 	none := []string{"hello", "whoami", "users.list", "users.create", "users.expiring", "plans.list", "plans.get", "events.since"}

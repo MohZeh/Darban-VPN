@@ -51,7 +51,7 @@ A user has no engine: each profile has its own, so one user could later hold pro
 
 The owner and operators set the volume, the duration, the start and the reset, always; nobody else does. The duration and
 the start are enforced ([below](#the-time-of-a-user-g21)), and so are the volume and its reset
-([below](#the-volume-of-a-user-g21)). `users.renew`, `usage.user` and `usage.server` are in the table of verbs but not built.
+([below](#the-volume-of-a-user-g21)). `users.renew` is in the table of verbs but not built.
 
 ## A profile
 
@@ -239,7 +239,7 @@ A change of the volume or of the reset acts at once, in `users_limits_act`, as a
 #### Between two checks: the watcher
 
 While a user with a volume limit is connected, `darban-core watch` (`darban-watch.service`, `internal/watch`) reads the counters of
-`table ip darban_volume` every 5 seconds. When a user has moved most of what was left to them, it asks for the five-minute check at once. It
+`table ip darban_volume` every 10 seconds. When a user has moved most of what was left to them, it asks for the five-minute check at once. It
 decides nothing else: the check counts by what OpenVPN says and by the profile's name, and refuses and ends sessions as always. So an address
 that belongs to somebody else by now costs one check too many, and never a connection.
 
@@ -249,15 +249,15 @@ that belongs to somebody else by now costs one check too many, and never a conne
 - **The border.** It asks when the addresses of a user moved 80% of what was left to them, and at least 1 MiB, since the last check. The packet filter
   counts up to 16% less than OpenVPN, for the smallest packets, so at 80% the limit is not passed yet, whatever the packets. A higher
   border would miss it by up to one more reading; a lower one only asks more often. At any border a user passes the limit by at most what they move in one reading
-  and one check, so the border needs no other value for 5 seconds than for 2.
-- **How often it asks.** Never more than once in 5 seconds, which is the reading itself, so the interval adds nothing to the time. Each check that
+  and one check, so the border does not depend on the time between two readings.
+- **How often it asks.** Never more than once in 10 seconds, which is the reading itself, so the interval adds nothing to the time. Each check that
   ends nothing leaves at most a fifth of what was left, down to the 1 MiB: a user with 1 TB asks for about ten checks in all. The highest load is
-  one check every 5 seconds, while users who are near their limits take turns.
+  one check every 10 seconds, while users who are near their limits take turns.
 - **A check that changes nothing** for the user, because OpenVPN did not answer or the usage could not be written, is asked for again after 10
   seconds, then 20, 40 and so on up to 5 minutes. The same holds while the counters or the file cannot be read. Another user who reaches the border is not
   held up by it.
 - **A start after a gap.** What was moved since the last answer is only in the watcher's memory. When it starts, after an update or a failure, and
-  that answer is more than 5 seconds old, it asks for the check once. The file `asked-at-start` there says when, and no start asks
+  that answer is more than 10 seconds old, it asks for the check once. The file `asked-at-start` there says when, and no start asks
   again for a minute, so a watcher that fails again and again makes no fast loop.
 - **How it asks.** It makes the file `/run/darban-watch/check-now`. `darban-sweep.path` starts `darban-sweep.service` while the file is there, and the
   service removes it before anything else. A request made while a check runs therefore starts the next one after it, and systemd never runs the same service
@@ -272,14 +272,14 @@ that belongs to somebody else by now costs one check too many, and never a conne
   the address only while `darban-watch.path` is installed.
 - **Without DCO** the counters are loaded only while a user with a limit is connected, and only the watcher reads them: OpenVPN's event has every byte
   there. The check removes them when nobody is left to watch. The Acceptance run does it with `disable-dco`, over UDP.
-- **The time.** Up to 5 seconds until the reading, then the check and the end of the session, so about 8 seconds at the most. The Acceptance run
-  measures it from the limit to the last byte. In the first runs, on Ubuntu 24.04 and 26.04, it was 3.9 to 4.0 seconds over UDP, 2.8 to 3.1 over
-  TCP and 4.0 to 4.7 over UDP without DCO: 35 to 59 MB at 100 Mbit/s. The client moved 0.27 to 2 Gbit/s there, and passed the limit by 160
-  to 990 MB.
+- **The time.** Up to 10 seconds until the reading, then the check and the end of the session, so about 13 seconds at the most: 160 MB at 100 Mbit/s. The
+  Acceptance run measures it from the limit to the last byte.
+- **Why 10 seconds.** The owner chose it. Reading every 5 seconds ended a session 2.8 to 4.7 seconds after the limit in the Acceptance runs, about 8 at the
+  most, for twice the load.
 - **The cost.** With 253 limited users connected and nobody near a limit, the watcher and every `nft` it runs together take less than 1% of one
-  processor core; the Scale run fails otherwise. It measured 0.11% to 0.17%, 6 to 8 ms for each reading.
-  The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 24% to
-  36% of one core.
+  processor core; the Scale run fails otherwise. It measured 0.06% to 0.09%, 6 to 9 ms for each reading.
+  The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 13% to
+  21% of one core.
 
 #### What can be forged
 
@@ -305,7 +305,7 @@ stays connected through it loses nothing after it. The installer and the guides 
 `/var/lib/darban/usage/<USER ID>.json`, one file for each user who has used anything, read strictly and written on
 `internal/ledger`, by `internal/usage` only. Not in the user's own file: a write every five minutes would change `version` under a
 caller's `if_version`. From the first version it also holds the bytes of each profile by hour (24) and by day (30), with the node, so
-the history (`usage.server`, `usage.user`, not built yet) brings no second format.
+[the history](#the-history) brought no second format.
 
 - **Size.** At most 768 KiB. The hours and the days are lists of numbers from one start for the whole file, not a time beside each, and
   one number is at most 2^53, 16 digits. A profile with a name of 128 characters, 8 sessions, 24 hours, 30 days and the period before is then
@@ -324,6 +324,43 @@ the history (`usage.server`, `usage.user`, not built yet) brings no second forma
   before it starts. Such a version also refuses a backup that holds usage, by the member and by `stores.usage`. A backup of
   format 6 is restored here; it has no usage, and the restore says that the counts start at 0.
 - **Removal.** Removing the server removes the files. Uninstalling the tool only keeps them, and `darban-denied`.
+
+#### The history
+
+Two verbs read what the files of usage hold already. They write nothing, take no lock, since a file is only ever replaced whole, and start
+no process. No format changed for them, so nothing of a backup, an update or a way back did.
+
+| Verb | Who | What it gives |
+| --- | --- | --- |
+| `usage.server` | every person; a service with the reach `all` | the bytes of all users together, for each of the last 24 hours |
+| `usage.user` | every person; a service, of its own users | what counts against the volume now, and the bytes of each of the last 30 days, split by profile |
+
+- **Every period is there.** The answer has one entry for each hour or day asked for, the oldest first and the running one last, with 0 bytes, or no
+  profile, where nothing was counted. That is also so for the time before this server began to count. A program needs to fill no gap.
+- **An hour and a day are those of UTC,** and `start` says when each begins. A day of another time zone cannot be made of them.
+- **Bytes belong to the hour and the day in which they are read,** as they belong to a period: at the check every five minutes and at the end of a session. Where OpenVPN
+  has no management interface, a session is in the hour in which it ended.
+- **The history is not the count.** A reset, a first limit or a renewal puts the count at 0 and leaves the hours and the days, so their sum may be more than `used`.
+- **A revoked or removed profile** stays in the days it had, by its ID, until 30 days are over. No list shows a removed profile, so a program has no name for it. No
+  verb removes a user; a suspended one, or one whose time is up, keeps the history like any other.
+- **`node`** is `local` in both. The bytes are stored for each profile on each node, so several servers can be summed later.
+- **A file that cannot be read.** `usage.server` leaves that user out and counts them in `unread`, so nobody takes a sum that is too low for the whole. `usage.user` of that
+  user fails.
+- **After a restore** the users it added have the days of the backup, and a user this server had keeps their own.
+- **After an update from a version that did not count,** and after going back to a version that keeps this format, there is nothing to change: the first begins empty, the
+  second reads the same files.
+- **Bounds.** 24 hours and 30 days for each profile are in the 768 KiB of a file ([above](#where-it-lives)), and `hours` and `days` of the verbs are at most that.
+- **The cost,** as a program gets the answers in the Scale run, with every hour and day in the files:
+
+  | Verb | 253 users | 1,000 users |
+  | --- | ---: | ---: |
+  | `usage.server` | 46 to 61 ms | 64 to 79 ms |
+  | `usage.user` | 38 to 49 ms | 42 to 50 ms |
+  | `overview.attention`, whole, with a limit on every user | 0.25 to 0.35 s | 0.26 to 0.37 s |
+
+**Near the limit.** `overview.attention` lists an active user from 90% of their volume on, as `user_volume`, with when the count starts again. Whoever has used all of it is there
+too, as `ended`. The owner sets the part with `user_volume_percent`, 50 to 99, in Settings, item 11. It changes nothing for the user. It is read when a program
+asks, so nothing is sent.
 
 #### When something is missing
 
@@ -349,8 +386,8 @@ At most 253 clients are connected, since the VPN network is a /24. Measured part
 | Reading the files of usage, with 30 days | 16 to 25 ms (a quarter of the 1,000) | 62 to 100 ms |
 | Writing those of 253 connected users, 16 at a time | 26 to 60 ms | the same |
 
-With the start of the added processes and the question to OpenVPN, about 0.2 to 0.35 s. The Scale run measures the whole, and its limit
-is one second. A slow disk makes the writes longer; only the usage lock waits for them.
+The Scale run measures the whole, with 24 hours and 30 days in the file of every user, and its limit is one second. It took 0.37 to 0.52 s with 253
+users and 0.37 to 0.54 s with 1,000. A slow disk makes the writes longer; only the usage lock waits for them.
 
 ### Who is an active user
 

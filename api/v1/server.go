@@ -570,7 +570,7 @@ type CRLFixed struct {
 	NextUpdate int64 `json:"next_update"`
 }
 
-// UsageServerParams are usage.server's: hourly, for the last Hours hours, at most 24.
+// UsageServerParams are usage.server's: the last Hours hours, 1 to 24, all 24 when it is left out.
 type UsageServerParams struct {
 	Hours int `json:"hours,omitempty"`
 }
@@ -581,13 +581,16 @@ type UsagePoint struct {
 	Bytes uint64 `json:"bytes"`
 }
 
-// ServerUsage is usage.server's result.
+// ServerUsage is usage.server's result: the bytes of all users together in each hour that was asked for, the oldest first and
+// the running one last, 0 where nothing was counted. An hour is one of UTC. Unread is of how many users the usage could not be
+// read: their bytes are missing from Hours.
 type ServerUsage struct {
-	Node  string       `json:"node"`
-	Hours []UsagePoint `json:"hours"`
+	Node   string       `json:"node"`
+	Hours  []UsagePoint `json:"hours"`
+	Unread int          `json:"unread"`
 }
 
-// UsageUserParams are usage.user's: one user, daily for the last Days days, at most 30.
+// UsageUserParams are usage.user's: one user, the last Days days, 1 to 30, all 30 when it is left out.
 type UsageUserParams struct {
 	User string `json:"user"`
 	Days int    `json:"days,omitempty"`
@@ -600,20 +603,22 @@ type ProfileUsage struct {
 	Bytes   uint64 `json:"bytes"`
 }
 
-// UsageDay is one day of a user's usage, split by profile.
+// UsageDay is one day (UTC) of a user's usage, split by profile: those that moved something. One that is revoked or removed
+// since is among them.
 type UsageDay struct {
 	Start    int64          `json:"start"`
 	Profiles []ProfileUsage `json:"profiles"`
 }
 
-// UserUsage is usage.user's result: what counts against the volume in this period, the limit (0 for none), the
-// period's start, and the days.
+// UserUsage is usage.user's result: what counts against the volume in this period, the limit (0 for none), when the period
+// began, left out while nothing was counted, and each day that was asked for, the oldest first and the running one last. The
+// days go on through a reset, so their sum may be more than Used.
 type UserUsage struct {
 	User        string     `json:"user"`
 	Used        uint64     `json:"used"`
 	Volume      uint64     `json:"volume"`
 	Reset       string     `json:"reset"`
-	PeriodStart int64      `json:"period_start"`
+	PeriodStart int64      `json:"period_start,omitempty"`
 	Days        []UsageDay `json:"days"`
 }
 
@@ -659,7 +664,9 @@ const (
 	// AttentionUserExpiring: an active user whose days end within the setting user_ending_days (1 to 30, 3 when not set), or
 	// have ended. The user's ID, their name, the end.
 	AttentionUserExpiring = "user_expiring"
-	// AttentionUserVolume: a user near their volume limit. Not given yet: it comes with the history of the usage (G21).
+	// AttentionUserVolume: an active user who has used the part of their volume that the setting user_volume_percent says (50 to
+	// 99, 90 when not set), or all of it, which Ended says. The user's ID, their name, when the count starts again, which is left
+	// out with the reset never.
 	AttentionUserVolume = "user_volume"
 	// AttentionSettingsPending: a change of settings waits for its confirmation. The plan's ID, no name, the deadline.
 	AttentionSettingsPending = "settings_pending"
@@ -689,7 +696,7 @@ const (
 const AttentionMax = 100
 
 // AttentionItem is one entry of "needs attention": its kind, the object it is about and what a person calls it, and when,
-// in seconds since the epoch. Ended says that what Time is the end of has ended. It never holds a path, the address of a
+// in seconds since the epoch. Ended says that what Time is the end of has ended, or that a volume is used up. It never holds a path, the address of a
 // client or a secret.
 type AttentionItem struct {
 	Kind   string `json:"kind"`

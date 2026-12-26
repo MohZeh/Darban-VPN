@@ -31,8 +31,9 @@ what changes and is good for 10 minutes; apply puts it in place, and without con
 rolled back. certs says which of the four can be chosen now.
 set changes the settings that apply at once, with no plan: download_ssh_host, download_ssh_port, download_ssh_user,
 client_days (0 for the default), link_hours, user_ending_days (1 to 30: from how many days before their end a user
-needs attention), update_check, countries, country_direct, blocked_addresses, dns_server, dns_upstream, dns_tls, dns_force, dns_dnssec, name_lists, names_block and names_allow. A list is its items separated
-by spaces; an empty one is none.
+needs attention), user_volume_percent (50 to 99: from how much of their volume used), update_check, countries,
+country_direct, blocked_addresses, dns_server, dns_upstream, dns_tls, dns_force, dns_dnssec, name_lists, names_block and
+names_allow. A list is its items separated by spaces; an empty one is none.
 Exit status: 0 done, 1 failed, 2 usage, 3 done in part: the record "partial" says what is left.
 EOF2
 }
@@ -1236,6 +1237,13 @@ settings_set_user_ending_days() {
         settings_same user_ending_days "$(user_ending_days)"; return 0
     fi
     act_set_user_ending_days "$value"
+}
+settings_set_user_volume_percent() {
+    local value=${1:-90}
+    if [[ $value =~ ^[0-9]{1,2}$ && $((10#$value)) == "$(user_volume_percent)" ]]; then
+        settings_same user_volume_percent "$(user_volume_percent)"; return 0
+    fi
+    act_set_user_volume_percent "$value"
 }
 settings_set_update_check() {
     case $1 in yes|no) ;; *) warn 'update_check is yes or no.'; return "$ACT_INVALID" ;; esac

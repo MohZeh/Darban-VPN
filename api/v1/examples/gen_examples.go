@@ -58,9 +58,10 @@ var profiles = []v1.Profile{
 
 var user = timed(v1.User{ID: userID, Name: "Sara", Status: v1.UserActive,
 	Version: 7, Created: now - 86400*20, Plan: planID, Volume: 50 * gib, Reset: v1.ResetNever, Duration: 30,
-	Start: v1.StartFirst, Started: now - 86400*19, Program: serviceID, Profiles: profiles})
+	Start: v1.StartFirst, Started: now - 86400*19, Used: ptr(20 * gib), Program: serviceID, Profiles: profiles})
 
-// timed is u with the state of its days and their end, as the core works them out.
+// timed is u with the state of its days and their end, what is left of its volume and when the count starts again, as the core
+// works them out.
 func timed(u v1.User) v1.User {
 	u.Time, u.Ends = "", 0
 	switch {
@@ -72,6 +73,10 @@ func timed(u v1.User) v1.User {
 		if u.Ends <= now {
 			u.Time = v1.TimeEnded
 		}
+	}
+	u.Left = ptr(u.Volume - *u.Used)
+	if u.Reset == v1.Reset30 {
+		u.Resets = u.Started + 30*86400
 	}
 	return u
 }
@@ -151,7 +156,7 @@ var examples = map[string]ex{
 	"shares.end": {v1.SharesEndParams{Share: shareID}, v1.Removed{ID: shareID}},
 
 	"users.renew": {v1.UsersRenewParams{UserRef: v1.UserRef{User: userID, IfVersion: 7}, Plan: planID},
-		userWith(func(u *v1.User) { u.Version, u.Started = 8, now })},
+		userWith(func(u *v1.User) { u.Version, u.Started, u.Used = 8, now, ptr(uint64(0)) })},
 	"users.suspend":     {v1.UserRef{User: userID}, userWith(func(u *v1.User) { u.Version, u.Status = 8, v1.UserSuspended })},
 	"users.resume":      {v1.UserRef{User: userID}, userWith(func(u *v1.User) { u.Version = 9 })},
 	"groups.suspend":    {v1.GroupParams{Users: []string{userID, user2ID}}, groupOK(userID, user2ID)},
@@ -264,7 +269,7 @@ var examples = map[string]ex{
 		v1.UsersPage{Users: []v1.User{user}, Total: 1, Page: 1, Pages: 1}},
 	"users.get": {v1.UserRef{User: userID}, user},
 	"users.create": {v1.UsersCreateParams{Name: "Sara", Plan: planID, Profiles: []v1.NewProfile{{}, {Name: "Phone"}}, Reference: "request-1027"},
-		userWith(func(u *v1.User) { u.Version, u.Started, u.Created, u.Program = 1, 0, now, "" })},
+		userWith(func(u *v1.User) { u.Version, u.Started, u.Created, u.Program, u.Used = 1, 0, now, "", ptr(uint64(0)) })},
 	"users.assign":       {v1.UsersAssignParams{UserRef: v1.UserRef{User: userID, IfVersion: 7}, Program: serviceID}, userWith(func(u *v1.User) { u.Version, u.Program = 8, serviceID })},
 	"users.rename":       {v1.UsersRenameParams{UserRef: v1.UserRef{User: userID, IfVersion: 7}, Name: "Sara M."}, userWith(func(u *v1.User) { u.Version, u.Name = 8, "Sara M." })},
 	"users.set_volume":   {v1.UsersSetVolumeParams{UserRef: v1.UserRef{User: userID}, Volume: 100 * gib}, userWith(func(u *v1.User) { u.Version, u.Volume = 8, 100*gib })},
@@ -295,9 +300,9 @@ var examples = map[string]ex{
 	"plans.remove": {v1.PlanRef{Plan: planID}, v1.Removed{ID: planID}},
 
 	"usage.server": {v1.UsageServerParams{Hours: 2}, v1.ServerUsage{Node: v1.NodeLocal,
-		Hours: []v1.UsagePoint{{Start: now - 7200, Bytes: 3 * gib}, {Start: now - 3600, Bytes: 2 * gib}}}},
-	"usage.user": {v1.UsageUserParams{User: userID, Days: 1}, v1.UserUsage{User: userID, Used: 12 * gib, Volume: 50 * gib,
-		Reset: v1.ResetNever, PeriodStart: now - 86400*19, Days: []v1.UsageDay{{Start: now - 86400, Profiles: []v1.ProfileUsage{
+		Hours: []v1.UsagePoint{{Start: now - 3600, Bytes: 3 * gib}, {Start: now, Bytes: 2 * gib}}}},
+	"usage.user": {v1.UsageUserParams{User: userID, Days: 1}, v1.UserUsage{User: userID, Used: 20 * gib, Volume: 50 * gib,
+		Reset: v1.ResetNever, PeriodStart: now - 86400*19, Days: []v1.UsageDay{{Start: now, Profiles: []v1.ProfileUsage{
 			{Profile: profile1, Node: v1.NodeLocal, Bytes: gib}, {Profile: profile2, Node: v1.NodeLocal, Bytes: gib / 2}}}}}},
 
 	"overview.addresses": {v1.NoParams{}, v1.Addresses{Networks: []v1.NetworkAddresses{{Engine: v1.EngineOpenVPN,
@@ -310,7 +315,8 @@ var examples = map[string]ex{
 		{Kind: v1.AttentionCertEnding, Object: v1.CertificateServer, Time: now + 86400*12},
 		{Kind: v1.AttentionJobFailed, Object: jobID, Name: "backup.now", Time: now - 3600},
 		{Kind: v1.AttentionListStale, Object: "abroad", Time: now - 86400*15},
-		{Kind: v1.AttentionUserExpiring, Object: userID, Name: "Sara", Time: now + 86400*2}}}},
+		{Kind: v1.AttentionUserExpiring, Object: userID, Name: "Sara", Time: now + 86400*2},
+		{Kind: v1.AttentionUserVolume, Object: user2ID, Name: "Omid", Time: now + 86400*11}}}},
 	"overview.health": {v1.NoParams{}, v1.Health{State: v1.HealthWarn,
 		Problems: []v1.HealthProblem{{Code: v1.ProblemCertificates, Level: v1.HealthWarn}},
 		Engines:  []v1.EngineHealth{{Engine: v1.EngineOpenVPN, Running: true}},

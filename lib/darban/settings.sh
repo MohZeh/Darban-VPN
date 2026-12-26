@@ -143,6 +143,23 @@ act_set_user_ending_days() {
     audit "users need attention before their end changed: $USER_ENDING_DAYS days"
     saved "a user needs attention from $(days_label "$USER_ENDING_DAYS") before the end" 'at once'
 }
+scr_set_user_volume_percent() {
+    kv Current "from $(user_volume_percent)% used"
+    info 'From this much of their volume used, a user is on the "needs attention" list of the programs that manage this server. Common values: 80, 90 (the default) or 95.'
+    say
+    prompt_valid 'Percent, 50 to 99 (Enter = cancel): ' valid_user_volume_percent 'Enter a whole number of percent from 50 to 99.' || return 0
+    act_set_user_volume_percent "$REPLY"
+}
+act_set_user_volume_percent() {
+    # act_set_user_volume_percent <percent, 50 to 99>: how much of their volume a user has used when overview.attention begins to
+    # list them. Record: setting user_volume_percent <percent>.
+    valid_user_volume_percent "$1" || { warn 'Enter a whole number of percent from 50 to 99.'; return "$ACT_INVALID"; }
+    USER_VOLUME_PERCENT=$((10#$1))
+    save_setting 'Could not save the setting.' || return
+    record setting user_volume_percent "$USER_VOLUME_PERCENT"
+    audit "users need attention near their volume limit changed: $USER_VOLUME_PERCENT percent"
+    saved "a user needs attention from $USER_VOLUME_PERCENT% of the volume" 'at once'
+}
 scr_set_link_port() {
     kv Current "$(link_port_summary)"
     local free='' candidate

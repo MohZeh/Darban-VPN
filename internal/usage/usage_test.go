@@ -196,6 +196,39 @@ func TestTheHistory(t *testing.T) {
 	}
 }
 
+func TestTheLastHoursAndDays(t *testing.T) {
+	r := New(user, t0)
+	first := t0 - t0%day
+	count(t, r, boot, open(t0, 5), first)
+	s := open(t0, 7)
+	s.Profile = "laptop"
+	count(t, r, boot, s, first+2*hour)
+	count(t, r, boot, open(t0, 8), first+day)
+	for _, c := range []struct {
+		what        string
+		at          int64
+		n           int
+		hours, days []uint64
+	}{
+		{"now", first + day, 2, []uint64{0, 3}, []uint64{5, 3}},
+		{"the running ones only", first + day + 59, 1, []uint64{3}, []uint64{3}},
+		{"later, with nothing since", first + 2*day, 3, []uint64{0, 0, 0}, []uint64{5, 3, 0}},
+		{"long after", first + 90*day, 2, []uint64{0, 0}, []uint64{0, 0}},
+		{"with a clock before the lists", first - 9*day, 2, []uint64{0, 0}, []uint64{0, 0}},
+	} {
+		if got := r.LastHours(c.at, c.n); !slices.Equal(got, c.hours) {
+			t.Errorf("%s: the hours %v, want %v", c.what, got, c.hours)
+		}
+		if got := r.LastDays(&r.Profiles[0], c.at, c.n); !slices.Equal(got, c.days) {
+			t.Errorf("%s: the days %v, want %v", c.what, got, c.days)
+		}
+	}
+	// The hours are of every profile together, and the first one of the lists is left behind after a day.
+	if got := r.LastHours(first+day, Hours); got[1] != 7 || got[0] != 0 || got[Hours-1] != 3 {
+		t.Errorf("all hours: %v", got)
+	}
+}
+
 // largest is a file with the most of everything, and the largest numbers.
 func largest() *Record {
 	r := New(user, 253402300799)

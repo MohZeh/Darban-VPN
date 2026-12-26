@@ -25,7 +25,8 @@ func init() {
 }
 
 // The times before an end at which darban status warns: EXPIRY_WARN_DAYS (lib/darban/paths.sh), counted in whole days as
-// check_expiry does, and act_health's of the CRL. That of a user is the setting user_ending_days.
+// check_expiry does, and act_health's of the CRL. Those of a user are the settings
+// user_ending_days and user_volume_percent.
 const (
 	warnDays    = 30
 	warnCRLDays = 7
@@ -71,7 +72,9 @@ const (
 	rankJob
 	rankList
 	rankUser
-	rankUserEnded // refused already, the latest first
+	rankUserVolume // the fullest first
+	rankUserUsedUp // refused already, as the next
+	rankUserEnded  // the latest first
 )
 
 // add adds an item; of one rank, the lower order comes first.
@@ -132,22 +135,35 @@ func overviewAttention(s *Service, c *Call) (Outcome, error) {
 	cfg, err := settings.Config(h.Settings.Config)
 	a.failed(v1.AttentionListStale, err)
 	a.failed(v1.AttentionUserExpiring, err)
+	a.failed(v1.AttentionUserVolume, err)
 	stale, err := settings.StaleLists(h.Geo, cfg, a.now)
 	a.failed(v1.AttentionListStale, err)
 	for _, l := range stale {
 		a.add(rankList, l.Refreshed, v1.AttentionItem{Kind: v1.AttentionListStale, Object: l.ID, Time: l.Refreshed})
 	}
-	ends, unread, err := h.Users.EndingRead(c.Request, a.now, settings.UserEndingDays(cfg))
-	a.failed(v1.AttentionUserExpiring, err)
-	if unread > 0 {
-		a.failed(v1.AttentionUserExpiring, errors.New("a file of the users cannot be read"))
+	need, err := h.Users.Needing(c.Request, a.now, settings.UserEndingDays(cfg), settings.UserVolumePercent(cfg))
+	if err == nil && need.Unread > 0 {
+		err = errors.New("a file of the users cannot be read")
 	}
-	for _, e := range ends {
+	a.failed(v1.AttentionUserExpiring, err)
+	if err == nil && need.UnreadUsage > 0 {
+		err = errors.New("a file of the usage cannot be read")
+	}
+	a.failed(v1.AttentionUserVolume, err)
+	for _, e := range need.Ending {
 		item := v1.AttentionItem{Kind: v1.AttentionUserExpiring, Object: e.ID, Name: e.Name, Time: e.Ends, Ended: e.Ends <= a.now}
 		if item.Ended {
 			a.add(rankUserEnded, -e.Ends, item)
 		} else {
 			a.add(rankUser, e.Ends, item)
+		}
+	}
+	for _, f := range need.Filling {
+		item := v1.AttentionItem{Kind: v1.AttentionUserVolume, Object: f.ID, Name: f.Name, Time: f.Resets, Ended: f.Part == 1000}
+		if item.Ended {
+			a.add(rankUserUsedUp, 0, item)
+		} else {
+			a.add(rankUserVolume, int64(-f.Part), item)
 		}
 	}
 	return Outcome{Result: a.result()}, nil

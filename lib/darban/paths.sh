@@ -66,7 +66,7 @@ CHANGE_DIR=/var/lib/darban/settings
 # rollback that did not finish.
 CHANGE_KEYS='port udp_port tcp_port protocol routing client_dns vpn_network data_ciphers keepalive verb tcp_mss port_share link_port server_address link_cert restart'
 # The keys darban settings set takes: group 2 of the schema (internal/settings), applied at once without a plan (G17).
-SETTINGS_SET_KEYS='download_ssh_host download_ssh_port download_ssh_user client_days link_hours user_ending_days update_check countries country_direct blocked_addresses dns_server dns_upstream dns_tls dns_force dns_dnssec name_lists names_block names_allow'
+SETTINGS_SET_KEYS='download_ssh_host download_ssh_port download_ssh_user client_days link_hours user_ending_days user_volume_percent update_check countries country_direct blocked_addresses dns_server dns_upstream dns_tls dns_force dns_dnssec name_lists names_block names_allow'
 CHANGE_WAIT=120
 CHANGE_PLAN_LIFE=600
 CHANGE_RETRY=30
@@ -213,6 +213,8 @@ LINK_PORT=''
 LINK_HOURS=''
 # Days before the end of a user from which the overview lists them as needing attention; empty means 3.
 USER_ENDING_DAYS=''
+# Percent of their volume from which the overview lists a user as needing attention; empty means 90.
+USER_VOLUME_PERCENT=''
 # Whether a new profile carries the identity of its share, so a connection with another copy of the same client
 # does not end it. Off until OpenVPN Connect on every platform is shown to import such a profile.
 SHARE_ID_IN_PROFILE=no
@@ -245,7 +247,7 @@ CONFIG_ISSUES=()
 # The settings save_config writes, and each one's value as this process last read or wrote the file. A setting whose
 # value in memory differs from it is one this process changed; every other one is read again from the file under the
 # lock, since another session may have changed it meanwhile (config_reread).
-CONFIG_KEYS='DOWNLOAD_SSH_HOST DOWNLOAD_SSH_PORT DOWNLOAD_SSH_USER CLIENT_CERT_DAYS LINK_PORT LINK_HOURS USER_ENDING_DAYS UPDATE_CHECK BLOCK_COUNTRIES BLOCK_EXTRA COUNTRY_DIRECT DNS_SERVER DNS_UPSTREAM DNS_TLS DNS_FORCE DNS_DNSSEC NAME_LISTS NAMES_BLOCK NAMES_ALLOW TCP_MSS'
+CONFIG_KEYS='DOWNLOAD_SSH_HOST DOWNLOAD_SSH_PORT DOWNLOAD_SSH_USER CLIENT_CERT_DAYS LINK_PORT LINK_HOURS USER_ENDING_DAYS USER_VOLUME_PERCENT UPDATE_CHECK BLOCK_COUNTRIES BLOCK_EXTRA COUNTRY_DIRECT DNS_SERVER DNS_UPSTREAM DNS_TLS DNS_FORCE DNS_DNSSEC NAME_LISTS NAMES_BLOCK NAMES_ALLOW TCP_MSS'
 declare -gA CONFIG_SEEN=()
 CONFIG_READ=0
 # 1 when darban-core could not judge the settings file: its values are not used, nothing is saved over it, and

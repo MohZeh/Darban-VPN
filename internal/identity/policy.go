@@ -315,6 +315,8 @@ var built = map[string]bool{
 	"users.assign": true,
 	// G22: the overview.
 	"overview.addresses": true, "overview.attention": true, "overview.health": true,
+	// G21: the history of the usage.
+	"usage.server": true, "usage.user": true,
 }
 
 var byName = func() map[string]*verb {

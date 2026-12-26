@@ -471,7 +471,7 @@ and take no CA lock. Each reads its sources once, and they share no read, since 
 | Verb | What one request reads | Processes |
 |---|---|---|
 | `overview.addresses` | `server.conf`, one `status 3` of OpenVPN, the index of the profiles and the file of each connected user | none |
-| `overview.attention` | the CA, the server's and the links' certificates, the CRL, the jobs, the settings file, the lists' files of facts, every user | one `darban settings pending` |
+| `overview.attention` | the CA, the server's and the links' certificates, the CRL, the jobs, the settings file, the lists' files of facts, every user, and the usage of those with a volume limit | one `darban settings pending` |
 | `overview.health` | what `darban status` reads | one `darban status --json`, as the verb `status` |
 
 - **An address is `free`, `connected` or `server`.** None is `assigned`: this tool gives no client a fixed address and keeps no
@@ -481,6 +481,9 @@ and take no CA lock. Each reads its sources once, and they share no read, since 
 - **The limit of a user** is the setting `user_ending_days`, 1 to 30 days, 3 when it is not set. `darban expiring` and
   `users.expiring` do not use it: they have their own number. When the settings file cannot be read, 3 is used, and `unread`
   has `user_expiring`, since a longer time the owner set would show more users.
+- **Near the volume limit** is the setting `user_volume_percent`: from what part of the volume an active user is listed, 50 to 99 percent, 90
+  when it is not set. One who has used all of it is `ended`. `time` is when the count starts again, and is left out with the reset `never`. A user
+  whose usage cannot be read, and a settings file that cannot, put `user_volume` in `unread`.
 - **The other limits of attention** are those `darban status` has. 30 days for the CA and the server's certificate; 7 days for the CRL; more than 7 days without a refresh for the list of a country and 14 for one of names. The
   certificate of the links is due when a third of its life is left, as certbot, acme.sh and `cert.get` count it: 30 days are the
   whole life of a short one. So it may be listed for some hours before the timer renews it. One made on this server is never
@@ -488,7 +491,7 @@ and take no CA lock. Each reads its sources once, and they share no read, since 
 - **A job** is listed when the last one of its kind that ended failed, was interrupted or did a part. The kinds before the dot
   count as one: `restore.resume` settles a `restore.run` that failed.
 - **The order:** what has ended and stops every connection, a setting that waits, what ends soon, jobs, lists, then users: the
-  first to end first, and those whose time is up last. So the bound of 100 leaves out users only, and `more` counts them.
+  first to end first, then those near their volume limit, the fullest first, and last those whose volume is used up and those whose time is up. So the bound of 100 leaves out users only, and `more` counts them.
 - **A source that cannot be read** hides no other: `unread` has its kind, and the reason, which may hold a path, is not in the
   answer.
 - **Health** has a code for each group of checks of `darban status` (`problemCodes`), never the text of a check. A test compares

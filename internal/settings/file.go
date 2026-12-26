@@ -96,14 +96,20 @@ func readSmall(path string) (string, error) {
 
 // UserEndingDays is from how many days before their end a user needs attention, by the settings cfg (Config): the default
 // when it is not set, or when cfg is nil because the file could not be read.
-func UserEndingDays(cfg map[string]string) int {
-	k, _ := Find("user_ending_days")
+func UserEndingDays(cfg map[string]string) int { return number(cfg, "user_ending_days") }
+
+// UserVolumePercent is from what part of their volume a user needs attention, in percent, as UserEndingDays.
+func UserVolumePercent(cfg map[string]string) int { return number(cfg, "user_volume_percent") }
+
+// number is the setting name, a number with a default, by cfg.
+func number(cfg map[string]string, name string) int {
+	k, _ := Find(name)
 	value := cfg[k.File]
 	if value == "" || k.Check(value) != nil {
 		value = k.Default
 	}
-	days, _ := strconv.Atoi(value)
-	return days
+	n, _ := strconv.Atoi(value)
+	return n
 }
 
 // Config is the settings file as load_config reads it: each key of the schema its value, a value the schema

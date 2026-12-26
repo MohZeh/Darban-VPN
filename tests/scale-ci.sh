@@ -450,6 +450,66 @@ EOF
     }
     volumes 1000000000000000 | tee "$WORK/volumes.log"
     grep "^users: $CLIENTS " "$WORK/volumes.log" >/dev/null || { tail -n 5 "$WORK/migrate.log"; echo "FAIL: the clients are not $CLIENTS users."; exit 1; }
+    # The history: 24 hours and 30 days for the profile of each of these users, all full, so that the check below reads and writes files
+    # as large as they get. A program asks for it over the socket, as the panel of an owner would.
+    python3 - /var/lib/darban/users /var/lib/darban/usage <<'EOF' >"$WORK/history.log"
+import glob, json, os, sys, time
+now, users, size = int(time.time()), 0, 0
+os.makedirs(sys.argv[2], mode=0o700, exist_ok=True)
+for path in sorted(glob.glob(sys.argv[1] + "/*.json")):
+    if len(os.path.basename(path)) != 37:
+        continue
+    user = json.load(open(path))
+    profiles = [p["id"] for p in user["profiles"] if p["status"] == "active"]
+    if not profiles:
+        continue
+    record = {"format": 1, "user": user["id"], "began": now - 30 * 86400, "limited": True, "hour": now // 3600 - 23, "day": now // 86400 - 29,
+              "profiles": [{"id": p, "node": "local", "used": 30 << 35, "hours": [1 << 30] * 24, "days": [1 << 35] * 30} for p in profiles]}
+    data = json.dumps(record, separators=(",", ":")) + "\n"
+    with open(os.open(os.path.join(sys.argv[2], os.path.basename(path)), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out:
+        out.write(data)
+    users, size, last = users + 1, max(size, len(data)), user["id"]
+print("users:", users, "bytes of the largest file:", size)
+print("user:", last)
+EOF
+    grep "^users: $CLIENTS " "$WORK/history.log" >/dev/null || { cat "$WORK/history.log"; echo "FAIL: the history is not of $CLIENTS users."; exit 1; }
+    darban programs access local >/dev/null
+    "$CORE" programs add --name 'Scale' --kind service --scopes read --reach all | awk -F '\t' '$1 == "key" {print $2}' >"$WORK/program.key"
+    [[ -s $WORK/program.key ]] || { echo 'FAIL: no key for the program that asks for the history.'; exit 1; }
+    cat >"$WORK/ask.py" <<'EOF'
+# ask.py <file of the key> <verb> <params> <file for the answer>: one request of the machine interface.
+import json, socket, sys
+key, verb, params, path = open(sys.argv[1]).read().strip(), sys.argv[2], json.loads(sys.argv[3]), sys.argv[4]
+c = socket.socket(socket.AF_UNIX)
+c.settimeout(60)
+c.connect("/run/darban/api.sock")
+c.sendall(json.dumps({"program": {"key": key}, "verb": verb, "params": params}).encode())
+c.shutdown(socket.SHUT_WR)
+data = b"".join(iter(lambda: c.recv(65536), b""))
+open(path, "wb").write(data)
+if json.loads(data)["status"] != "ok":
+    sys.exit(data.decode())
+EOF
+    history_user=$(awk '$1 == "user:" {print $2}' "$WORK/history.log")
+    ask="python3 -I $WORK/ask.py $WORK/program.key"
+    measure usage-server "usage.server, 24 hours of $CLIENTS users, as a program gets it" 3 "$ask usage.server '{}' $WORK/usage-server.json"
+    measure usage-user 'usage.user, 30 days of one user, as a program gets it' 3 "$ask usage.user '{\"user\":\"$history_user\"}' $WORK/usage-user.json"
+    measure attention "overview.attention with $CLIENTS limited users, as a program gets it" 3 "$ask overview.attention '{}' $WORK/attention.json"
+    # An hour or a day may have begun since the files were made, so the last one may be empty.
+    python3 -I - "$CLIENTS" "$WORK" <<'EOF' || { echo 'FAIL: the history is not what the files hold.'; exit 1; }
+import json, sys
+clients, work = int(sys.argv[1]), sys.argv[2]
+read = lambda name: json.load(open(f"{work}/{name}.json"))["result"]
+server, user, attention = read("usage-server"), read("usage-user"), read("attention")
+full = [h for h in server["hours"] if h["bytes"] == clients << 30]
+assert len(server["hours"]) == 24 and len(full) >= 23 and server["unread"] == 0, server
+full = [d for d in user["days"] if [p["bytes"] for p in d["profiles"]] == [1 << 35]]
+assert len(user["days"]) == 30 and len(full) >= 29 and user["used"] == 30 << 35, user
+assert "user_volume" not in attention["unread"] and not [i for i in attention["items"] if i["kind"] == "user_volume"], attention
+EOF
+    NOTE_BY[commands]+=" The history: $(sed -n 's/^users: [0-9]* //p' "$WORK/history.log"), with 24 hours and 30 days."
+    darban programs access off >/dev/null
+    touch "$WORK/history.made"
     # The kernel's counters of as many addresses, in a table like the tool's own (usage_meter_load) with another name, so that the
     # sweep, which may have the real one loaded, finds nobody there. An empty file is a table that was just loaded.
     nft -f - <<EOF
@@ -475,7 +535,7 @@ EOF
     session=$(date +%s)
     measure sweep "darban sweep with a volume limit on every user, after counting $CONNECTED sessions and the kernel's counters" 3 \
         "bash $WORK/count-and-sweep.sh $SHARED/connections $CONNECTED $session $CORE $WORK/meter.json"
-    counted=$(find /var/lib/darban/usage -name '*.json' | wc -l)
+    counted=$(find /var/lib/darban/usage -name '*.json' -newer "$WORK/history.made" | wc -l)
     [[ $counted == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the usage of $counted users was written, not of $CONNECTED."; exit 1; }
     marked=$(python3 -c 'import json, sys; print(sum(1 for m in json.load(open(sys.argv[1]))["marks"] if m.get("session")))' "$WORK/meter.json")
     [[ $marked == "$CONNECTED" ]] || { cat "$WORK/sweep.1.log"; echo "FAIL: the counters of $marked sessions were kept, not of $CONNECTED."; exit 1; }
@@ -493,7 +553,7 @@ EOF
     watch_gone() {
         # watch_gone <when>: nobody is watched, so the watcher does not run; one that ran ends at its next reading.
         local attempt
-        for attempt in $(seq 1 20); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
+        for attempt in $(seq 1 30); do if ! systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
         if [[ -e /run/darban-watch/users.json ]] || systemctl is-active --quiet darban-watch.service; then echo "FAIL: the watcher of the volumes runs $1."; exit 1; fi
     }
     # Every user has a limit, and nobody is connected.
@@ -532,7 +592,7 @@ EOF
         echo $((ns / 1000))
     }
 
-    # As usual: as many users to watch, and nobody near a limit. A minute has 12 readings.
+    # As usual: as many users to watch, and nobody near a limit. Two minutes have 12 readings.
     watch_table 1000000
     watched=$(watch_file)
     [[ $watched == "$CONNECTED" ]] || { echo "FAIL: ${watched:-no} users are watched, not $CONNECTED."; exit 1; }
@@ -540,7 +600,7 @@ EOF
     sleep 3
     start=$(now_us)
     before=$(watch_cpu)
-    sleep 60
+    sleep 120
     usual=$(( $(watch_cpu) - before ))
     usual_took=$(( $(now_us) - start ))
     systemctl is-active --quiet darban-watch.service || { journalctl -u darban-watch.service -n 20 --no-pager; echo 'FAIL: the watcher does not run.'; exit 1; }
@@ -555,7 +615,7 @@ EOF
     before=$(watch_cpu)
     for run in $(seq 1 12); do
         watch_table 450000000000000
-        for attempt in $(seq 1 120); do if [[ -e /run/darban-watch/check-now ]]; then break; fi; sleep 0.1; done
+        for attempt in $(seq 1 200); do if [[ -e /run/darban-watch/check-now ]]; then break; fi; sleep 0.1; done
         [[ -e /run/darban-watch/check-now ]] || { journalctl -u darban-watch.service -n 20 --no-pager; echo "FAIL: the watcher asked for no check in round $run, with every user near the limit."; exit 1; }
         rm -f /run/darban-watch/check-now
         asked=$((asked + 1))
@@ -576,7 +636,7 @@ EOF
 
     if (( usual * 100 < usual_took )); then goal='met'; else goal='**not met**' WATCH_OVER=1; fi
     note=$(awk -v users="$CONNECTED" -v u="$usual" -v ut="$usual_took" -v w="$worst" -v wt="$worst_took" -v c="$checks" -v memory="$memory" -v goal="$goal" 'BEGIN {
-        printf "The watcher of the volumes with %d limited users connected, with every nft it runs. As usual, nobody near a limit: %.3f%% of one core, %.1f ms for each reading; goal, less than 1%%: %s.", users, u * 100 / ut, u * 5000 / ut, goal
+        printf "The watcher of the volumes with %d limited users connected, with every nft it runs. As usual, nobody near a limit: %.3f%% of one core, %.1f ms for each reading; goal, less than 1%%: %s.", users, u * 100 / ut, u * 10000 / ut, goal
         printf " Worst case, all near their limits and a check after every reading: the watcher %.3f%%, the checks %.1f%% (%d ms each), together %.1f%% of one core.", w * 100 / wt, c * 100 / wt, c / 12000, (w + c) * 100 / wt
         if (memory ~ /^[0-9]+$/) printf " Memory at the most: %.0f MB.", memory / 1e6
     }')

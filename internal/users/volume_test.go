@@ -425,9 +425,23 @@ func TestTheUsageOfAThousandUsers(t *testing.T) {
 	if err != nil || l.Metered != 1000 {
 		t.Fatalf("limits: %+v, %v", l, err)
 	}
-	t.Logf("253 sessions counted in %v, the limits of 1,000 users read in %v", count, limits)
-	if count > 3*time.Second || limits > 3*time.Second {
-		t.Errorf("too slow: 253 sessions counted in %v, the limits of 1,000 users read in %v", count, limits)
+	began = time.Now()
+	hours, unread, err := f.store.ServerHistory(usage.Hours)
+	history := time.Since(began)
+	if err != nil || unread != 0 || hours[usage.Hours-1].Bytes != 253*(10<<30) {
+		t.Fatalf("the hours of the server: %v, unread %d, %v", hours, unread, err)
+	}
+	began = time.Now()
+	need, err := f.store.Needing(root, now, 3, 90)
+	needing := time.Since(began)
+	if err != nil || need.Unread+need.UnreadUsage != 0 {
+		t.Fatalf("who is near a limit: %+v, %v", need, err)
+	}
+	said := fmt.Sprintf("253 sessions counted in %v; of 1,000 users, the limits read in %v, the hours of the server in %v, who is near a limit in %v",
+		count, limits, history, needing)
+	t.Log(said)
+	if max(count, limits, history, needing) > 3*time.Second {
+		t.Error("too slow: " + said)
 	}
 }
 

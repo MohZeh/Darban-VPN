@@ -218,10 +218,25 @@ scope `read` and `--reach all`; a person who signs in through a console may be a
 | Verb | What it gives |
 | --- | --- |
 | `overview.health` | The data for one sentence: `state` (`ok`, `warn` or `bad`), the `problems` as codes, each engine and whether it runs, how many clients are connected, and the free addresses. |
-| `overview.attention` | What needs a person, the most urgent first: a user whose days end soon or have ended (from 3 days before the end, or the number in **Settings › Users ending soon**), a setting that waits for its confirmation, the CRL or a certificate near its end, a job that failed, a list that is no longer refreshed. At most 100; `more` counts the rest, and `unread` names what could not be read. |
+| `overview.attention` | What needs a person, the most urgent first: a user whose days end soon or have ended (from 3 days before the end, or the number in **Settings › Users ending soon**), a user who has used most of their volume or all of it (from 90%, or the number in **Settings › Users near their volume**), a setting that waits for its confirmation, the CRL or a certificate near its end, a job that failed, a list that is no longer refreshed. At most 100; `more` counts the rest, and `unread` names what could not be read. |
 | `overview.addresses` | The addresses of each VPN network: free, or connected with the user and the profile. |
 
 `overview.health` runs every check of `sudo darban status`, so ask it once a minute, not every second. The other two are light.
+
+### How much was used
+
+Two verbs give the history for a chart. They read only, with the scope `read`.
+
+| Verb | Who may ask | What it gives |
+| --- | --- | --- |
+| `usage.server` | A service with `--reach all`, or a person through a console | The bytes of all users together, for each of the last 24 hours. `unread` is how many users are missing from the sums, because their usage could not be read. |
+| `usage.user` | A service for its own users, or a person through a console | What counts against the volume now (`used`), and the bytes of each of the last 30 days, split by profile. |
+
+- Bytes are download and upload together. Every hour or day is in the answer, the oldest first and the running one last, also where nothing was used.
+- Hours and days are those of UTC. `start` is when each begins, in seconds since 1970.
+- The numbers grow at the check every five minutes, and when a device disconnects. So once every five minutes is often enough to ask.
+- The days go on when the volume starts again, so their sum may be more than `used`. A removed profile stays in the days it was used.
+- The history begins at the update to the version that counts.
 
 ### `request_id` and `reference`
 

@@ -19,6 +19,8 @@ link_hours() { printf '%s' "${LINK_HOURS:-24}"; }
 hours_label() { if (( $1 == 1 )); then printf '1 hour'; else printf '%s hours' "$1"; fi; }
 valid_user_ending_days() { config_valid user_ending_days "$1"; }
 user_ending_days() { printf '%s' "${USER_ENDING_DAYS:-3}"; }
+valid_user_volume_percent() { config_valid user_volume_percent "$1"; }
+user_volume_percent() { printf '%s' "${USER_VOLUME_PERCENT:-90}"; }
 days_label() { if (( $1 == 1 )); then printf '1 day'; else printf '%s days' "$1"; fi; }
 valid_existing_name() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$ && $1 != server ]]; }
 
