@@ -359,7 +359,6 @@ func TestFetchKeepsTheLastListWhenItFails(t *testing.T) {
 	defer truncated.Close()
 	unreachable := httptest.NewServer(http.NotFoundHandler())
 	gone := unreachable.URL + "/"
-	unreachable.Close()
 
 	cases := []struct {
 		name   string
@@ -377,6 +376,8 @@ func TestFetchKeepsTheLastListWhenItFails(t *testing.T) {
 		{"the list shrank to less than half", serve(t, map[string]string{"text/ir.txt": "37.1.0.0/24\n"}), "the new list has 1 ranges, less than half of the 4 of the last one"},
 		{"a list of a CDN is a web page", serve(t, map[string]string{"text/ir.txt": last, "text/parspack.txt": "<html>\n"}), "text/parspack.txt: 1 of its 1 lines are not address ranges"},
 	}
+	// Only now, with every other server started: its port could be given to one of them.
+	unreachable.Close()
 	for _, c := range cases {
 		dir := t.TempDir()
 		o := fetchOptions(dir, c.source, "ir")
