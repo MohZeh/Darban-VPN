@@ -673,11 +673,17 @@ vol_cut() {
     # The counters are loaded right after the file is written.
     if [[ $1 == no-dco ]]; then for _ in $(seq 1 10); do if [[ -e /run/darban-watch/counters ]]; then break; fi; sleep 0.5; done; fi
     if [[ $1 == no-dco && ! -e /run/darban-watch/counters ]]; then echo 'FAIL: without DCO the counters are not loaded for the watcher.'; exit 1; fi
-    for _ in $(seq 1 10); do if systemctl is-active --quiet darban-watch.service; then break; fi; sleep 0.5; done
-    vol_pid=$(systemctl show -p MainPID --value darban-watch.service)
-    [[ $vol_pid =~ ^[1-9][0-9]*$ ]] || { echo 'FAIL: the watcher does not run.'; systemctl status darban-watch.path darban-watch.service --no-pager || true; exit 1; }
+    # The unit is active a moment before systemd has given the process its limits and started the program: only the program counts.
+    for _ in $(seq 1 20); do
+        vol_pid=$(systemctl show -p MainPID --value darban-watch.service)
+        if [[ $vol_pid =~ ^[1-9][0-9]*$ && $(readlink "/proc/$vol_pid/exe") == "$CORE" ]]; then break; fi
+        vol_pid=''
+        sleep 0.5
+    done
+    [[ -n $vol_pid ]] || { echo 'FAIL: the watcher does not run.'; systemctl status darban-watch.path darban-watch.service --no-pager || true; exit 1; }
     # What the watcher does not need is not there for it, and it has the one capability.
-    [[ $(awk '$1 == "CapBnd:" {print $2}' "/proc/$vol_pid/status") == 0000000000001000 ]] || { echo 'FAIL: the watcher has more than CAP_NET_ADMIN.'; exit 1; }
+    vol_caps=$(awk '$1 == "CapBnd:" {print $2}' "/proc/$vol_pid/status")
+    [[ $vol_caps == 0000000000001000 ]] || { echo "FAIL: the watcher has not CAP_NET_ADMIN alone: $vol_caps."; exit 1; }
     for path in /etc/openvpn /etc/darban /var/lib/darban /run/darban-events /run/openvpn-server /etc/ssh /var/log; do
         [[ -d $path && -n $(ls -A "$path") ]] || continue
         [[ -z $(nsenter -t "$vol_pid" -m -- ls -A "$path" 2>/dev/null) ]] || { echo "FAIL: the watcher sees what is in $path."; exit 1; }

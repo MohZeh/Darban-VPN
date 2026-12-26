@@ -273,8 +273,9 @@ that belongs to somebody else by now costs one check too many, and never a conne
 - **Without DCO** the counters are loaded only while a user with a limit is connected, and only the watcher reads them: OpenVPN's event has every byte
   there. The check removes them when nobody is left to watch. The Acceptance run does it with `disable-dco`, over UDP.
 - **The time.** Up to 5 seconds until the reading, then the check and the end of the session, so about 8 seconds at the most. The Acceptance run
-  measures it from the limit to the last byte. On Ubuntu 24.04 and 26.04 it was 3.9 to 4.0 seconds over UDP, 2.9 to 3.1 over TCP and 4.0 to
-  4.5 over UDP without DCO: 36 to 57 MB at 100 Mbit/s. The client moved 0.45 to 2 Gbit/s there, and passed the limit by 230 to 990 MB.
+  measures it from the limit to the last byte. In the first runs, on Ubuntu 24.04 and 26.04, it was 3.9 to 4.0 seconds over UDP, 2.8 to 3.1 over
+  TCP and 4.0 to 4.7 over UDP without DCO: 35 to 59 MB at 100 Mbit/s. The client moved 0.27 to 2 Gbit/s there, and passed the limit by 160
+  to 990 MB.
 - **The cost.** With 253 limited users connected and nobody near a limit, the watcher and every `nft` it runs together take less than 1% of one
   processor core; the Scale run fails otherwise. It measured 0.11% to 0.17%, 6 to 8 ms for each reading.
   The worst case has no limit: with all of them near their limits and a check after every reading, the watcher takes as much, and the checks 24% to
