@@ -360,10 +360,10 @@ func checkClients(w *records.Writer, dir string) error {
 }
 
 // eventOf reads one line of the queue after "darban-event 1": kind, cn, boot, cs, us, address, serial, received,
-// sent, seconds, start and, when there is one, the share. Only what the ledger keeps is taken.
+// sent, seconds, start and, when there are any, the share and the address in the tunnel. Only what the ledger keeps is taken.
 func eventOf(line string) (Event, bool) {
 	f := strings.Fields(line)
-	if len(f) != 11 && len(f) != 12 {
+	if len(f) < 11 || len(f) > 13 {
 		return Event{}, false
 	}
 	none := func(v string) string {

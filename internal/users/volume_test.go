@@ -3,6 +3,7 @@ package users
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ func newMetered(t *testing.T) *metered {
 
 func (m *metered) count(t *testing.T, seen ...Traffic) []Counted {
 	t.Helper()
-	out, err := m.store.Count(boot, seen)
+	out, err := m.store.Count(boot, seen, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,12 +209,12 @@ func TestASessionThatNeverEnded(t *testing.T) {
 	m.at(m.start + 60)
 	m.count(t, m.now(m.one, 300))
 	m.at(m.start + 600)
-	if _, err := m.store.Count(boot2, []Traffic{{Profile: m.one, Start: m.start + 500, Bytes: 50, Open: true}}); err != nil {
+	if _, err := m.store.Count(boot2, []Traffic{{Profile: m.one, Start: m.start + 500, Bytes: 50, Open: true}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m.used(t, "after a sudden stop of the server", 350)
 	// An event that comes after the next session began.
-	if _, err := m.store.Count(boot2, []Traffic{{Profile: m.one, Start: m.start + 590, Bytes: 7, Open: true}, {Profile: m.one, Start: m.start + 500, Bytes: 60}}); err != nil {
+	if _, err := m.store.Count(boot2, []Traffic{{Profile: m.one, Start: m.start + 590, Bytes: 7, Open: true}, {Profile: m.one, Start: m.start + 500, Bytes: 60}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	m.used(t, "with a late event", 367)
@@ -412,7 +413,7 @@ func TestTheUsageOfAThousandUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	out, err := f.store.Count(boot, seen)
+	out, err := f.store.Count(boot, seen, nil)
 	count := time.Since(began)
 	if err != nil || slices.ContainsFunc(out, func(c Counted) bool { return c != Counted{} }) {
 		t.Fatalf("count: %v", err)
@@ -441,4 +442,57 @@ func TestAViewerChangesNoVolume(t *testing.T) {
 	if u := m.read(t); u.Volume != 1000 || u.Reset != ResetNever {
 		t.Errorf("changed all the same: %+v", u)
 	}
+}
+
+// tableOf is the line of the counters: what 10.8.0.2 moved, as nft prints it.
+func tableOf(how string, bytes uint64) string {
+	return fmt.Sprintf(`meter %s {"nftables": [{"table": {"family": "ip", "name": "darban_volume", "handle": 3}}, `+
+		`{"set": {"name": "up", "elem": [{"elem": {"val": "10.8.0.2", "counter": {"packets": 1, "bytes": %d}}}]}}, {"set": {"name": "down"}}]}`+"\n", how, bytes)
+}
+
+func TestTheEndOfASessionHasWhatTheKernelCounted(t *testing.T) {
+	m := newMetered(t)
+	if _, err := m.store.SetVolume(root, m.user, 1000000); err != nil {
+		t.Fatal(err)
+	}
+	now := m.store.now()
+	m.start = now - 60
+	m.change(t, func(u *User) {
+		for i := range u.Profiles {
+			u.Profiles[i].Created = now - day
+		}
+	})
+	writeFile(t, m.store.UsageDir()+"/began", fmt.Sprint(now-day))
+	file := filepath.Join(t.TempDir(), "meter.json")
+	run := func(what, later, stdin string) {
+		t.Helper()
+		m.stdin = stdin
+		if rc, out, errText := call(m.fixture, "count", "--meter", file); rc != 0 || !strings.HasPrefix(out, later) || (later == "") != (out == "") {
+			t.Errorf("%s: %d %q %q", what, rc, out, errText)
+		}
+	}
+	// Without the file, nobody knows since when the table counts.
+	run("no file", "", tableOf("all", 500)+fmt.Sprintf("ended %s %d 100 0 10.8.0.2\n", m.two, m.start))
+	m.used(t, "a table that is not known", 100)
+
+	writeFile(t, file, "")
+	run("a check", "", fmt.Sprintf("open %s %d 1000 0 10.8.0.2\n", m.one, m.start)+tableOf("all", 1000))
+	m.used(t, "an open session", 1100)
+	run("a table that cannot be read", "", fmt.Sprintf("open %s %d 1000 0 10.8.0.2\nmeter all {\n", m.one, m.start))
+	m.used(t, "the sessions are counted all the same", 1100)
+
+	// The user's file cannot be written when the session ends: the event waits, and the rest of the session is not lost, nor is it
+	// charged to whoever has the address next.
+	path := usage.Path(m.store.UsageDir(), m.user)
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "{")
+	gone := fmt.Sprintf("ended %s %d 1000 0 10.8.0.2\n", m.one, m.start)
+	run("a file that cannot be read", "later\t1\t", gone+tableOf("all", 5000))
+	run("still", "later\t1\t", gone+tableOf("all", 6000))
+	writeFile(t, path, string(good))
+	run("the event again", "", gone+tableOf("all", 9000))
+	m.used(t, "the rest of the session, once", 100+5000)
 }

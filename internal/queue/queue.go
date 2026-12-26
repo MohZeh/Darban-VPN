@@ -33,8 +33,8 @@ const maxLine = 512
 
 // lineForm is an entry as bin/darban-ovpn-event writes it. Its fields: the kind, the client, the boot, the hundredths of a
 // second since boot, the microseconds of the clock, the address, the serial, the bytes received and sent, the seconds, the
-// start, and the share when the profile names one.
-var lineForm = regexp.MustCompile(`^darban-event 1 (connect|disconnect) ([A-Za-z0-9][A-Za-z0-9._@+-]{0,127}) ([0-9a-f-]{36}) ([0-9]{1,12}) ([0-9]{16}) ([0-9A-Fa-f.:]{2,45}|-) ([0-9A-Fa-f:]{1,64}|-) ([0-9]{1,20}|-) ([0-9]{1,20}|-) ([0-9]{1,10}|-) ([0-9]{1,12}|-)( [0-9a-f]{16})?$`)
+// start, the share when the profile names one, and at an end the address in the tunnel, after an @.
+var lineForm = regexp.MustCompile(`^darban-event 1 (connect|disconnect) ([A-Za-z0-9][A-Za-z0-9._@+-]{0,127}) ([0-9a-f-]{36}) ([0-9]{1,12}) ([0-9]{16}) ([0-9A-Fa-f.:]{2,45}|-) ([0-9A-Fa-f:]{1,64}|-) ([0-9]{1,20}|-) ([0-9]{1,20}|-) ([0-9]{1,10}|-) ([0-9]{1,12}|-)( [0-9a-f]{16})?( @[0-9]{1,3}(?:\.[0-9]{1,3}){3})?$`)
 
 // nameForm is the name of an entry in work/, which only root gives.
 var nameForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -50,7 +50,7 @@ type Queue struct {
 type Entry struct {
 	Name   string
 	Again  bool     // it could not be applied before, and waited
-	Fields []string // the twelve of lineForm; the last is - without a share
+	Fields []string // the thirteen of lineForm; the last two are - without a share, and without an address in the tunnel
 
 	at uint64
 }
@@ -203,8 +203,10 @@ func read(path string, uid uint32) (fields []string, why string, err error) {
 		return nil, "not an event line", nil
 	}
 	fields = m[1:]
-	if fields[11] = strings.TrimPrefix(fields[11], " "); fields[11] == "" {
-		fields[11] = "-"
+	for i, mark := range map[int]string{11: " ", 12: " @"} {
+		if fields[i] = strings.TrimPrefix(fields[i], mark); fields[i] == "" {
+			fields[i] = "-"
+		}
 	}
 	return fields, "", nil
 }

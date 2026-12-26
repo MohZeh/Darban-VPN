@@ -67,6 +67,8 @@ else
         rm -f -- "$UNITS/$unit"
     done
 fi
+# The counters of what each client moved, in a table of their own. The rules that give clients internet stay.
+nft delete table ip darban_volume >/dev/null 2>&1 || true
 # The ways in of programs: the socket, the SSH account with its processes and home, the group, and their units. A request
 # under way is ended too, since its program goes. A group or an account of that name this tool did not make stays.
 systemctl stop 'darban-api@*.service' >/dev/null 2>&1 || true

@@ -41,6 +41,11 @@ USERS_DIR=/var/lib/darban/users
 # What the users have used, a file for each user, beside the users: only darban-core users and backup read and write them
 # (internal/usage). They are in each backup, as usage/.
 USAGE_DIR=${USERS_DIR%/*}/usage
+# What the kernel's counters said at the last look, in the tmpfs of the events: root's, and gone with a reboot as they are. Only
+# darban-core users count writes it.
+USAGE_METER=$EVENT_DIR/meter.json
+# The device of the VPN, as the kernel shows it.
+VPN_DEVICE=/sys/class/net/tun0
 # The users whose time was up at the last look, "<ID> <when it ended>" each, and those whose volume was used up, "<ID> volume
 # <the volume>", so the audit log says it once for each end.
 USERS_ENDED=${USERS_DIR%/*}/users-ended

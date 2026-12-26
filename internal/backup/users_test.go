@@ -169,7 +169,7 @@ func TestTheUsageRoundTrip(t *testing.T) {
 	}
 	count := func(bytes uint64) {
 		t.Helper()
-		out, err := live.Count("11111111-2222-3333-4444-555555555555", []users.Traffic{{Profile: "alice", Start: time.Now().Unix() + 1, Bytes: bytes, Open: true}})
+		out, err := live.Count("11111111-2222-3333-4444-555555555555", []users.Traffic{{Profile: "alice", Start: time.Now().Unix() + 1, Bytes: bytes, Open: true}}, nil)
 		if err != nil || out[0] != (users.Counted{}) {
 			t.Fatalf("count: %+v, %v", out, err)
 		}

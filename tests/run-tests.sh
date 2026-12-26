@@ -8906,6 +8906,78 @@ test_what_the_sessions_move_is_counted() {
     rc_is 'without its answer nothing is lost' '650 open' "$(used_of)"
     has 'and status says so' '1 user(s) have a volume limit, and what an open connection moves is counted only when it ends' "$(mgr status)"
 }
+test_the_rest_of_a_session_is_what_the_kernel_counted() {
+    # G21: with DCO the event of a disconnect says what OpenVPN last heard of the kernel, so the rest comes from the kernel's own
+    # counters. The nft here keeps the rules it was given, and says the bytes of 10.8.0.2 from a file.
+    local id user start=0
+    cat > "$E/bin/nft" <<'STUB'
+#!/usr/bin/env bash
+echo "nft $*" >> "$STUB_LOG"
+case $* in
+    '-f -')
+        cat > "$E/nft-rules"
+        echo $(( $(cat "$E/nft-handle" 2>/dev/null || echo 6) + 1 )) > "$E/nft-handle"
+        echo 0 > "$E/nft-bytes" ;;
+    '-j list table ip darban_volume')
+        [[ -e $E/nft-rules ]] || exit 1
+        printf '{"nftables": [{"metainfo": {"version": "1.0.9"}}, {"table": {"family": "ip", "name": "darban_volume", "handle": %s}}, ' "$(cat "$E/nft-handle")"
+        printf '{"set": {"family": "ip", "name": "up", "elem": [{"elem": {"val": "10.8.0.2", "counter": {"packets": 9, "bytes": %s}}}]}}, ' "$(cat "$E/nft-bytes")"
+        printf '{"set": {"family": "ip", "name": "down"}}]}\n' ;;
+    'list table ip darban_volume') [[ -e $E/nft-rules ]] ;;
+    *) exit 1 ;;
+esac
+STUB
+    chmod +x "$E/bin/nft"
+    time_here Kian --volume 100000
+    mgmt_stub
+    start=$(date -u +%s)
+    sessions_moved
+
+    # Where OpenVPN moves the bytes itself, its event has them all, and nothing is loaded.
+    mkdir -p "$E/net/tun0"
+    : > "$E/net/tun0/tun_flags"
+    event connect "$id"
+    mgr events >/dev/null 2>&1
+    mgr sweep >/dev/null 2>&1
+    ok_if 'without DCO no counters are loaded' test ! -e "$E/nft-rules"
+    rm -f "$E/net/tun0/tun_flags"
+
+    event connect "$id"
+    mgr events >/dev/null 2>&1
+    ok_if 'the first connection loads the counters' test -s "$E/nft-rules" -a -e "$E/events/meter.json"
+    has 'only for the device of the VPN' 'iifname "tun0" update @up { ip saddr }' "$(cat "$E/nft-rules")"
+    echo 1000 > "$E/nft-bytes"
+    sessions_moved "$id" "$start" 500 550
+    mgr sweep >/dev/null 2>&1
+    rc_is 'an open session is what OpenVPN says' '1050 open' "$(used_of)"
+    ok_if 'in the file of the user' test -s "$E/varlib/usage/$user.json"
+    echo 5000 > "$E/nft-bytes"
+    sessions_moved
+    event disconnect "$id" bytes_received=500 bytes_sent=550 time_duration=5 time_unix="$start" ifconfig_pool_remote_ip=10.8.0.2
+    mgr events >/dev/null 2>&1
+    rc_is 'its end has the rest, though the event does not say it' '5050 open' "$(used_of)"
+    mgr sweep >/dev/null 2>&1
+    rc_is 'and once' '5050 open' "$(used_of)"
+    ok_if 'the queue is empty' test -z "$(queue_left)"
+
+    # The event of the next session is lost: the check sees that it is over.
+    echo 6000 > "$E/nft-bytes"
+    sessions_moved "$id" "$(( start + 1 ))" 0 1000
+    mgr sweep >/dev/null 2>&1
+    echo 8000 > "$E/nft-bytes"
+    sessions_moved
+    mgr sweep >/dev/null 2>&1
+    rc_is 'a lost event loses nothing' '8050 open' "$(used_of)"
+    [[ $(grep -c '^nft -f -$' "$STUB_LOG") == 1 ]]; rc_is 'the counters were loaded once' 0 "$?"
+
+    # Somebody deleted the table: status says so, and the next check loads it.
+    rm -f "$E/nft-rules"
+    has 'status names counters that are gone' "the kernel's counters of this tool are not loaded" "$(mgr status)"
+    mgr sweep >/dev/null 2>&1
+    ok_if 'the check loads them again' test -s "$E/nft-rules"
+    lacks 'and status is content' "the kernel's counters of this tool are not loaded" "$(mgr status)"
+    rc_is 'the usage stays' '8050 open' "$(used_of)"
+}
 test_a_user_whose_volume_is_used_up_is_refused() {
     # G21: once the profiles of a user have moved the volume together, the five-minute check refuses them all, ends their sessions and
     # links, and revokes nothing; a user with more volume connects again.

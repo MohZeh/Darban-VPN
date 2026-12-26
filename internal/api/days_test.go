@@ -132,7 +132,7 @@ func TestAUserSaysWhatTheyUsed(t *testing.T) {
 	moved := func(bytes uint64) {
 		t.Helper()
 		// The first count of a server says when it began.
-		out, err := srv.Host.Users.Count("11111111-2222-3333-4444-555555555555", []users.Traffic{{Profile: saraProfile, Start: now, Bytes: bytes, Open: true}})
+		out, err := srv.Host.Users.Count("11111111-2222-3333-4444-555555555555", []users.Traffic{{Profile: saraProfile, Start: now, Bytes: bytes, Open: true}}, nil)
 		if err != nil || out[0] != (users.Counted{}) {
 			t.Fatalf("%+v, %v", out, err)
 		}

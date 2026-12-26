@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/ledger"
 	"github.com/MohZeh/Darban-VPN/internal/programs"
 	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/internal/usage"
 )
 
 // Usage is the part of darban-core's usage about users.
@@ -104,12 +106,16 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            "used_up USER VOLUME" and "full CN USER" are the same as ended and over, for each user whose volume is used up,
            "metered N" is how many have a volume limit, and "unread USER" is one of them whose usage cannot be read: what FILE
            refuses of theirs stays denied
-  count
-           reads what the sessions moved on standard input, a line "open|ended CN START RECEIVED SENT" each: a connection that
-           OpenVPN lists now, or one that its event says ended, with its start in seconds since 1970 and its bytes. Adds to the
+  count [--meter FILE]
+           reads what the sessions moved on standard input, a line "open|ended CN START RECEIVED SENT [ADDRESS]" each: a
+           connection that OpenVPN lists now, or one that its event says ended, with its start in seconds since 1970, its bytes,
+           and its address in the tunnel or "-". Adds to the
            usage of the users what is above the numbers it knows of each session. A line of an end with "-" has nothing to
            count. Prints "later N WHY" for a line, counted from 1, that could not be counted now, and "odd N WHY" for the end of
-           a session that cannot be true, which is never counted
+           a session that cannot be true, which is never counted.
+           One more line, "meter all|some JSON", is what "nft -j list table ip darban_volume" printed: with FILE, which only
+           this command writes, an end then gets what OpenVPN did not say of it. "all" is that every open connection is among
+           the lines
   connected --uptime CS
            reads the connections OpenVPN accepted on standard input, a line "CN CS US" each: the hundredths of a second
            since boot, and the wall clock in microseconds; or "CN" alone for a profile that is connected now. CS is the
@@ -195,7 +201,7 @@ var commands = map[string][2][]string{
 	"resume":         {{"id"}, nil},
 	"denied":         {nil, {"list", "pki"}},
 	"connected":      {{"uptime"}, nil},
-	"count":          {nil, nil},
+	"count":          {nil, {"meter"}},
 	"plan-list":      {nil, nil},
 	"plan-get":       {{"plan"}, nil},
 	"plan-create":    {{"name", "kind"}, {"bytes", "days", "reset", "start", "profiles"}},
@@ -625,11 +631,16 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if readErr != nil {
 			return readErr
 		}
-		seen, lines, readErr := readTraffic(stdin)
+		seen, lines, reading, readErr := readTraffic(stdin)
 		if readErr != nil {
 			return readErr
 		}
-		counted, countErr := store.Count(strings.TrimSpace(string(boot)), seen)
+		if o("meter") == "" {
+			reading = nil
+		} else if reading != nil {
+			reading.Path = o("meter")
+		}
+		counted, countErr := store.Count(strings.TrimSpace(string(boot)), seen, reading)
 		if countErr != nil {
 			return countErr
 		}
@@ -698,7 +709,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 }
 
 // maxSeen is the most bytes of connections one call reads: far more than the queue of the events holds.
-const maxSeen = 1 << 20
+const maxSeen = 4 << 20
 
 // readSeen reads the lines of connected, strictly.
 func readSeen(r io.Reader) ([]Seen, error) {
@@ -733,22 +744,37 @@ func readSeen(r io.Reader) ([]Seen, error) {
 }
 
 // readTraffic reads the lines of count, strictly, and gives with each its number. The end of a session without a start or
-// without bytes says nothing that could be counted, and neither does a number that is too large to be one.
-func readTraffic(r io.Reader) (seen []Traffic, lines []int, err error) {
+// without bytes says nothing that could be counted, and neither does a number that is too large to be one. The reading is nil
+// without a line of the meter, or with one that cannot be read: the sessions are counted all the same.
+func readTraffic(r io.Reader) (seen []Traffic, lines []int, reading *usage.Reading, err error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxSeen+1))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(data) > maxSeen {
-		return nil, nil, errors.New("too many sessions at once")
+		return nil, nil, nil, errors.New("too many sessions at once")
 	}
 	for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
+		if rest, ok := strings.CutPrefix(line, "meter "); ok {
+			how, table, _ := strings.Cut(rest, " ")
+			if how != "all" && how != "some" || reading != nil {
+				return nil, nil, nil, fmt.Errorf("%w: not what the counters say", identity.ErrInvalid)
+			}
+			if got, err := usage.ParseReading([]byte(table)); err == nil {
+				got.All = how == "all"
+				reading = &got
+			}
+			continue
+		}
 		f := strings.Split(line, " ")
-		if len(f) != 5 || f[0] != "open" && f[0] != "ended" || !ledger.ValidID(f[1]) {
-			return nil, nil, fmt.Errorf("%w: not what a session moved", identity.ErrInvalid)
+		if len(f) == 5 {
+			f = append(f, "-")
+		}
+		if len(f) != 6 || f[0] != "open" && f[0] != "ended" || !ledger.ValidID(f[1]) {
+			return nil, nil, nil, fmt.Errorf("%w: not what a session moved", identity.ErrInvalid)
 		}
 		start, startErr := strconv.ParseInt(f[2], 10, 64)
 		received, receivedErr := strconv.ParseUint(f[3], 10, 62)
@@ -756,10 +782,14 @@ func readTraffic(r io.Reader) (seen []Traffic, lines []int, err error) {
 		if startErr != nil || receivedErr != nil || sentErr != nil || start < 1 {
 			continue
 		}
-		seen = append(seen, Traffic{Profile: f[1], Start: start, Bytes: received + sent, Open: f[0] == "open"})
+		t := Traffic{Profile: f[1], Start: start, Bytes: received + sent, Open: f[0] == "open"}
+		if a, err := netip.ParseAddr(f[5]); err == nil && a.Is4() {
+			t.Address = a.String()
+		}
+		seen = append(seen, t)
 		lines = append(lines, i+1)
 	}
-	return seen, lines, nil
+	return seen, lines, reading, nil
 }
 
 // newProfile is the profile of a certificate the engine has issued already: the CA comes from the client's record,

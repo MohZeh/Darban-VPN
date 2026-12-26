@@ -847,17 +847,58 @@ usage_ask() {
     # line each; nothing when it cannot be asked. Asked before any lock is taken, since OpenVPN may be slow to answer.
     if engine_sessions_available; then MGMT_TIMEOUT=3 engine_sessions 2>/dev/null | usage_open || true; fi
 }
-usage_open() { awk -F '\t' '$4 ~ /^[0-9]+$/ {print "open", $1, $4, $5, $6}'; }
+usage_open() { awk -F '\t' '$4 ~ /^[0-9]+$/ {print "open", $1, $4, $5, $6, ($8 == "" ? "-" : $8)}'; }
+usage_meter_load() {
+    # The counters of the kernel for what each address in the tunnel sent and got, in a table of their own: loading nat.nft
+    # deletes the other one. All begin at 0, and an empty file says so to darban-core. They refuse nothing, and count nothing
+    # but the VPN.
+    local dev=${VPN_DEVICE##*/}
+    [[ -e $EVENT_DIR/.mounted ]] || return 1
+    nft -f - >/dev/null 2>&1 <<EOF || return 1
+    table ip darban_volume
+    delete table ip darban_volume
+    table ip darban_volume {
+        set up { type ipv4_addr; size 1024; flags dynamic; counter; }
+        set down { type ipv4_addr; size 1024; flags dynamic; counter; }
+        chain sent { type filter hook prerouting priority filter; policy accept; iifname "$dev" update @up { ip saddr }; }
+        chain got { type filter hook postrouting priority filter; policy accept; oifname "$dev" update @down { ip daddr }; }
+    }
+EOF
+    if [[ ! -e $USAGE_METER ]]; then : >"$USAGE_METER"; fi
+}
+usage_meter_on() {
+    # The counters are loaded, or are now. Only where the kernel moves the bytes: elsewhere OpenVPN's event has them all. A
+    # connection asks this first, so they count from the first one after a start.
+    [[ -e $USAGE_METER ]] || { engine_kernel_moves && usage_meter_load; }
+}
+usage_meter() {
+    # usage_meter <all|some>: what the counters say now, a line for usage_count; nothing without them. all: every open session is
+    # among the lines that go with it. A table somebody deleted is loaded again: what it held is lost.
+    local out
+    usage_meter_on || return 0
+    if out=$(nft -j list table ip darban_volume 2>/dev/null) && [[ -n $out ]]; then printf 'meter %s %s\n' "$1" "${out//$'\n'/ }"
+    elif engine_kernel_moves; then usage_meter_load || true; fi
+}
+usage_rest() {
+    # What usage_count needs besides the ends of sessions to find what OpenVPN did not say of them: who is there now, then the
+    # counters. A server that cannot say who is connected has counted nobody before the end, so nobody is as good as an answer.
+    local rows how=some
+    usage_meter_on || return 0
+    if ! engine_sessions_available; then how=all
+    elif rows=$(MGMT_TIMEOUT=3 engine_sessions 2>/dev/null); then how=all; usage_open <<<"$rows"; fi
+    usage_meter "$how"
+}
 usage_count() {
-    # usage_count <lines of usage_ask, or "ended <profile> <start> <received> <sent>" for the end of a session>: adds to the usage of
-    # the users what is above what was counted of each session (darban-core users count), so a line twice counts once.
+    # usage_count <lines of usage_ask, or "ended <profile> <start> <received> <sent> <address in the tunnel>" for the end of a
+    # session, and what usage_rest or usage_meter said>: adds to the usage of the users what is above what was counted of each
+    # session (darban-core users count), so a line twice counts once.
     # USAGE_LATER[N] is why line N could not be counted now; line 0 stands for all of them. The end of a session that cannot be
     # true is never counted, and the audit log says how many there were.
     local out kind n why odd=0 last=''
     USAGE_LATER=()
     [[ -n $1 && -d $USERS_DIR ]] || return 0
     # DARBAN_TEST_FAIL=usage_count makes it fail once, as a full disk would.
-    if darban_failpoint usage_count || ! out=$(users_core count 2>/dev/null <<<"$1"); then USAGE_LATER[0]='the usage could not be written'; return 1; fi
+    if darban_failpoint usage_count || ! out=$(users_core count --meter "$USAGE_METER" 2>/dev/null <<<"$1"); then USAGE_LATER[0]='the usage could not be written'; return 1; fi
     while IFS=$'\t' read -r kind n why; do
         case $kind in
             later) USAGE_LATER[n]=$why ;;
@@ -1479,5 +1520,5 @@ act_sessions() {
     [[ -n $rows ]] || return 0
     while IFS=$'\t' read -r name address since epoch received sent transport; do
         record session "$name" "$address" "$since" "$epoch" "$received" "$sent" "$transport"
-    done <<<"$rows"
+    done < <(cut -f 1-7 <<<"$rows")
 }

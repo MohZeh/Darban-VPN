@@ -229,14 +229,8 @@ func each(n int, fn func(int)) {
 	}
 }
 
-// Traffic is what is said of one session of a profile: how many bytes it moved, both ways together. Open is one that OpenVPN
-// lists as connected now; the others are ends, as the event of the disconnect says them.
-type Traffic struct {
-	Profile string
-	Start   int64
-	Bytes   uint64
-	Open    bool
-}
+// Traffic is what is said of one session of a profile (usage.Traffic).
+type Traffic = usage.Traffic
 
 // Counted is what became of a Traffic. Later is why it could not be counted now, so an event must wait. Odd is why it was
 // not counted, and never will be.
@@ -263,9 +257,10 @@ func odd(p *Profile, t Traffic, known bool, now int64) string {
 // Count adds what is said of the sessions to the usage of the users who hold the profiles, and gives what became of each, in
 // order. boot is the ID of this boot. Everything of one user is one write; a user whose file cannot be read or written holds
 // nobody else up. A profile that no user holds is not counted. An error is that nothing was counted. It checks nothing of who
-// asks.
-func (s *Store) Count(boot string, seen []Traffic) ([]Counted, error) {
-	out := make([]Counted, len(seen))
+// asks. With a reading of the kernel's counters, the ends get the bytes OpenVPN did not hear of (usage.Meter).
+func (s *Store) Count(boot string, seen []Traffic, now *usage.Reading) ([]Counted, error) {
+	asked := len(seen)
+	out := make([]Counted, asked)
 	unlock, err := lock(s.lockPath())
 	if err != nil {
 		return nil, err
@@ -286,6 +281,20 @@ func (s *Store) Count(boot string, seen []Traffic) ([]Counted, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The usage is locked before the users are let go, so a change of a limit after this is counted after this. The meter is
+	// read and written under this lock too.
+	free, err := s.lockUsage()
+	if err != nil {
+		return nil, err
+	}
+	defer free()
+	var meter *usage.Meter
+	if now != nil {
+		if m, ok := usage.ReadMeter(now.Path); ok {
+			meter, seen = m, m.Settle(*now, seen)
+			out = make([]Counted, len(seen))
+		}
+	}
 	of := map[string][]int{}
 	var ids []string
 	for i, t := range seen {
@@ -301,15 +310,9 @@ func (s *Store) Count(boot string, seen []Traffic) ([]Counted, error) {
 	users := make([]*User, len(ids))
 	failed := make([]error, len(ids))
 	each(len(ids), func(i int) { users[i], failed[i] = s.readUser(ids[i]) })
-	// The usage is locked before the users are let go, so a change of a limit after this is counted after this.
-	free, err := s.lockUsage()
-	if err != nil {
-		return nil, err
-	}
-	defer free()
 	release()
-	now := s.now()
-	began, err := s.began(now)
+	at := s.now()
+	began, err := s.began(at)
 	if err != nil {
 		return nil, err
 	}
@@ -327,9 +330,9 @@ func (s *Store) Count(boot string, seen []Traffic) ([]Counted, error) {
 		}
 		r := records[i]
 		if r == nil {
-			r = usage.New(u.ID, now)
+			r = usage.New(u.ID, at)
 		}
-		r.Follow(u.terms(), now)
+		r.Follow(u.terms(), at)
 		for _, n := range of[ids[i]] {
 			t, p := seen[n], u.profile(seen[n].Profile)
 			if p == nil {
@@ -337,11 +340,11 @@ func (s *Store) Count(boot string, seen []Traffic) ([]Counted, error) {
 			}
 			sample := usage.Sample{Profile: t.Profile, Node: Node, Start: t.Start, Bytes: t.Bytes, Open: t.Open, Baseline: t.Start < began}
 			if !t.Open {
-				if out[n].Odd = odd(p, t, sample.Baseline || r.Known(boot, sample), now); out[n].Odd != "" {
+				if out[n].Odd = odd(p, t, sample.Baseline || r.Known(boot, sample), at); out[n].Odd != "" {
 					continue
 				}
 			}
-			if _, err := r.Count(boot, sample, now); err != nil {
+			if _, err := r.Count(boot, sample, at); err != nil {
 				failed[i] = err
 			}
 		}
@@ -357,8 +360,14 @@ func (s *Store) Count(boot string, seen []Traffic) ([]Counted, error) {
 		if err != nil {
 			for _, n := range of[ids[i]] {
 				out[n] = Counted{Later: strings.ReplaceAll(err.Error(), "\n", "; ")}
+				if meter != nil {
+					meter.Owe(seen[n])
+				}
 			}
 		}
 	}
-	return out, nil
+	if meter != nil {
+		meter.Write(now.Path)
+	}
+	return out[:asked], nil
 }

@@ -148,8 +148,42 @@ about 24 bytes for each packet. The record of it decides who is refused.
 
 **What was checked** (OpenVPN 2.7.10 with DCO, kernel 7.0, Ubuntu 24.04 and 26.04, UDP and TCP, in CI):
 
-- `time_unix` of the disconnect event is `Connected Since (time_t)` of `status 3`, to the second, and the bytes are the
-  same count: after a clean end, a second connection of the profile, a client that vanished, and a restart of OpenVPN.
+- `time_unix` of the disconnect event is `Connected Since (time_t)` of `status 3`, to the second.
+- `status 3` asks the kernel, so its bytes are those of that moment.
+- **With DCO the bytes of the event are not the last ones.** They are what OpenVPN heard from the kernel the last time something
+  asked it, `status 3` or its own status file. A session of about 4.2 MB ended with 4 to 6 thousand bytes when nothing had asked, and
+  with 2.1 MB when a `status` came halfway: after a clean end, a second connection of the profile, a client that vanished and
+  a killed session. Only when OpenVPN itself stops or restarts does it ask first, and the event has everything. Neither a newer
+  OpenVPN nor the kernel's message about the end says more. Asking more often costs little but proves nothing: OpenVPN writes its
+  file only when something wakes it.
+- Without DCO, OpenVPN moves the bytes itself, and every event has all of them.
+- The counters of nftables go on until the last packet, and stay after the session. They count the packet inside the tunnel
+  only: OpenVPN's number was 5% higher for downloads, and 19% for packets of 128 bytes.
+
+#### The rest of a session
+
+With DCO, `table ip darban_volume` counts what each address in the tunnel sent and got, for everybody, with a limit or without. It is a
+table of its own, since loading `nat.nft` deletes `table ip darban`. It refuses nothing. In CI it took 0.7% to 2% of the highest speed.
+
+- **The mark.** Each five-minute check asks `status 3` and then reads the counters. For each address, `/run/darban-events/meter.json` keeps what
+  the counters said and which session was open there, with its bytes (`internal/usage/meter.go`).
+- **The end.** The event names the address. The job that reads the events asks `status 3` and the counters again. What the address moved since its
+  mark, less what OpenVPN says of the sessions there since then, is the rest of the session that ended last. An event that has everything
+  leaves no rest. Bytes that OpenVPN reports of a new session at the same address come off first, so nothing counts twice.
+- **A lost event.** A marked session that is not open at the next check gets its rest then.
+- **No answer of OpenVPN** at an end: the event's own number is counted, and the next check that has an answer adds the rest.
+- **A user whose file cannot be written.** The mark moves on, and the end is kept in `meter.json` until it can be written.
+- **Loading.** The first connection after a start loads the table, and so does each check that finds it gone. `darban status` warns when it
+  is not there. Without DCO it is not loaded. Uninstalling removes it.
+
+What is still not exact, and only for what a session moved after the last look:
+
+- It is counted without OpenVPN's part of each packet, so it is up to about 5% low for downloads, and 16% for the smallest packets. A user who
+  reconnects all the time gains no more than that.
+- When the table is deleted by somebody else, what it held is lost.
+- Between OpenVPN's answer and the reading of the counters a few thousandths of a second pass.
+- OpenVPN gives a free address to somebody else at once only when the network is nearly full. What they move before the event is
+  applied, normally within a second, and before OpenVPN lists them, may then count for the one before.
 
 #### Counted once
 
@@ -253,6 +287,7 @@ the history (`usage.server`, `usage.user`, not built yet) brings no second forma
 | The connection events | The check counts and ends sessions. A connection is not refused, and lasts until the next check. | a warning, with how to turn them on |
 | The management interface | A session is counted when it ends, and a user whose volume is used up is refused at the next connection. An open session is not ended. | a warning |
 | One answer of OpenVPN | The next answer, or the end of the session, has everything. | nothing |
+| The kernel's counters, with DCO | What the last check counted, and what the event says. The next check loads them. | a warning |
 | The server stops suddenly | What the last check wrote. At most five minutes are lost, also at a reboot that ends the queue before it is read. | nothing |
 
 Each warning is given only while a user has a volume limit.

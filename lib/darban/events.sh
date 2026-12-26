@@ -148,7 +148,7 @@ events_end_kept() {
     EXPIRE_DIRTY=1
 }
 event_apply() {
-    # event_apply <kind> <cn> <boot> <cs> <us> <ip> <serial> <rx> <tx> <seconds> <start> <share>: the links and the
+    # event_apply <kind> <cn> <boot> <cs> <us> <ip> <serial> <rx> <tx> <seconds> <start> <share> <address>: the links and the
     # kept file a connection ends, once its record of when the client was seen is written (ledger_apply); else EVENT_WHY
     # and 1. Applied first and deleted after, so a crash in between applies it again, which changes nothing more.
     [[ $1 == connect ]] || return 0
@@ -201,14 +201,15 @@ events_take() {
                 event=($fields)
                 if [[ ${event[0]} == connect && $look == first ]]; then seen+="${event[1]} ${event[3]} ${event[4]}"$'\n'; fi
                 if [[ ${event[0]} == disconnect ]]; then
-                    counted+=("${#names[@]}") moved+="ended ${event[1]} ${event[10]} ${event[7]} ${event[8]}"$'\n'
+                    counted+=("${#names[@]}") moved+="ended ${event[1]} ${event[10]} ${event[7]} ${event[8]} ${event[12]:--}"$'\n'
                 fi ;;
         esac
     done <<<"$out"
     (( ${#names[@]} > 0 )) || return 0
     if [[ -n $seen ]]; then users_connected "${seen%$'\n'}"; fi
     # What the sessions moved, before anything else of their ends: an event whose usage could not be written waits. One that is
-    # applied again after that counts nothing more.
+    # applied again after that counts nothing more. Who connects next must find the counters there.
+    if [[ -n $moved ]]; then moved+=$(usage_rest); else usage_meter_on || true; fi
     usage_count "${moved%$'\n'}" || true
     for (( n = 0; n < ${#counted[@]}; n++ )); do
         why=${USAGE_LATER[0]:-${USAGE_LATER[n + 1]:-}}
@@ -453,13 +454,14 @@ sweep_limits() {
     # up or whose volume is used up since the last check is refused from now on. The open session of every profile that must be refused ends, also that of a suspended user
     # whose session could not be ended when they were suspended. The list of the connections OpenVPN refuses is made again
     # when it is not what the users say: a lost file never lets a suspended user in for long. One read of the
-    # users and no CA lock when nothing is to be done. Fills rows and asked of sweep: OpenVPN is asked once.
+    # users and no CA lock when nothing is to be done. Fills rows, asked and answered of sweep: OpenVPN is asked once.
     local out name ended
     local -a USAGE_LATER=()
     [[ -d $USERS_DIR ]] || return 0
     sweep_ask
-    # Usage that cannot be written now is in OpenVPN's next answer too.
-    if [[ -n $rows ]]; then usage_count "$(usage_open <<<"$rows")" || true; fi
+    # Usage that cannot be written now is in OpenVPN's next answer too. The counters after the answer: what they say then is the mark
+    # from which the rest of a session is counted when it ends.
+    usage_count "$(usage_open <<<"$rows"; usage_meter "$answered")" || true
     out=$(users_denied 2>/dev/null) || return 0
     if [[ -n $rows ]]; then
         name=$(limits_connected waiting "$out" "$rows") || name=''
@@ -484,10 +486,12 @@ sweep_limits() {
 }
 sweep_ask() {
     # Who is connected, into rows of sweep, asked once and before any lock is taken: the management interface may be slow,
-    # and nothing waits on it.
+    # and nothing waits on it. answered is all, or some when it did not answer (usage_rest).
     if (( asked )); then return 0; fi
     asked=1
-    if engine_sessions_available; then rows=$(MGMT_TIMEOUT=3 engine_sessions 2>/dev/null) || rows=''; fi
+    if engine_sessions_available; then
+        rows=$(MGMT_TIMEOUT=3 engine_sessions 2>/dev/null) || { rows=''; answered=some; }
+    fi
 }
 sweep_queue() {
     # What the script left half way, malformed entries older than a week, and more than the newest 100 of them.
@@ -502,7 +506,7 @@ sweep_queue() {
 sweep() {
     # darban sweep (darban-sweep.timer: a minute after boot, then every five minutes; darban-expire.timer: when the
     # next kept file is due). Quick when there is nothing to do.
-    local rows='' asked=0 files=0
+    local rows='' asked=0 answered=all files=0
     # The watcher of the queue, failed for example under a burst of starts, is started again.
     if events_units_installed && systemctl is-failed --quiet darban-events.path 2>/dev/null; then
         systemctl reset-failed darban-events.path 2>/dev/null || true
@@ -596,6 +600,9 @@ volume_health() {
     if ! engine_deny_ready; then
         if reason=$(events_blocker); then reason=", since $reason"; else reason='' how=". To turn them on $S_ARROW $(events_turn_on)"; fi
         check warn "$metered user(s) have a volume limit, and OpenVPN does not refuse them once it is used up: connection events are off$reason. The five-minute check counts, and ends such a connection$how"
+    fi
+    if engine_kernel_moves && ! nft list table ip darban_volume >/dev/null 2>&1; then
+        check warn "$metered user(s) have a volume limit, and the kernel's counters of this tool are not loaded, so what a connection moves in its last minutes may not be counted. The next five-minute check loads them; if this stays $S_ARROW sudo systemctl start darban-sweep.service, then sudo nft list table ip darban_volume"
     fi
     if ! engine_sessions_available; then
         check warn "$metered user(s) have a volume limit, and what an open connection moves is counted only when it ends: counting before needs $(engine_sessions_need) $S_ARROW sudo systemctl restart $DARBAN_UNIT"

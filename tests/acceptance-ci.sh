@@ -645,6 +645,14 @@ for vol_proto in UDP TCP; do
     vol_check
     [[ $(vol_usage 3) == "$vol_used" ]] || { echo 'FAIL: a check after the end of the session counted it again.'; exit 1; }
 
+    # A session that no check saw: only its event and the kernel's counters tell of it.
+    t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-short.log" 30 || { echo "FAIL: no second connection over $vol_proto."; tail -n 20 "$LOG/vol-$vol_proto-short.log"; exit 1; }
+    vol_move
+    t1_disconnect_ns
+    for _ in $(seq 1 60); do if (( $(vol_usage 3) >= vol_used + 122800 )); then break; fi; sleep 0.5; done
+    vol_short=$(( $(vol_usage 3) - vol_used ))
+    (( vol_short >= 122800 && vol_short < 200000 )) || { echo "FAIL: over $vol_proto a session between two checks counted $vol_short bytes, not about 125,000."; journalctl -u darban-events.service -n 20 --no-pager; exit 1; }
+    vol_used=$(( vol_used + vol_short ))
     # 100,000 bytes more than now: the next packets use them up, and the check ends the session.
     darban user set-volume "$vol_user" "$(( vol_used + 100000 ))" >/dev/null
     t1_connect_ns "$vol_profile" "$LOG/vol-$vol_proto-2.log" 30
@@ -1224,6 +1232,7 @@ if [[ -e /etc/unbound/unbound.conf.d/darban.conf ]]; then echo "FAIL: the tool's
 echo 'PASS: DNS on this server answers a real client, over TLS too, catches DNS sent elsewhere, and goes when turned off.'
 if modinfo -k "$(uname -r)" ovpn >/dev/null 2>&1; then
     ip -d link show tun0 | grep -w ovpn >/dev/null
+    nft list table ip darban_volume | grep 'iifname "tun0"' >/dev/null || { echo 'FAIL: with DCO the counters of the usage are not loaded.'; exit 1; }
     echo 'PASS: the server uses the in-kernel ovpn module (DCO).'
 fi
 # A path with a smaller MTU that drops IP fragments, as many mobile and home networks do: without the TCP
@@ -2420,6 +2429,7 @@ done
 if getent passwd darban-link >/dev/null || getent group darban-link >/dev/null; then echo 'FAIL: darban-link is still there after removal.'; exit 1; fi
 if dpkg-query -W -f='${Status}' openvpn 2>/dev/null | grep 'install ok installed' >/dev/null; then echo 'FAIL: the openvpn package is still installed.'; exit 1; fi
 if nft list table ip darban >/dev/null 2>&1; then echo 'FAIL: the NAT table is still loaded.'; exit 1; fi
+if nft list table ip darban_volume >/dev/null 2>&1; then echo 'FAIL: the counters of the usage are still loaded.'; exit 1; fi
 if (( USE_UFW )) && ufw status | grep '1194\|tun0' >/dev/null; then echo 'FAIL: the ufw rules are still there.'; exit 1; fi
 if (( USE_UFW )); then ufw status | grep '^18999/udp' >/dev/null || { echo "FAIL: the owner's ufw rule was removed."; exit 1; }; ufw delete allow 18999/udp >/dev/null; echo "PASS: the owner's ufw rule survived the removal."; fi
 # Of the data of the tool, only the record of the certificates issued stays, with the certificate that was kept.
