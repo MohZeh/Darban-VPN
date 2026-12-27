@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/ledger"
@@ -190,6 +191,11 @@ func TestDamagedUsageOfADeletedUser(t *testing.T) {
 	m.count(t, m.now(m.one, 300))
 	path := usage.Path(m.store.UsageDir(), m.user)
 	writeFile(t, path, "{")
+	// The clock of the store is not the one the system gives a file its time by.
+	written := time.Unix(m.store.now(), 0)
+	if err := os.Chtimes(path, written, written); err != nil {
+		t.Fatal(err)
+	}
 	m.ca(t, row("R", 2001, m.one), row("R", 2002, m.two))
 	d, err := m.store.Delete(root, m.user, m.deleting())
 	if err != nil || d.Used != nil {
@@ -268,8 +274,10 @@ func TestWhatStandsInTheWayOfADeletion(t *testing.T) {
 	}
 
 	// The server's own certificate, under the name of a profile, is never one to revoke.
-	l.ca(t, good, row("V", 1000, l.two))
-	if d, err := l.store.CheckDelete(root, l.user, l.deleting()); err != nil || len(d.Blocked) != 1 || slices.Contains(d.Revoke, l.two) {
+	l.change(t, func(u *User) { u.Profiles[1].OpenVPN = &OpenVPN{CAID: here} })
+	writeFile(t, filepath.Join(l.pki, "index.txt"), good+row("V", 1000, l.two))
+	if d, err := l.store.CheckDelete(root, l.user, l.deleting()); err != nil || len(d.Blocked) != 1 || d.Blocked[0].Why != BlockedServer ||
+		slices.Contains(d.Revoke, l.two) {
 		t.Errorf("the server's own: %+v, %v", d, err)
 	}
 	// A database that says nothing is no evidence.

@@ -10046,9 +10046,10 @@ PY
     has 'the names of the certificates stay in the CA' "$id" "$(cat "$PKI/index.txt")"
 
     # A user with no profile that works, and one with no session to ask about.
-    out=$(cli_stdout user delete Omid --yes --json); rc_is 'the last user is deleted too' 0 "$?"
+    out=$(cli_stdout user delete Omid --yes --json); rc_is 'the other user is deleted too' 0 "$?"
     has 'with the records of a revocation' '"kind":"revoked"' "$(tr -d ' \n' <<<"$out")"
-    rc_is 'and none is left' 0 "$(find "$E/varlib/users" -name '*.json' | grep -vc plans.json)"
+    # alice is the client every test begins with.
+    rc_is 'and only the client from before is left' alice "$(users_of list --per-page 500 | awk -F '\t' '$1 == "user" {print $5}')"
 }
 test_a_deletion_that_stops_is_finished_by_the_same_command() {
     # Whatever stops it after the first revocation, it is partial and never failed, the user stays listed, and the same command
