@@ -425,3 +425,8 @@ the contract only grows (README.md).
   - `User` and `UserUsage` have `carried`, how much of that volume counts now, left out when it is nothing. `left` has it in it.
   - It acts at once on who may connect, so it may be `partial`, with the values of `what` that `users.set_duration` has.
 - The setting `renew_remaining` is new: `fresh`, which it is when it is not set, or `add`. It applies at once (`settings.set`).
+- A new verb, `users.delete`: it deletes a user for good, with access as `profiles.remove` has it. It takes `user` and `if_version`, and gives `id`. Every
+  certificate of the user is revoked first, and the user goes last, so a deletion that stopped is `partial`, with one new value of `what`: `user`, the user is still
+  listed, and the same verb again finishes it. The others are `crl`, `links`, `profile` and `session`. No code is added. This is an addition.
+  - Afterwards the user is `not_found` for every verb, `reference` of their `users.create` makes a new user, and `events.since` gives their events only to who
+    reaches every user. `usage.server` keeps the bytes of their last 24 hours.

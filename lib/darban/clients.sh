@@ -1351,7 +1351,11 @@ revoke_preconditions() {
     # serial of its file is the one the database lists. Sets REVOKE_SERIAL to the serial of its file and REVOKE_DB_SERIAL
     # to the one the database lists. Says why not, and fails. The menu asks it before its question, and the action asks
     # it again under the lock, when no serials were given.
-    local name=$1 label reason state unknown
+    revoke_client_ready "$1" && revoke_crl_ready && revoke_serials "$1"
+}
+revoke_client_ready() {
+    # revoke_client_ready <name>: the part of revoke_preconditions about the certificate.
+    local name=$1 label reason state
     REVOKE_SERIAL='' REVOKE_DB_SERIAL=''
     label=$(client_label "$name")
     if ! can_revoke "$name"; then
@@ -1364,6 +1368,10 @@ revoke_preconditions() {
     client_cert_safe "$name" || {
         warn 'Refused: this is the OpenVPN server certificate or a certificate usable for server authentication.'; return 1;
     }
+}
+revoke_crl_ready() {
+    # revoke_crl_ready: the part of revoke_preconditions about the CRL: OpenVPN reads it, and the CA database is not older.
+    local unknown
     darban_crl_configured || { warn "server.conf lacks a single 'crl-verify $DARBAN_CRL'; revocation would not be enforced. Fix the server first."; return 1; }
     # Publishing would be refused after the permanent step, so a rolled-back database stops it here.
     if darban_crl_signature_ok "$DARBAN_CRL"; then
@@ -1374,12 +1382,25 @@ revoke_preconditions() {
     if ! darban_verify_crl "$DARBAN_CRL"; then
         warn 'The published CRL is currently unhealthy; this revocation will replace it with a freshly generated, fully verified CRL.'
     fi
+}
+revoke_serials() {
+    # revoke_serials <name>: the part of revoke_preconditions about the serials, which it sets.
+    local name=$1
     darban_cert_facts "$DARBAN_PKI/issued/$name.crt" || return 1
     REVOKE_SERIAL=$DCF_SERIAL
     REVOKE_DB_SERIAL=$(client_index_serial "$name")
     [[ $(darban_norm_serial "$REVOKE_SERIAL") == "$(darban_norm_serial "$REVOKE_DB_SERIAL")" ]] || {
         warn 'Client certificate serial does not match the CA index. No changes made.'; return 1;
     }
+}
+revoke_issuer_ok() {
+    # revoke_issuer_ok <name>: revocation goes by the CA that issued the certificate: the CRL of this tool's CA can revoke only
+    # what it issued. A record from before v1.1 names no CA: the one this tool has. Otherwise it says so, and fails.
+    local issuer mine
+    if issuer=$(ledger_value "$1" ca_id) && mine=$(ca_id_tool) && [[ $issuer != "$mine" ]]; then
+        warn "$1 was issued by another CA ($issuer), not by this tool's ($mine), so its CRL cannot revoke it. Nothing was revoked."
+        return 1
+    fi
 }
 act_client_revoke() {
     # act_client_revoke <name> [<serial of its certificate file> <serial the CA index lists>]: revokes it, under the CA
@@ -1391,7 +1412,7 @@ act_client_revoke() {
     # ACT_PARTIAL: it is revoked, but some of its links are still open, and the repair of Maintenance removes them; or
     # the CA revoked it and the CRL that lists it was not published, with the record partial crl <name> (B4-05): the
     # same repair finishes it. A program never reads that as "not revoked".
-    local name=$1 client_serial=${2:-} db_serial=${3:-} path rc=0 links_left=0 issuer mine
+    local name=$1 client_serial=${2:-} db_serial=${3:-} path rc=0 links_left=0
     ca_lock || return 1
     if [[ -z $client_serial ]]; then
         revoke_preconditions "$name" || return 1
@@ -1402,12 +1423,7 @@ act_client_revoke() {
         warn "$name changed while this question was open. Nothing was revoked."
         return "$ACT_CONFLICT"
     fi
-    # Revocation goes by the CA that issued the certificate: the CRL of this tool's CA can revoke only what it
-    # issued. A record from before v1.1 names no CA: the one this tool has.
-    if issuer=$(ledger_value "$name" ca_id) && mine=$(ca_id_tool) && [[ $issuer != "$mine" ]]; then
-        warn "$name was issued by another CA ($issuer), not by this tool's ($mine), so its CRL cannot revoke it. Nothing was revoked."
-        return 1
-    fi
+    revoke_issuer_ok "$name" || return 1
     say
     critical_begin
     engine_revoke "$name" "$client_serial" || rc=$?
@@ -1440,6 +1456,179 @@ act_client_revoke() {
         record partial links "$name" 'it is revoked, but some of its links are still open: sudo darban repair-crl'
         return "$ACT_PARTIAL"
     fi
+}
+user_delete_ask() {
+    # user_delete_ask <delete-check|delete> <user> [option]...: darban-core users with what a deletion goes by.
+    local verb=$1 user=$2 file
+    local -a server=()
+    shift 2
+    if file=$(server_ca_file); then server=(--server-ca "$file"); fi
+    users_core "$verb" --id "$user" --pki "$DARBAN_PKI" --server-serial "$SERVER_SERIAL" "${server[@]}" "$@"
+}
+user_delete_shares() {
+    # user_delete_shares <profile>...: the open links, the kept files and the copies made for the SSH user of all these profiles
+    # go, in one look at each folder, under the CA lock. 1: a link or a kept file is left.
+    local name entry home serial rc=0
+    local -A gone=()
+    for name in "$@"; do gone[$name]=1; done
+    if [[ -d $LINK_DIR ]]; then links_locked drop_links_among "$@" || rc=1; fi
+    for name in "$@"; do
+        if [[ -e $OUT_DIR/$name.ovpn || -e $OUT_DIR/$name.share ]]; then kept_file_drop "$name" 'its user is deleted' || rc=1; fi
+    done
+    while IFS= read -r entry; do
+        home_copy_read "$entry" || continue
+        if [[ -n $HC_NAME && -n ${gone[$HC_NAME]:-} ]]; then home_copy_drop "$entry" 'its user is deleted' "$HC_SERIAL" || warn "A copy for the SSH user could not be deleted: $HC_PATH"; fi
+    done < <(home_copy_entries)
+    # A copy without a record, as one of an older version, goes when it holds the certificate, as after a revocation.
+    if home=$(ssh_user_home); then
+        for name in "$@"; do
+            [[ -e $home/$name.ovpn ]] && serial=$(client_index_serial "$name") && [[ -n $serial ]] || continue
+            home_copy_revoked "$name" "$(darban_norm_serial "$serial")" || warn "A copy for the SSH user could not be deleted: $home/$name.ovpn"
+        done
+    fi
+    home_copy_report
+    return "$rc"
+}
+user_delete_sessions() {
+    # user_delete_sessions <n> <profile>...: ends the open sessions of these profiles, of which the first n were blocked only
+    # now. OpenVPN is asked once who is connected, so a user with hundreds of profiles does not take as many questions. When it
+    # cannot say, one question tells why, and each of the first n may still have a session. Records: open_session <name> for
+    # each that only a restart of OpenVPN would end.
+    local n=$1 rows name rc
+    shift
+    if (( $# == 0 )); then return 0; fi
+    if rows=$(engine_sessions 2>/dev/null); then
+        while IFS= read -r name; do
+            [[ -n $name ]] || continue
+            rc=0
+            act_session_end "$name" || rc=$?
+            if (( rc == ACT_PARTIAL )); then record open_session "$name"; fi
+        done < <(limits_connected gone "$(printf 'gone\t%s\n' "$@")" "$rows")
+        return 0
+    fi
+    if (( n == 0 )); then return 0; fi
+    rc=0
+    act_session_end "$1" || rc=$?
+    if (( rc == ACT_PARTIAL )); then
+        for name in "${@:1:n}"; do record open_session "$name"; done
+    fi
+}
+act_user_delete() {
+    # act_user_delete <user> [--caller CALLER] [--if-version N]: deletes the user for good, under the CA lock. Everything that
+    # may refuse is asked first, for every profile, the revoked and the removed ones too: a certificate that may still connect
+    # and cannot be revoked here stops it before anything is changed. Then every valid certificate is revoked and one CRL is
+    # published, the sessions, links and files go, and the record of the user goes last, once the CA says that none of the
+    # certificates can connect (darban-core users delete). Whatever stops it after the first revocation, the user stays listed,
+    # and the same command finishes it. Records: revoked <name> <serial>, user <ID> deleted, open_session <name> as
+    # act_client_revoke, partial crl|links|profile <ID> <detail>, and partial user <ID> <detail> whenever the user is still
+    # listed after something was revoked; why <word>:<profile> when a certificate stands in the way.
+    # ACT_NOT_FOUND, ACT_CONFLICT (--if-version): as users_refusal_rc; ACT_UNAVAILABLE: a certificate stands in the way;
+    # 1: nothing was changed; ACT_PARTIAL: not all of it was done.
+    local user=$1 out said kind a b c uname='' rc=0 left=0 publish=0 pending name used count obstacle=''
+    local -a profiles=() revoke=() pairs=() caller=() ended=() cut=()
+    local -A serials=() waits=()
+    shift
+    if [[ ${1:-} == --caller ]]; then caller=("$1" "$2"); fi
+    [[ -n $SERVER_SERIAL ]] || { fail "The server's certificate cannot be read, so nothing can be revoked. Nothing was changed."; return 1; }
+    ca_lock || return 1
+    if ! out=$(user_delete_ask delete-check "$user" "$@" 2>&1); then
+        users_say_refusal "$out"
+        if [[ $out == 'ERROR: damaged: '* ]]; then info 'A user whose record cannot be read cannot be deleted: nobody can tell which certificates are theirs. sudo darban status says what to do.'; fi
+        return "$(users_refusal_rc "$out")"
+    fi
+    while IFS=$'\t' read -r kind a b c; do
+        case $kind in
+            user) uname=$b ;;
+            profile) profiles+=("$a") ;;
+            revoke) revoke+=("$a") ;;
+            blocked)
+                case $b in
+                    lost) warn "The profile $(safe_text "$c") ($a) stands in the way: the CA does not have its certificate, so it cannot be revoked, and it may still connect." ;;
+                    other_ca) warn "The profile $(safe_text "$c") ($a) stands in the way: its certificate is of another CA that server.conf trusts, so it may still connect, and only that CA can revoke it." ;;
+                    *) warn "The profile $(safe_text "$c") ($a) stands in the way: this tool cannot revoke a certificate of that name." ;;
+                esac
+                obstacle=${obstacle:-$b:$a} ;;
+        esac
+    done <<<"$out"
+    if [[ -n $obstacle ]]; then
+        warn 'The user was not deleted, and nothing was changed. The user can be suspended, and the profile removed.'
+        record why "$obstacle"
+        return "$ACT_UNAVAILABLE"
+    fi
+    if (( ${#profiles[@]} )); then
+        revoke_crl_ready || return 1
+        pending=$(revocation_pending_names) || { fail 'Could not read the CA index. Nothing was changed.'; return 1; }
+        while IFS= read -r name; do if [[ -n $name ]]; then waits[$name]=1; fi; done <<<"$pending"
+        for name in "${profiles[@]}"; do if [[ -n ${waits[$name]:-} ]]; then publish=1; fi; done
+        if ! darban_verify_crl "$DARBAN_CRL" >/dev/null 2>&1; then publish=1; fi
+        for name in "${revoke[@]}"; do
+            { revoke_client_ready "$name" && revoke_serials "$name" && revoke_issuer_ok "$name"; } || { warn 'The user was not deleted, and nothing was changed.'; return 1; }
+            serials[$name]=$REVOKE_SERIAL
+            pairs+=("$name" "$REVOKE_SERIAL")
+        done
+    fi
+    # From here on a signal waits: what is begun is finished, or said.
+    critical_begin
+    REVOKED_NOW=() REVOKE_UNPUBLISHED=0
+    if (( ${#pairs[@]} || publish )); then engine_revoke_all "$publish" "${pairs[@]}" || rc=$?; fi
+    if (( rc != 0 && rc != ACT_PARTIAL )); then
+        critical_end
+        warn 'The user was not deleted, and nothing was changed.'
+        return 1
+    fi
+    for name in "${REVOKED_NOW[@]}"; do
+        record revoked "$name" "$(darban_norm_serial "${serials[$name]}")"
+        unset "serials[$name]"
+    done
+    # What is left in serials is not revoked: it keeps its links and its session until the next try.
+    for name in "${profiles[@]}"; do if [[ -z ${serials[$name]:-} ]]; then ended+=("$name"); fi; done
+    if (( REVOKE_UNPUBLISHED )); then
+        record partial crl "$user" 'certificates of the user are revoked in the CA, but the CRL was not published, so OpenVPN can still accept them: run the same command again, or: sudo darban repair-crl'
+        left=1
+    fi
+    if (( ${#serials[@]} )); then
+        for name in "${!serials[@]}"; do record partial profile "$name" 'it is not revoked yet: run the same command again'; done
+        left=1
+    fi
+    if ! user_delete_shares "${ended[@]}"; then
+        record partial links "$user" 'some links or files of the user could not be deleted: run the same command again'
+        left=1
+    fi
+    # Blocked now: what was revoked now, and what was revoked before and waited for its CRL.
+    for name in "${ended[@]}"; do
+        if [[ -n ${waits[$name]:-} || " ${REVOKED_NOW[*]} " == *" $name "* ]]; then cut+=("$name"); fi
+    done
+    if (( ! REVOKE_UNPUBLISHED )); then user_delete_sessions "${#cut[@]}" "${cut[@]}" "${ended[@]}"; fi
+    if (( ! left )) && { darban_failpoint user_delete || ! out=$(user_delete_ask delete "$user" "${caller[@]}" 2>&1); }; then
+        # A user who is gone all the same is deleted: only what follows the removal of the record failed.
+        said=$out
+        out=$(users_core get --id "$user" 2>&1) || true
+        if [[ $out == 'REFUSED: not_found'* ]]; then
+            out=$'deleted\t'"$user"$'\t-\t'"${#profiles[@]}"$'\t'"$uname"
+        else
+            left=1
+            if [[ $said == REFUSED:* || $said == ERROR:* ]]; then users_say_refusal "$said"; fi
+        fi
+    fi
+    if (( left )); then
+        audit "user not deleted yet, ${#REVOKED_NOW[@]} certificate(s) revoked now: $user"
+        critical_end
+        ca_unlock
+        if (( ${#profiles[@]} == 0 )); then fail 'The user was not deleted, and nothing was changed.'; return 1; fi
+        record partial user "$user" 'the user is still listed: run the same command again'
+        return "$ACT_PARTIAL"
+    fi
+    IFS=$'\t' read -r _ _ used count uname <<<"$out"
+    if [[ $used == - ]]; then used='not known'; else used="$used bytes"; fi
+    audit "user deleted: $user ($uname), $count profile(s), used in this period: $used"
+    record user "$user" deleted
+    # What the users say of who is refused no longer has them; when it cannot be written now, the five-minute check does it.
+    denied_sync || true
+    users_ended_note
+    # The backup made with the CRL still has the user.
+    backup_auto "user deleted: $user"
+    critical_end
+    ca_unlock
 }
 act_profile_unlisted_remove() {
     # act_profile_unlisted_remove <user> <profile>: removes an active profile the CA's database does not have, which so

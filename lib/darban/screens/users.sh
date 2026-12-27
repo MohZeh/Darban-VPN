@@ -178,7 +178,8 @@ scr_user() {
             'Remove a profile (revoke it and hide it)' \
             'Change the days (how long the user may connect)' \
             'Change the volume (how much the user may download and upload)' \
-            'Renew the user (new days and a new volume)' || return 0
+            'Renew the user (new days and a new volume)' \
+            'Delete the user (permanent)' || return 0
         say
         rc=0
         case $CHOSEN in
@@ -194,6 +195,7 @@ scr_user() {
             7) scr_user_days "$user" "$uname" "$days" || rc=$? ;;
             8) scr_user_volume "$user" "$uname" "$bytes" || rc=$? ;;
             9) scr_user_renew "$user" "$uname" || rc=$? ;;
+            10) scr_user_delete "$user" "$uname" "${#profiles[@]}" || rc=$? ;;
         esac
         if (( rc == ACT_NOT_FOUND )); then pause; return 0; fi
         pause
@@ -412,6 +414,29 @@ scr_profile_rename() {
     if ! ask 'New name of the profile (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     act_users_change profile-rename --id "$user" --profile "$profile" --name "$REPLY" || return
     ok "The profile is now \"$(safe_text "$REPLY")\"."
+}
+scr_user_delete() {
+    # scr_user_delete <user> <name> <listed profiles>: deletes the user, after one question. ACT_NOT_FOUND once the user is gone,
+    # so the screen of the user goes back to the list.
+    local user=$1 uname count=$3 data rc=0
+    uname=$(safe_text "$2")
+    printf '%sDeleting %s is PERMANENT and cannot be undone:%s\n' "$C_BOLD" "$uname" "$C_RESET"
+    if (( count )); then bullet "every profile of the user ($count) is revoked, and never connects again"; fi
+    bullet 'their open connections end, and their links and the files on this server are deleted'
+    bullet 'their name, days, volume and usage are deleted, and the user is in no list any more'
+    bullet 'copies of a profile on devices cannot be deleted remotely, but no longer connect'
+    say
+    info 'To block the user only for a while, suspend them instead: sudo darban user suspend ID'
+    say
+    confirm_choice "Delete $uname permanently?" 'No, keep this user' "Delete $uname" danger || { cancelled; return 0; }
+    capture_records data act_user_delete "$user" || rc=$?
+    if [[ $'\n'$data == *$'\n'open_session$'\t'* ]]; then restart_for_revoked "$uname"; fi
+    say
+    case $rc in
+        0) ok "$uname is deleted."; return "$ACT_NOT_FOUND" ;;
+        "$ACT_PARTIAL") warn "$uname is not deleted yet, and is still listed. What is left is said above. To finish it, choose Delete the user again." ;;
+    esac
+    return "$rc"
 }
 scr_profile_remove() {
     # scr_profile_remove <user> <profile> <state>: an active profile is revoked first, as menu 4 does; then it is

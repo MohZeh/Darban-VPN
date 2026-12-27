@@ -190,6 +190,11 @@ func TestTheUsageRoundTrip(t *testing.T) {
 	}
 	count(700)
 	write(t, filepath.Join(o.Usage, bob.ID+".json"), "{")
+	// What stays for a day of a user who was deleted is in no backup.
+	gone := usage.New(strings.Repeat("d", 32), time.Now().Unix())
+	if _, err := gone.Write(o.Usage); err != nil {
+		t.Fatal(err)
+	}
 	archive, first := contents(o)
 	if first.Stores.Usage != usage.FormatVersion || first.Content != none.Content {
 		t.Errorf("with usage: %+v, content %s and %s", first.Stores, first.Content, none.Content)

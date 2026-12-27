@@ -91,6 +91,9 @@ GEO_SOURCE=https://raw.githubusercontent.com/Chocolate4U/Iran-v2ray-rules/releas
 # Each run of the worker takes at most this many events, or this many seconds; the path unit starts it again.
 EVENT_MAX=500
 EVENT_SECONDS=60
+# How long the deletion of a user goes on revoking certificates before it publishes the CRL and says what is left: well
+# within the 10 minutes a request of the machine interface may be pending.
+REVOKE_SECONDS=300
 # How long darban events waits for a worker already running: longer than one run takes, shorter than its unit allows.
 EVENT_WORKER_WAIT=120
 DEFAULT_CLIENT_DNS='1.1.1.1 9.9.9.9'

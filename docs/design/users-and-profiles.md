@@ -342,8 +342,10 @@ no process. No format changed for them, so nothing of a backup, an update or a w
 - **Bytes belong to the hour and the day in which they are read,** as they belong to a period: at the check every five minutes and at the end of a session. Where OpenVPN
   has no management interface, a session is in the hour in which it ended.
 - **The history is not the count.** A reset, a first limit or a renewal puts the count at 0 and leaves the hours and the days, so their sum may be more than `used`.
-- **A revoked or removed profile** stays in the days it had, by its ID, until 30 days are over. No list shows a removed profile, so a program has no name for it. No
-  verb removes a user; a suspended one, or one whose time is up, keeps the history like any other.
+- **A revoked or removed profile** stays in the days it had, by its ID, until 30 days are over. No list shows a removed profile, so a program has no name for it.
+  A suspended user, or one whose time is up, keeps the history like any other.
+- **A deleted user** has no history: `usage.user` is `not_found` at once. The bytes of their last 24 hours stay in `usage.server`, of nobody, until they are
+  that old ([Deleting a user](#deleting-a-user)).
 - **`node`** is `local` in both. The bytes are stored for each profile on each node, so several servers can be summed later.
 - **A file that cannot be read.** `usage.server` leaves that user out and counts them in `unread`, so nobody takes a sum that is too low for the whole. `usage.user` of that
   user fails.
@@ -433,6 +435,69 @@ The renewal acts at once, in `users_limits_act`: whoever was refused connects wi
 renews only a user it reaches, and one that does not count for `max_users` only within it. With a `reference` a renewal is done once,
 also when the setting has changed since; the command then finishes a step that was not done the first time.
 
+### Deleting a user
+
+`users.delete` removes a user for good. `darban user delete USER --yes` and item 10 of a user in menu 2 are the same action, `act_user_delete`.
+
+**The order.** Everything is under the CA lock, from the first check to the last write.
+
+1. **The checks,** for every profile, also the revoked and the removed ones, before anything changes: `darban-core users delete-check`, then what a
+   revocation asks (`revoke_preconditions`). One that fails stops the whole deletion with nothing changed.
+2. **The revocations.** Every certificate of the user that is valid in the CA is revoked, whatever the user's file says of the profile. Then one CRL that
+   lists them all is published (`engine_revoke_all`), not one for each.
+3. **What is open.** The sessions end, and the links, the kept files and the recorded copies for the SSH user go.
+4. **The record.** `darban-core users delete` asks the CA again, removes the user's file, then their lines in the index, then their usage but
+   for the hours below. The removal of the file is the deletion.
+5. The audit log gets one line with the ID, the name and the bytes used in the period, and an automatic backup is made, since the one made with the CRL still
+   has the user.
+
+**A certificate that cannot be revoked here** stops it, when it may still connect. The answer names the profile and says why (the record `why`):
+
+| Word | The certificate |
+| --- | --- |
+| `lost` | The CA's database does not have it, and it is of this CA, or of one nobody knows. |
+| `other_ca` | It is of another CA, and the CA file of `server.conf` holds that CA, or cannot be read. |
+| `unmanaged` | Its name is the server's own in the CA, or one this tool cannot manage. |
+
+A certificate of a CA that `server.conf` does not accept cannot connect, and is no reason. The user can still be suspended, and the profile removed. A user whose
+file cannot be read cannot be deleted: nobody can say which certificates are theirs.
+
+**When it stops half way.** After the first revocation the result is `partial`, never `failed`, and the user stays listed until the last step. The same
+command finishes it: what is revoked is not revoked again, and a CRL that is missing is published.
+
+| It stops after | What there is | What finishes it |
+| --- | --- | --- |
+| a revocation in the CA | The CRL does not list it: `darban status` and the menu say so, as after one revocation that stops. | the same command, or `darban repair-crl` for the CRL alone |
+| the CRL | The user is listed with revoked profiles. | the same command |
+| the user's file | The user is gone. The lines of the index name a user who is not there, which is no claim on a profile; the usage is whole. | the next write of the index; the five-minute check, for the usage |
+| the index | The usage is whole. | the five-minute check |
+
+The index never lacks a profile somebody holds: the file goes first. `users-ended` and `darban-denied` are made from the users after it, and the five-minute
+check makes them again. No certificate of the user is valid when the file goes, so nothing makes another user for one
+([The users follow the CA](#the-users-follow-the-ca)).
+
+**One CRL for all.** A CRL is made from the whole database of the CA, and none is published that leaves out a certificate revoked there (`darban_verify_crl`).
+So the journal of a revocation that stopped is the same for one certificate and for many. With 500 profiles this saves 499 publications of
+4 to 8 seconds each on a large server. After five minutes of revoking (`REVOKE_SECONDS`) the CRL is published for those done, and the result
+is `partial`: a program always gets its answer within the 10 minutes a request may be pending.
+
+**Sessions.** OpenVPN is asked once who is connected. A session it cannot end is the record `open_session`, and does not hold the deletion up: the certificate is revoked.
+
+**What stays, on purpose:**
+
+- The names of the revoked certificates, in the CA's database and in the records of the clients. So the rule for a name that was used before holds, and
+  `darban list --all` still shows them.
+- The lines of the audit log, and the events in `events.since`.
+- The bytes of the last 24 hours, without a user, a profile or a day, so that `usage.server` does not drop. The file is
+  `usage/<ID>.json` still. The five-minute check removes it once nothing in it is that young (`darban-core users forget-usage`). It takes only a file whose user is not in
+  the store, never that of a damaged user, and nothing while a restore is unfinished. No backup holds it.
+- The backups made before. On the same server, one from before a revocation is refused, since it is older than the CA in use. One made between the
+  revocations and the end brings the user back in the list, and their certificates stay revoked. On a new server a backup from before the deletion brings the user
+  back, and their certificates are valid again.
+
+**What goes with the record.** The references: the same `users.create` makes a new user. The user no longer counts for `max_users`. A
+session's last bytes, or an event, that come after the deletion are of nobody: they are dropped, and nothing waits for them.
+
 ### Who is an active user
 
 `active` (`internal/users/active.go`) counts the active users of one program, by one rule (`counts`): a user counts while
@@ -477,6 +542,7 @@ is in [program-access.md](program-access.md).
 | `users.rename`, `users.set_volume`, `users.set_duration`, `users.set_start`, `users.set_reset` | owner, operator |
 | `profiles.rename`, `profiles.revoke` | owner, operator |
 | `profiles.add`, `profiles.remove` | owner, operator |
+| `users.delete` | owner, operator |
 | `plans.list`, `plans.get` | owner, operator, viewer |
 | `plans.create`, `plans.update`, `plans.remove` | owner, operator |
 
@@ -492,7 +558,8 @@ the name the new profile would get, or why it would be refused, so a name that c
 Menu 2, **Users and profiles**, lists the users, 20 to a page, and searches them as `users.list` does. A user opens
 with its limits and its profiles, and offers: add a profile (a certificate issued as menu 1 issues one, whose client
 is named for the user and the profile, then shared as a new client is), rename the user, rename a profile, revoke a
-profile (as menu 4 revokes a client), and remove one (revoked first when it is still active). `c` shows the table of
+profile (as menu 4 revokes a client), and remove one (revoked first when it is still active). The last entry deletes the user, after one question whose
+default is No, and goes back to the list. `c` shows the table of
 the certificates, as `darban list` does.
 
 ## The migration

@@ -830,6 +830,45 @@ if want menu; then
         "bash $BASE_DIR/darban profile revoke \"\$(<$WORK/revoke.id)\" --yes"
     left=$(awk -F '\t' '$1 == "V" && $6 ~ /^\/CN=scale-[0-9]+$/ {n++} END {print n + 0}' "$PKI/index.txt")
     [[ $left == "$revoke_next" ]] || { echo "FAIL: $left clients of the setup are still valid, not $revoke_next: a run did not revoke its client."; exit 1; }
+    # A user with 100 profiles is deleted: 100 revocations and one CRL. The profiles are those of 100 users of the setup, put
+    # together into the first of them.
+    for (( n = revoke_next - 99; n <= revoke_next; n++ )); do
+        printf -v id 'scale-%04d' "$n"
+        printf -v serial 'C0%030X' "$n"
+        cp -- "$PKI/issued/$id.crt" "$PKI/certs_by_serial/$serial.pem"
+        printf '%s\n' "$id"
+    done >"$WORK/delete.names"
+    python3 - /var/lib/darban/users "$WORK/delete.names" <<'EOF' >"$WORK/delete.id"
+import glob, json, os, sys
+names = set(open(sys.argv[2]).read().split())
+first, taken = None, 0
+for path in sorted(glob.glob(sys.argv[1] + "/*.json")):
+    if len(os.path.basename(path)) != 37:
+        continue
+    user = json.load(open(path))
+    if not any(p["id"] in names for p in user["profiles"]):
+        continue
+    taken += len(user["profiles"])
+    if first is None:
+        first, whose = user, path
+        continue
+    first["profiles"] += user["profiles"]
+    os.remove(path)
+for n, p in enumerate(first["profiles"]):
+    p["name"] = "P%d" % (n + 1)
+with open(whose, "w") as out:
+    json.dump(first, out)
+os.remove(sys.argv[1] + "/profiles.index")
+if taken != 100:
+    sys.exit("the users of the setup have %d of the 100 profiles" % taken)
+print(first["id"])
+EOF
+    darban sweep >/dev/null
+    delete_id=$(<"$WORK/delete.id")
+    measure delete-user "delete a user with 100 profiles, with about $revoked revoked before" 1 "darban user delete $delete_id --yes"
+    left=$(awk -F '\t' '$1 == "V" && $6 ~ /^\/CN=scale-[0-9]+$/ {n++} END {print n + 0}' "$PKI/index.txt")
+    [[ $left == "$(( revoke_next - 100 ))" ]] || { tail -n 20 "$WORK/delete-user.1.log"; echo "FAIL: $left clients of the setup are still valid, not $(( revoke_next - 100 )): the deletion did not revoke its 100."; exit 1; }
+    [[ ! -e /var/lib/darban/users/$delete_id.json ]] || { echo 'FAIL: the user is not deleted.'; exit 1; }
 fi
 
 # ---------- a backup of all of it ----------

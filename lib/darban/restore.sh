@@ -221,7 +221,8 @@ restore_put_users() {
             users+="${users:+ }$name"
         fi
         put+=("$name")
-        [[ $name != plans.json && -f $usage/$name && ! -v counted[$name] && ! -e $USAGE_DIR/$name ]] || continue
+        # Usage that is here for a user who was not is what stayed of one who was deleted: that of the backup takes its place.
+        [[ $name != plans.json && -f $usage/$name && ! -v counted[$name] ]] || continue
         counted[$name]=1 usages+="${usages:+ }$name"
     done
     if (( ${#put[@]} )); then journal_write "added_users=$users" "added_usage=$usages" || return 1; fi

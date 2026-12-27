@@ -8,6 +8,7 @@
 #   engine_issue <name> [days]                     issues the certificate and key of a client
 #   engine_profile_name, engine_profile_check, engine_profile_write   the profile of a client, from the endpoint list (clients.sh)
 #   engine_revoke <name> <serial>                  revokes a client and publishes the CRL
+#   engine_revoke_all <0|1> [<name> <serial>]...   revokes several clients and publishes one CRL
 #   engine_sessions_available, engine_sessions     who is connected now, with their bytes
 #   engine_sessions_open_to_all                    the interface that says so takes commands from any local process
 #   engine_moves_itself                            OpenVPN moves the bytes itself (no DCO)
@@ -48,6 +49,11 @@ engine_revoke() {
     # engine_revoke <name> <serial>: revoked in the CA, then a CRL that lists it, published (lib/darban/pki.sh). 1: not
     # revoked; ACT_PARTIAL: revoked in the CA, but the CRL that lists it was not published.
     revoke_and_publish "$@"
+}
+engine_revoke_all() {
+    # engine_revoke_all <0|1> [<name> <serial>]...: several clients revoked in the CA, then one CRL that lists them all; with 1
+    # a CRL also when none is given. What it sets and returns: revoke_all_and_publish (lib/darban/pki.sh).
+    revoke_all_and_publish "$@"
 }
 
 # ---------- sessions ----------

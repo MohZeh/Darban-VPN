@@ -451,6 +451,18 @@ remove_links_for() {
     [[ -d $LINK_DIR ]] || return 0
     links_locked drop_links_of "$1"
 }
+drop_links_among() {
+    # drop_links_among <name>...: every link of any of these names, in one look at the folder. 1: one could not be removed.
+    local meta name rc=0
+    local -A gone=()
+    for name in "$@"; do gone[$name]=1; done
+    for meta in "$LINK_DIR"/*.meta; do
+        [[ -f $meta && ! -L $meta ]] || continue
+        name=$(awk -F= '$1=="name" {print substr($0, 6); exit}' "$meta")
+        if [[ -n $name && -n ${gone[$name]:-} ]]; then link_drop "$meta" || rc=1; fi
+    done
+    return "$rc"
+}
 drop_links_of() {
     # Every link of the name: only revoke calls this, when no other certificate of the name is valid.
     local meta

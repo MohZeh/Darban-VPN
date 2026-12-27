@@ -27,7 +27,7 @@ var classes = map[string][]string{
 		"users.resume", "groups.suspend", "groups.resume", "groups.add_days", "groups.add_volume", "settings.plan",
 		"settings.apply", "settings.confirm", "cert.get", "settings.set", "dns.refresh", "geo.refresh", "backup.now", "backup.list",
 		"update.list", "crl.fix", "users.rename", "users.set_volume", "users.set_duration", "users.set_start",
-		"users.set_reset", "profiles.add", "profiles.remove", "plans.create", "plans.update", "plans.remove",
+		"users.set_reset", "profiles.add", "profiles.remove", "users.delete", "plans.create", "plans.update", "plans.remove",
 		"users.create", "users.addon", "sessions.end", "shares.create", "shares.end", "profiles.rename", "profiles.revoke",
 		"profiles.download"},
 	// Owners, operators and viewers read.
@@ -44,7 +44,7 @@ var classes = map[string][]string{
 // darban-core users, as the menu does. profiles.download is not one: it hands out a file, and comes with G7 and G8.
 var rootUsers = map[string]bool{"users.assign": true, "users.addon": true, "users.renew": true, "users.suspend": true, "users.resume": true, "users.list": true, "users.get": true, "users.create": true, "users.rename": true,
 	"users.set_volume": true, "users.set_duration": true, "users.set_start": true, "users.set_reset": true,
-	"profiles.rename": true, "profiles.add": true, "profiles.revoke": true, "profiles.remove": true,
+	"profiles.rename": true, "profiles.add": true, "profiles.revoke": true, "profiles.remove": true, "users.delete": true,
 	"plans.list": true, "plans.get": true, "plans.create": true, "plans.update": true, "plans.remove": true}
 
 // rootPrograms: root manages every program over SSH (G24), as the owner does through a console.
@@ -57,7 +57,7 @@ var marks = map[mark][]string{
 	markOwn: {"hello", "whoami", "plans.list", "plans.get", "users.list", "users.get", "users.create", "users.rename",
 		"users.set_volume", "users.set_duration", "users.set_start", "users.set_reset", "users.add_days", "users.add_volume",
 		"users.renew", "users.suspend", "users.resume", "users.addon", "users.expiring", "profiles.rename", "profiles.add",
-		"profiles.revoke", "profiles.remove", "profiles.download", "shares.create", "shares.list", "shares.end", "sessions.list",
+		"profiles.revoke", "profiles.remove", "users.delete", "profiles.download", "shares.create", "shares.list", "shares.end", "sessions.list",
 		"sessions.end", "events.since", "usage.user"},
 	markWhole: {"status", "jobs.list", "jobs.get", "settings.plan", "settings.apply", "settings.confirm", "settings.pending",
 		"settings.get", "settings.set", "cert.get", "dns.lists", "dns.refresh", "geo.refresh", "plans.create", "plans.update",

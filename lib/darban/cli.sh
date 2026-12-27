@@ -30,6 +30,7 @@ Usage: darban user create NAME [--plan ID] [--volume BYTES] [--days N] [--reset 
                               [--remaining fresh|add] [--reference TEXT] [--if-version N] [--caller CALLER]
        darban user suspend USER
        darban user resume USER
+       darban user delete USER --yes [--if-version N] [--caller CALLER]
        darban batch suspend USER...
        darban batch resume USER...
        darban batch add-days --days N USER...
@@ -64,6 +65,9 @@ USER is a user's ID, or its name when exactly one user has it; PROFILE is a prof
 user's profiles. Revoking and removing a profile are permanent, so they need --yes.
 Suspending a user refuses all their profiles at connect, ends their sessions and removes their open links, and revokes
 nothing; resuming lets the profiles that are not revoked connect again, and brings no link back.
+Deleting a user is permanent, so it needs --yes: every certificate of the user is revoked, their sessions, links and files on
+this server go, and the user is in no list any more. When it stops half way, the user stays listed, and the same command
+finishes it. A profile whose certificate cannot be revoked here and may still connect stops it before anything is changed.
 The days of a user count from the first connection, from when the user was made, or from a time: a DATE such as 2027-01-31 (UTC),
 or SECONDS since 1970. set-days 0 is no time limit. When the days end, the user is refused as a suspended one is, within five
 minutes, and nothing is revoked; more days, or a later start, let the same profiles connect again at once.
@@ -219,6 +223,11 @@ cli_parse() {
             cli_allow || return 2
             (( ${#words[@]} == 1 )) || { cli_bad "$CLI_COMMAND takes the user."; return 2; }
             CLI_REF=${words[0]} ;;
+        'user delete')
+            cli_allow if-version caller || return 2
+            (( ${#words[@]} == 1 )) || { cli_bad 'user delete takes the user.'; return 2; }
+            CLI_REF=${words[0]}
+            if (( ! CLI_YES )); then cli_bad 'user delete is permanent: nothing was changed. Say --yes to do it.'; return 2; fi ;;
         'batch suspend'|'batch resume'|'batch add-days'|'batch add-volume')
             case $CLI_COMMAND in
                 'batch add-days') cli_allow days || return 2
@@ -467,6 +476,11 @@ cli_do_user_resume() {
     users_ready || true
     cli_find_user "$CLI_REF" || return
     act_user_suspend "$CLI_USER_ID" resume
+}
+cli_do_user_delete() {
+    users_ready || true
+    cli_find_user "$CLI_REF" || return
+    act_user_delete "$CLI_USER_ID" ${CLI_CALLER:+--caller "$CLI_CALLER"} ${CLI_IF_VERSION:+--if-version "$CLI_IF_VERSION"}
 }
 cli_do_batch_suspend() { users_ready || true; act_batch suspend '' "${CLI_IDS[@]}"; }
 cli_do_batch_resume() { users_ready || true; act_batch resume '' "${CLI_IDS[@]}"; }

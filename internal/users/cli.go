@@ -104,6 +104,19 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
   profile-remove [--id USER] --profile CN
   suspend --id USER, resume --id USER
            each prints "user ID VERSION"; a user's change of status is the same again, and changes nothing
+  delete-check --id USER --pki DIR --server-serial HEX [--server-ca FILE] [--caller CALLER] [--if-version N]
+           what must happen before the user can be deleted; writes nothing. Prints "user ID NAME", then "profile CN" for every
+           profile, revoked and removed ones too, "revoke CN" for each whose certificate is valid in the CA, and "blocked CN
+           lost|other_ca|unmanaged NAME" for each that may still connect and cannot be revoked here: the CA's database does
+           not have it, it is of another CA that FILE, the CA file of server.conf, holds, or this tool cannot manage it. With
+           no FILE, or one that cannot be read, every CA counts as accepted. The caller holds the CA lock
+  delete --id USER --pki DIR --server-serial HEX [--server-ca FILE] [--caller CALLER]
+           removes the user, once their certificates are revoked and the CRL is published; refused while one may still connect.
+           Prints "deleted ID USED PROFILES NAME": the bytes that counted in the period, "-" when they cannot be read, and how
+           many profiles there were. Of the usage only the bytes of the last 24 hours stay, of nobody
+  forget-usage
+           removes what stayed of the usage of the users who are gone, once it is older than 24 hours; prints "forgotten N"
+           when there was any
   denied [--list FILE] [--pki DIR] [--watch DIR --asked CS]
            one "denied CN" for each active profile of a user who is suspended, whose time is up or whose volume is used up:
            what the connection script refuses, and with --pki also for each profile that was revoked or removed and that the CA's database
@@ -215,6 +228,9 @@ var commands = map[string][2][]string{
 	"servable":       {{"profile"}, nil},
 	"suspend":        {{"id"}, nil},
 	"resume":         {{"id"}, nil},
+	"delete-check":   {{"id", "pki", "server-serial"}, {"server-ca", "caller", "if-version"}},
+	"delete":         {{"id", "pki", "server-serial"}, {"server-ca", "caller"}},
+	"forget-usage":   {nil, nil},
 	"denied":         {nil, {"list", "pki", "watch", "asked"}},
 	"connected":      {{"uptime"}, {"watch"}},
 	"count":          {nil, {"meter"}},
@@ -228,7 +244,7 @@ var commands = map[string][2][]string{
 var optionNames = []string{"dir", "identity", "backup", "pki", "ledger", "server-serial", "search", "status", "page", "per-page",
 	"shares", "id", "name", "plan", "profile", "bytes", "days", "start", "reset", "kind", "profiles",
 	"profile-name", "caller", "certs", "names", "program", "reference", "digest", "if-version", "uptime", "list", "meter", "watch", "asked",
-	"remaining", "default-remaining"}
+	"remaining", "default-remaining", "server-ca"}
 
 func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -392,6 +408,39 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		unlisted(m.Unlisted)
 		valid(m.Valid)
+	case "delete-check":
+		var d Deletion
+		if d, err = store.CheckDelete(by, o("id"), DeleteSources{PKI: o("pki"), ServerSerial: o("server-serial"), ServerCA: o("server-ca")}); err != nil {
+			return err
+		}
+		w.Write("user", d.ID, d.Name)
+		for _, p := range d.Profiles {
+			w.Write("profile", p)
+		}
+		for _, p := range d.Revoke {
+			w.Write("revoke", p)
+		}
+		for _, b := range d.Blocked {
+			w.Write("blocked", b.Profile, b.Why, b.Name)
+		}
+	case "delete":
+		var d Deleted
+		if d, err = store.Delete(by, o("id"), DeleteSources{PKI: o("pki"), ServerSerial: o("server-serial"), ServerCA: o("server-ca")}); err != nil {
+			return err
+		}
+		used := "-"
+		if d.Used != nil {
+			used = strconv.FormatUint(*d.Used, 10)
+		}
+		w.Write("deleted", d.ID, used, strconv.Itoa(d.Profiles), d.Name)
+	case "forget-usage":
+		var n int
+		if n, err = store.ForgetUsage(root); n > 0 {
+			w.Write("forgotten", strconv.Itoa(n))
+		}
+		if err != nil {
+			return err
+		}
 	case "merge-check":
 		var clashes []Clash
 		if clashes, err = store.MergeClashes(o("backup")); err != nil {

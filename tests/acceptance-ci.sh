@@ -1216,6 +1216,35 @@ s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(100); open(sys
     disconnect
     echo 'PASS: a session that a suspension could not end is ended by the next five-minute check.'
 
+    # A user with two profiles, one of them connected, is deleted: the session ends, neither profile connects again, and nothing
+    # brings the user back.
+    d_user=$(darban user create apidelete --json | python3 -c 'import json, sys; print(next(r["fields"]["id"] for r in json.load(sys.stdin)["records"] if r["kind"] == "user"))')
+    darban profile add "$d_user" Tablet >/dev/null
+    d_users() { "$CORE" users list --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --search "$1" | grep -c '^user' || true; }
+    d_open() { darban connected | grep apidelete >/dev/null; }
+    mapfile -t d_profiles < <("$CORE" users get --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --id "$d_user" | awk -F '\t' '$1 == "profile" {print $2}')
+    [[ ${#d_profiles[@]} == 2 && $(d_users apidelete) == 1 ]] || { echo "FAIL: the user has ${#d_profiles[@]} profiles, not 2."; exit 1; }
+    for id in "${d_profiles[@]}"; do
+        api_ok profiles.download "{\"user\":\"$d_user\",\"profile\":\"$id\"}" | api_field result.file >"$LOG/api-delete-$id.ovpn"
+    done
+    connect "$LOG/api-delete-${d_profiles[0]}.ovpn" "$LOG/api-delete-1.log" || { echo 'FAIL: the profile does not connect before the deletion.'; tail -n 30 "$LOG/api-delete-1.log"; exit 1; }
+    d_open || { echo 'FAIL: the session of the user is not listed.'; darban connected; exit 1; }
+    out=$(api_ok users.delete "{\"user\":\"$d_user\"}")
+    [[ $(api_field result.id <<<"$out") == "$d_user" ]] || { echo "FAIL: users.delete: $out"; exit 1; }
+    for _ in $(seq 1 10); do d_open || break; sleep 0.5; done
+    if d_open; then echo 'FAIL: the session of a deleted user stays open.'; darban connected; exit 1; fi
+    disconnect
+    for id in "${d_profiles[@]}"; do
+        refused "$LOG/api-delete-$id.ovpn" "$LOG/api-delete-2.log" 'certificate revoked' || { echo 'FAIL: a profile of a deleted user connects.'; tail -n 15 "$LOG/api-delete-2.log"; exit 1; }
+        disconnect
+    done
+    darban sweep
+    printf '0\n' | darban >/dev/null
+    [[ $(d_users apidelete) == 0 && $(d_users "${d_profiles[0]}") == 0 ]] || { echo 'FAIL: the deleted user is back in the list.'; exit 1; }
+    out=$(api_send "{\"verb\":\"users.get\",\"session\":$api_session,\"params\":{\"user\":\"$d_user\"}}")
+    [[ $(api_field status <<<"$out") == failed ]] || { echo "FAIL: users.get finds a deleted user: $out"; exit 1; }
+    echo 'PASS: users.delete through the socket ends the real session, neither profile connects again, and the five-minute check brings nobody back.'
+
     # A certificate whose user could not be made gets one when the menu opens.
     rc=0
     out=$(DARBAN_TEST_FAIL=users_create darban user create nouser --json) || rc=$?

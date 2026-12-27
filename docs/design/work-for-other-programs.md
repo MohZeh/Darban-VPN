@@ -39,6 +39,8 @@ The code is under the MIT License: a program that copies a part keeps the copyri
   3. mark the order *done*; or, when the core refused it, give the units back.
 
   After a stop, the shop asks the core again for each pending order, with the same `reference`.
+- **A user can be deleted** (`users.delete`), and their `reference` goes with them. So the shop asks again only for an order that is still pending: for a user it had
+  deleted, the same order number would make a new one.
 - **The core is not the place to look up a customer.** It knows which program a user belongs to, not which agent or
   buyer. The shop keeps that.
 

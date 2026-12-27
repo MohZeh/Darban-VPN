@@ -40,6 +40,7 @@ Press `2` **Users and profiles**. It lists the users, 20 to a page. Type a user'
 - change the days: how long the user may connect ([below](#give-a-user-a-number-of-days)).
 - change the volume: how much the user may download and upload ([below](#give-a-user-a-volume)).
 - renew the user: new days and a new volume ([below](#renew-a-user)).
+- delete the user (permanent), with all their profiles ([below](#delete-a-user)).
 
 Type `c` in the list to see the certificates. The table shows who is valid, when each certificate expires, and when each device was last seen: `now`, `12 min ago`, or `never`, which means not since [connection events](advanced.md#connection-events) were turned on. The end of a session counts when the server closes it, which can be up to about two minutes after the device went away. Revoked clients are hidden, and the tool offers to show them. `sudo darban list` prints the same table.
 
@@ -103,6 +104,20 @@ The count of the volume starts again. The profiles stay as they are, so the pers
 - A renewal makes no new certificate. If one ends before the new days do, the tool says so with its name and the date: add a new profile before then.
 
 In **7 Settings**, `12` **Renewal before the end** sets what Enter means in step 3. It is **start fresh** at first.
+
+## Delete a user
+
+To remove a person with all their devices:
+
+1. Open the user in `2` **Users and profiles**, and choose `10` **Delete the user (permanent)**.
+2. Read what goes. Enter keeps the user. To delete, press `2`, then Enter.
+
+This cannot be undone. Every profile of the user is revoked and never connects again, their open connections end, and their links and the files kept for them on this server go. Then the user goes too: the name, the days, the volume and the usage are deleted, and no list shows the user any more. To block a person only for a while, suspend them instead: `sudo darban user suspend USER`.
+
+- **If it stops half way,** the tool says what is left, and the user stays in the list. Delete the user again: it goes on where it stopped.
+- **If a certificate cannot be revoked here** and may still connect, for example after a restore of another CA, the tool names the profile and changes nothing. You can still suspend the user, or remove that profile.
+- **What stays:** the names of the revoked certificates, in the CA and in `sudo darban list --all`, and the lines of the audit log. The traffic of the user's last 24 hours, without a name, still counts in the traffic of the server for a day.
+- **Backups made before still have the user.** On this server such a backup never lets the old profiles connect again. If you restore it on a new server, the user comes back and the old profiles may work: delete the user again there. With a key for automatic backups set, a new backup without the user is made at once.
 
 ## Send a profile again
 
@@ -196,6 +211,7 @@ sudo darban user renew USER [--plan ID] [--volume BYTES] [--days N] [--reset nev
     [--remaining fresh|add] [--reference TEXT] [--if-version N] [--caller CALLER]
 sudo darban user suspend USER
 sudo darban user resume USER
+sudo darban user delete USER --yes [--if-version N] [--caller CALLER]
 sudo darban batch suspend USER...
 sudo darban batch resume USER...
 sudo darban batch add-days --days N USER...
@@ -222,7 +238,8 @@ sudo darban expiring [--days N]
 - **Suspend and resume.** `user suspend` refuses every profile of the user at connect, ends their open sessions and removes their open links, and revokes nothing. `user resume` lets the profiles that are not revoked connect again; it brings no link back. Both can be run again: the second run changes nothing, or finishes what the first left (the result then says what, with exit status 3). A session that could not be ended at that moment ends at the next five-minute check.
 - **Groups.** `batch` runs one action on 1 to 50 users at once, each by ID and once, under one lock, and says what it did for each user. A user that fails does not stop the others; the exit status is 3 when any user is not done. A suspension writes the list of refused connections once for the whole group, before it ends any session. Without the management interface of OpenVPN a suspension is partial, because a session that is open cannot be ended or known to be absent: the users are suspended and refused at connect all the same, and each says so. There is no group revoke and no group renew.
 - **A certificate signed, and its issue unfinished.** If issuing fails after the CA signed, the result is partial, never failed: the certificate is valid, and its user is not made. Revoke it from menu 4 if it is not wanted.
-- **Nothing is asked.** `revoke` and `remove` are permanent, so they need `--yes`. Without it nothing is changed and the exit status is 2. A profile that is still valid is revoked first by `remove`.
+- **Delete.** `user delete` revokes every profile of the user, ends their connections, links and files, and removes the user last. If it stops after something was revoked, the exit status is 3, the user is still listed, and the same command finishes it. If a certificate stands in the way, nothing is changed and the exit status is 1. See [Delete a user](#delete-a-user).
+- **Nothing is asked.** `revoke`, `remove` and `user delete` are permanent, so they need `--yes`. Without it nothing is changed and the exit status is 2. A profile that is still valid is revoked first by `remove`.
 - **Names.** A name with a line break or any other control character is refused, and no file is made. A name never goes into the profile as a directive of OpenVPN.
 - **`profile share`** keeps the profile on the server, with the copy for the SSH user, and prints the commands that fetch it, as menu 5 does.
 - **`profile link`** makes a temporary link, as menu 5 does, and prints its ID and address. It asks nothing, so the link port and a certificate must be there already: make the first link from the menu. **`profile end-link`** ends an open link by that ID.

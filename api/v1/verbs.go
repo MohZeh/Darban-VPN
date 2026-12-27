@@ -120,6 +120,7 @@ var verbs = []Verb{
 	verb[ProfilesAddParams, User]("profiles.add", AreaUser),
 	verb[ProfileRef, User]("profiles.revoke", AreaUser),
 	verb[ProfileRef, User]("profiles.remove", AreaUser),
+	verb[UserRef, Removed]("users.delete", AreaUser),
 	verb[ProfilesDownloadParams, ProfileFile]("profiles.download", AreaUser),
 	verb[PlansListParams, Plans]("plans.list", AreaUser),
 	verb[PlanRef, Plan]("plans.get", AreaUser),
