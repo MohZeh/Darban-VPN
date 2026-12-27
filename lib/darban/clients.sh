@@ -1524,7 +1524,7 @@ act_user_delete() {
     # listed after something was revoked; why <word>:<profile> when a certificate stands in the way.
     # ACT_NOT_FOUND, ACT_CONFLICT (--if-version): as users_refusal_rc; ACT_UNAVAILABLE: a certificate stands in the way;
     # 1: nothing was changed; ACT_PARTIAL: not all of it was done.
-    local user=$1 out said kind a b c uname='' rc=0 left=0 publish=0 pending name used count why=''
+    local user=$1 out said kind a b c uname='' rc=0 left=0 publish=0 pending name used count obstacle=''
     local -a profiles=() revoke=() pairs=() caller=() ended=() cut=()
     local -A serials=() waits=()
     shift
@@ -1547,12 +1547,12 @@ act_user_delete() {
                     other_ca) warn "The profile $(safe_text "$c") ($a) stands in the way: its certificate is of another CA that server.conf trusts, so it may still connect, and only that CA can revoke it." ;;
                     *) warn "The profile $(safe_text "$c") ($a) stands in the way: this tool cannot revoke a certificate of that name." ;;
                 esac
-                why=${why:-$b:$a} ;;
+                obstacle=${obstacle:-$b:$a} ;;
         esac
     done <<<"$out"
-    if [[ -n $why ]]; then
+    if [[ -n $obstacle ]]; then
         warn 'The user was not deleted, and nothing was changed. The user can be suspended, and the profile removed.'
-        record why "$why"
+        record why "$obstacle"
         return "$ACT_UNAVAILABLE"
     fi
     if (( ${#profiles[@]} )); then
