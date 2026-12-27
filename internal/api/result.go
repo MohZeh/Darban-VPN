@@ -40,11 +40,14 @@ const (
 	// partResult: the request was done, and its result could not be read or built: it holds only what is known.
 	partResult = "result"
 	// partSession: a session is not as the verb leaves it: the connection of a revoked profile may still be open
-	// (profiles.revoke, profiles.remove), none was opened after the password was set (auth.setup), or those of a program or
-	// of a person could not be ended after a change (programs.*, persons.*, account.*).
+	// (profiles.revoke, profiles.remove, users.delete), none was opened after the password was set (auth.setup), or those of a
+	// program or of a person could not be ended after a change (programs.*, persons.*, account.*).
 	partSession = "session"
 	// partProfile: the profile is revoked, and is still listed (profiles.remove). darban says it in the same word.
 	partProfile = "profile"
+	// partUser: certificates of the user are revoked, and the user is still listed (users.delete). darban says it in the
+	// same word.
+	partUser = "user"
 	// partSSH: a change of a program is saved, and authorized_keys of darban-api could not be written again, so the SSH
 	// keys it held still sign in (programs.*). darban-core programs says it with exit status 1.
 	partSSH = "ssh"

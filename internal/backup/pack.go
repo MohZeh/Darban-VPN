@@ -136,7 +136,9 @@ func collect(o PackOptions) ([]source, error) {
 	}
 	if o.Usage != "" {
 		for _, n := range list(o.Usage) {
-			if user, ok := usage.UserFile(n); ok {
+			// What stays for a day of a user who was deleted is in no backup: only the usage of a user the backup holds is.
+			user, ok := usage.UserFile(n)
+			if _, statErr := os.Lstat(filepath.Join(o.Users, n)); ok && statErr == nil {
 				if r, readErr := usage.Read(o.Usage, user); readErr == nil && r != nil {
 					try("usage/"+n, filepath.Join(o.Usage, n))
 				}

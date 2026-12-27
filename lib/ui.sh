@@ -275,6 +275,8 @@ choose_one() {
             for i in 1 2 3 4 5 6 7 8 9; do
                 if [[ $key == "$i" || $key == "${FA_DIGITS[i]}" || $key == "${AR_DIGITS[i]}" ]]; then digit=$i; fi
             done
+            # One key chooses a row, so 0 is the tenth: typing 10 ends there too.
+            if [[ $key == 0 || $key == "${FA_DIGITS[0]}" || $key == "${AR_DIGITS[0]}" ]]; then digit=10; fi
             case $key in
                 '') answer=$selected ;;
                 $'\t') selected=$(( selected % n + 1 )) ;;

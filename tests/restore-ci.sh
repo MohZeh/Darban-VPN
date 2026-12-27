@@ -233,6 +233,16 @@ grep 'Nothing on this server was changed' "$LOG/up.log" >/dev/null
 systemctl is-active --quiet "$UNIT"
 echo 'PASS: an archive changed to run a program is refused, and nothing changes.'
 
+# A user deleted since the backup: on this server the backup does not make their certificate valid again.
+darban user delete a1 --yes >"$LOG/delete.log"
+before=$(state)
+if printf '2\n' | darban restore "$LOG/backup.tar" --ca-fingerprint "$fp" 2>&1 | tee "$LOG/deleted-since.log"; then echo 'FAIL: the restore would make the certificate of a deleted user valid again.'; exit 1; fi
+grep 'this backup is older than the CA in use here' "$LOG/deleted-since.log" >/dev/null
+[[ $(state) == "$before" ]]
+if connect "$LOG/a1.ovpn" "$LOG/deleted.log"; then echo 'FAIL: a profile of a deleted user connects.'; exit 1; fi
+disconnect
+echo 'PASS: on the same server a backup from before a user was deleted leaves their certificate revoked.'
+
 # T53 and T33: the server is lost. A new one, with a new CA, gets the backup back, anchored by a profile from a
 # device. Its revocations since cannot be known, and the restore says so.
 # The restores above left what they replaced, which goes too; the encrypted backups stay.
@@ -267,7 +277,9 @@ systemctl is-enabled --quiet "$UNIT"
 grep -qx "client-connect /usr/local/libexec/darban-ovpn-event" "$CONF"
 connect "$LOG/a1.ovpn" "$LOG/after-restore.log"
 disconnect
-echo 'PASS: on a new server, the backup comes back, and a profile made before connects.'
+users_named() { /usr/local/lib/darban/darban-core users list --dir /var/lib/darban/users --identity /var/lib/darban/identity.json --search "$1" | awk -F '\t' -v n="$1" '$1 == "user" && $5 == n' | grep -c . || true; }
+[[ $(users_named a1) == 1 ]] || { echo 'FAIL: the user deleted after the backup did not come back with it.'; exit 1; }
+echo 'PASS: on a new server, the backup comes back, and a profile made before connects, also that of a user deleted after it.'
 grep -qx 'local \* 1194 udp' "$CONF" && grep -qx 'local \* 4443 tcp' "$CONF"
 if grep -q '^port \|^proto ' "$CONF"; then echo 'FAIL: the restored server.conf of both has a port or proto line.'; exit 1; fi
 grep -qx 'explicit-exit-notify 1' "$CONF"

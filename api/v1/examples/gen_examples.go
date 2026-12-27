@@ -290,6 +290,7 @@ var examples = map[string]ex{
 		})},
 	"profiles.revoke": {v1.ProfileRef{User: userID, Profile: profile2},
 		userWith(func(u *v1.User) { u.Version, u.Profiles[1].Status, u.Profiles[1].Revoked = 8, v1.ProfileRevoked, now })},
+	"users.delete": {v1.UserRef{User: userID, IfVersion: 7}, v1.Removed{ID: userID}},
 	"profiles.remove": {v1.ProfileRef{User: userID, Profile: profile2},
 		userWith(func(u *v1.User) { u.Version, u.Profiles = 8, u.Profiles[:1] })},
 	"profiles.download": {v1.ProfilesDownloadParams{ProfileRef: v1.ProfileRef{User: userID, Profile: profile1}, Transport: v1.TransportUDP},

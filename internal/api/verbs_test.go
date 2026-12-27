@@ -326,6 +326,28 @@ func TestEventsAreTheCallersOwn(t *testing.T) {
 	}
 }
 
+// The events of a user who was deleted stay in the log. Nobody can say any more whose user that was, so only who reaches every
+// user sees them, and next still passes them.
+func TestTheEventsOfADeletedUser(t *testing.T) {
+	srv := newServer(t)
+	srv.Host.Events.Append(eventlog.Connected, srv.sara, saraProfile, "")
+	srv.Host.Events.Append(eventlog.Connected, srv.omid, omidProfile, "")
+	for _, id := range []string{srv.sara, srv.omid} {
+		if err := os.Remove(filepath.Join(srv.Host.Users.Dir, id+".json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got v1.Events
+	result(t, srv.as(srv.mine, "events.since", `{"since":0}`), &got)
+	if len(got.Events) != 0 || got.Next != 2 {
+		t.Errorf("for the service whose user it was: %+v", got)
+	}
+	result(t, srv.as(srv.owner, "events.since", `{"since":0}`), &got)
+	if len(got.Events) != 2 {
+		t.Errorf("for the owner: %+v", got)
+	}
+}
+
 func TestStatusSaysTheFreeAddresses(t *testing.T) {
 	srv := newServer(t)
 	srv.answer = `{"version":1,"kind":"status","generated":5,"ok":true,"counts":{"ok":1,"warn":0,"bad":0,"info":0},` +

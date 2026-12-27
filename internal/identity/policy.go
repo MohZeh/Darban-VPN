@@ -259,6 +259,7 @@ var table = []verb{
 	v("profiles.add", "G20", ScopeManage, staff, "root", "own"),
 	v("profiles.revoke", "G20", ScopeManage, staff, "root", "own"),
 	v("profiles.remove", "G20", ScopeManage, staff, "root", "own"),
+	v("users.delete", "G20", ScopeManage, staff, "root", "own"),
 	v("profiles.download", "G20", ScopeRead, staff, "own"),
 	v("plans.list", "G20", ScopeRead, readers, "root", "own"),
 	v("plans.get", "G20", ScopeRead, readers, "root", "own"),
@@ -292,7 +293,7 @@ var built = map[string]bool{
 	// G20.
 	"users.list": true, "users.get": true, "users.create": true, "users.rename": true, "users.set_volume": true,
 	"users.set_duration": true, "users.set_start": true, "users.set_reset": true, "profiles.rename": true,
-	"profiles.add": true, "profiles.revoke": true, "profiles.remove": true, "plans.list": true, "plans.get": true,
+	"profiles.add": true, "profiles.revoke": true, "profiles.remove": true, "users.delete": true, "plans.list": true, "plans.get": true,
 	"plans.create": true, "plans.update": true, "plans.remove": true,
 	// G23: the add-ons.
 	"users.addon": true,

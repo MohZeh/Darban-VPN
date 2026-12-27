@@ -224,8 +224,9 @@ The contract has no status of its own for these. They are `partial`, with a part
 | --- | --- | --- |
 | `outcome` | Whether the verb acted, or how far, is not known: its command was started, and was killed, wrote no result document, or one that contradicts itself (exit 3 without a `partial` record too); or OpenVPN was asked to end a session and did not answer. | what the state shows now, or only the ID the caller sent |
 | `result` | The verb acted, and its result could not be read or built: the user, the settings, the link's address, the job's ID, or the deadline of a plan. | only what is known, such as the user's ID |
-| `session` | A profile is revoked, and a connection it has open could not be ended (`profiles.revoke`, `profiles.remove`); a password is set, and no session was opened (`auth.setup`); or a change of a program, of a person or of the own account is saved, and the sessions it ends could not be ended. | the verb's |
+| `session` | A profile is revoked, and a connection it has open could not be ended (`profiles.revoke`, `profiles.remove`, `users.delete`); a password is set, and no session was opened (`auth.setup`); or a change of a program, of a person or of the own account is saved, and the sessions it ends could not be ended. | the verb's |
 | `profile` | The profile is revoked, and is still listed (`profiles.remove`): the same verb again finishes it. | the user |
+| `user` | Certificates of the user are revoked, and the user is still listed (`users.delete`): the same verb again finishes it. Without this part the user is deleted. | the user's ID |
 | `ssh` | A change of a program is saved, and `authorized_keys` of the account `darban-api` could not be written again: the SSH keys it held still sign in, though the key of a program that is disabled or removed is refused at once. Root runs `darban programs access remote` again. | the verb's |
 
 A caller never sends the same thing again after `outcome`: it looks at the state first. A command that changed nothing
@@ -270,7 +271,7 @@ An action has one path, whoever asks for it: the menu, the command line or a pro
 | `persons.*` | the directory (`internal/identity`), as `darban persons` |
 | `account.*`, `auth.*` | `internal/auth` |
 | `programs.*` | the store of programs, as `darban-core programs` |
-| `users.set_*`, `profiles.remove`, `profiles.revoke`, `profiles.add`, `users.create`, `shares.*`, and what else changes the CA, a file, a link or who may connect | a command of `darban` with `--json`, which is the menu's own action |
+| `users.set_*`, `users.delete`, `profiles.remove`, `profiles.revoke`, `profiles.add`, `users.create`, `shares.*`, and what else changes the CA, a file, a link or who may connect | a command of `darban` with `--json`, which is the menu's own action |
 
 - **The version.** `if_version` is compared by the store, under the lock the change is written under. Of two callers who saw
   the same version one wins, and the other gets `conflict`, with nothing changed. It is compared only after the caller is
@@ -280,6 +281,9 @@ An action has one path, whoever asks for it: the menu, the command line or a pro
   held up, as `darban persons` is not.
 - **`plans.update`** changes only the values it is given. The others are the plan's as it is under the lock.
 - **`profiles.remove`** revokes a profile that is active first, as the menu does, and then takes it off every list.
+- **`users.delete`** runs `darban user delete` ([Deleting a user](users-and-profiles.md#deleting-a-user)). The result is the user's ID. A deletion that is `partial` with the
+  part `user` changed the user's version, so the caller leaves `if_version` out of the next one, or reads the user first. After one that is done, the same
+  verb is `not_found`. A certificate that stands in the way is `unavailable`, and nothing was changed: `detail` ends with the reason and the profile, as in `lost:<ID>`.
 - **A file that cannot be read** (H6) is listed in `damaged` of `users.list` only for a caller who reaches every user. A
   service with the reach `own` gets `internal`, and is not told which file it is.
 
@@ -366,7 +370,7 @@ The backups and the blocklist. Both ways, the menu and the interface, run the sa
   The core runs `darban` with `DARBAN_CALLER=api` in its environment, and every command that would have finished it is then
   `unavailable` and changes nothing.
 - **Why a command changed nothing.** A command may add a record `why` with one word, which ends the `detail` of the answer:
-  `restore_unfinished`, `no_key` (no backup key is set) or `no_age` (the package age is not installed).
+  `restore_unfinished`, `no_key` (no backup key is set), `no_age` (the package age is not installed), or what stands in the way of `users.delete`.
 
 ## What G18 adds, part 2: the restore
 

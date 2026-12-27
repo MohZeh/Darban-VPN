@@ -63,8 +63,8 @@ lib/darban/pki.sh	generate_and_publish_crl	[[ -n $must_list ]] && 	false && 	tes
 lib/darban/pki.sh	generate_and_publish_crl	darban_publish_crl "$DARBAN_PKI/crl.pem" || {	darban_publish_crl "$DARBAN_PKI/crl.pem" || true || {	test_index_rollback_cannot_unrevoke	a refused publication is reported as done
 
 # Revoking a client
-lib/darban/pki.sh	revoke_and_publish	run_easyrsa revoke "$name" || {	run_easyrsa revoke "$name" || true || {	test_a_revocation_says_at_which_step_it_stopped	a revocation Easy-RSA refused is not noticed here
-lib/darban/pki.sh	revoke_and_publish	[[ $(index_state_of_serial "$client_serial") == R ]] || {	true || {	test_a_revocation_says_at_which_step_it_stopped	the CA database is not asked whether it is revoked
+lib/darban/pki.sh	revoke_in_ca	run_easyrsa revoke "$name" || {	run_easyrsa revoke "$name" || true || {	test_a_revocation_says_at_which_step_it_stopped	a revocation Easy-RSA refused is not noticed here
+lib/darban/pki.sh	revoke_in_ca	[[ $(index_state_of_serial "$client_serial") == R ]] || {	true || {	test_a_revocation_says_at_which_step_it_stopped	the CA database is not asked whether it is revoked
 lib/darban/pki.sh	revoke_and_publish	generate_and_publish_crl "$client_serial" || {	generate_and_publish_crl || {	test_a_revocation_says_at_which_step_it_stopped	the new CRL is not asked whether it lists the client
 lib/darban/pki.sh	revoke_and_publish	generate_and_publish_crl "$client_serial" || {	generate_and_publish_crl "$client_serial" || true || {	test_failed_crl_after_revoke_can_be_finished	a client OpenVPN still accepts is called revoked
 lib/darban/pki.sh	revoke_and_publish	return "$ACT_PARTIAL"	return 1	test_a_revocation_says_at_which_step_it_stopped	a client revoked in the CA only is called not revoked

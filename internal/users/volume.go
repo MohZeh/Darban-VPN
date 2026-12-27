@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/ledger"
 	"github.com/MohZeh/Darban-VPN/internal/usage"
 )
@@ -303,7 +304,12 @@ func (s *Store) Count(boot string, seen []Traffic, now *usage.Reading) ([]Counte
 	}
 	users := make([]*User, len(ids))
 	failed := make([]error, len(ids))
-	each(len(ids), func(i int) { users[i], failed[i] = s.readUser(ids[i]) })
+	each(len(ids), func(i int) {
+		if users[i], failed[i] = s.readUser(ids[i]); errors.Is(failed[i], identity.ErrNotFound) {
+			// A line of the index whose user is gone: the profile is nobody's, so there is nothing to wait for.
+			users[i], failed[i] = nil, nil
+		}
+	})
 	release()
 	at := s.now()
 	began, err := s.began(at)
@@ -312,14 +318,14 @@ func (s *Store) Count(boot string, seen []Traffic, now *usage.Reading) ([]Counte
 	}
 	records := make([]*usage.Record, len(ids))
 	each(len(ids), func(i int) {
-		if failed[i] == nil {
+		if users[i] != nil && failed[i] == nil {
 			records[i], failed[i] = usage.Read(s.UsageDir(), ids[i])
 		}
 	})
 	var write []*usage.Record
 	var whose []int
 	for i, u := range users {
-		if failed[i] != nil {
+		if u == nil || failed[i] != nil {
 			continue
 		}
 		r := records[i]

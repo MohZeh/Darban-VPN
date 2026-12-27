@@ -319,3 +319,29 @@ func TestReadAndWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatStaysOfADeletedUser(t *testing.T) {
+	now := int64(1800000000)
+	r := New(user, now-30*hour)
+	r.Hour, r.Day = now/hour-23, now/day-1
+	r.Boot, r.Limited, r.Renewal = boot, true, strings.Repeat("e", 32)
+	r.Profiles = []Profile{
+		{ID: "one", Node: "local", Used: 500, Hours: []uint64{1, 2}, Days: []uint64{5, 6}, Sessions: []Session{{9, 9}}},
+		{ID: "two", Node: "local", Used: 100, Hours: []uint64{10}, Gone: 7},
+	}
+	want := r.LastHours(now, Hours)
+	left := r.Anonymous(now)
+	if left == nil || left.Validate() != nil || len(left.Profiles) != 1 || left.Used() != 0 || left.Boot != "" || left.Limited || left.Renewal != "" ||
+		len(left.Profiles[0].Days) != 0 || len(left.Profiles[0].Sessions) != 0 || !slices.Equal(left.LastHours(now, Hours), want) {
+		t.Fatalf("what stays: %+v, want the hours %v", left, want)
+	}
+	if again := left.Anonymous(now + hour); again != left {
+		t.Errorf("an hour later it is another record: %+v", again)
+	}
+	if after := left.Anonymous(now + 2*hour); after != nil {
+		t.Errorf("a day after the last byte something stays: %+v", after)
+	}
+	if none := New(user, now).Anonymous(now); none != nil {
+		t.Errorf("of a user who used nothing: %+v", none)
+	}
+}

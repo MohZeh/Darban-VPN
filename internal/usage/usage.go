@@ -397,6 +397,27 @@ func (r *Record) LastHours(now int64, n int) []uint64 {
 	return out
 }
 
+// gone is the one profile of a record that is of nobody any more (Anonymous).
+const gone = "deleted"
+
+// Anonymous is what may stay of r once its user is deleted: the bytes of the last 24 hours, of all profiles together. There
+// are no profile, no day, no session and no count in it. It is nil when nothing moved in those hours. Of a record that is
+// anonymous already it is the same record, so a file is not written again for it.
+func (r *Record) Anonymous(now int64) *Record {
+	hours := r.LastHours(now, Hours)
+	if !slices.ContainsFunc(hours, func(n uint64) bool { return n > 0 }) {
+		return nil
+	}
+	if len(r.Profiles) == 1 {
+		if p := r.Profiles[0]; p.ID == gone && p.Used == 0 && len(p.Sessions) == 0 && len(p.Days) == 0 {
+			return r
+		}
+	}
+	first := max(now/hour-Hours+1, 0)
+	return &Record{Format: FormatVersion, User: r.User, Began: max(first*hour, 1), Hour: first, Day: now / day,
+		Profiles: []Profile{{ID: gone, Node: "local", Hours: hours}}}
+}
+
 // LastDays are the bytes of p, one of r's profiles, in each of the last n days, the oldest first and the one of now last.
 func (r *Record) LastDays(p *Profile, now int64, n int) []uint64 {
 	return last(p.Days, r.Day, now/day, n)

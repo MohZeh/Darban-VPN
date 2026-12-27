@@ -1,0 +1,25 @@
+{
+  "request": {
+    "verb": "users.delete",
+    "request_id": "r-users.delete",
+    "program": {
+      "key": "drbp_(the key of the program)"
+    },
+    "session": {
+      "token": "dk_Qm9vZ1hYbFp3c0pXb0x4N3RrUjJu",
+      "channel": "vpn",
+      "address": "10.8.0.2"
+    },
+    "params": {
+      "user": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47",
+      "if_version": 7
+    }
+  },
+  "response": {
+    "request_id": "r-users.delete",
+    "status": "ok",
+    "result": {
+      "id": "6f1c2a9e4b7d40e8a3c5f0b2d9e81a47"
+    }
+  }
+}

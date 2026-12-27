@@ -9669,6 +9669,8 @@ test_a_restore_puts_back_what_a_user_used() {
     out=$(DARBAN_TEST_RESTORE_FAIL=commit restored "$E/backup.tar"); rc_is 'a restore that fails at the end' 1 "$?"
     has 'is undone' 'The restore was undone' "$out"
     ok_if 'and leaves neither the user nor what they used' test ! -e "$E/varlib/users/$late.json" -a ! -e "$E/varlib/usage/$late.json"
+    # What stays for a day of a user who was deleted does not hold back what the backup says they used.
+    printf 'what stayed' > "$E/varlib/usage/$late.json"
     out=$(restored "$E/backup.tar"); rc_is 'the restore succeeds' 0 "$?"
     user=$late
     rc_is 'a renewed user comes back with their renewal' 'fresh 0 0 0' "$(renewal_of)"
@@ -9964,6 +9966,178 @@ test_a_restore_says_which_profiles_are_of_another_ca() {
     has 'it says how many no longer connect' '1 profile(s) of 1 user(s) are from another CA, and no longer connect' "$out"
     has 'the user is kept' "$lost" "$(users_of get --id "$user")"
     ok_if 'the users are ready without the menu' test -s "$E/varlib/users/profiles.index" -a -s "$E/varlib/users/ca.seen"
+}
+deletable() {
+    # deletable: a server with connection events and a management interface that answers, a user Kian with the profiles id and
+    # second, both active, third, revoked, and fourth, removed, and a user Omid who stays, with the profile other.
+    template_server
+    events_here
+    mgmt_stub
+    sessions_open somebody
+    mgr user create Kian --volume 1000 --days 30 >/dev/null
+    mgr user create Omid >/dev/null
+    user=$(user_id Kian) id=$(cn_of Kian) other=$(cn_of Omid)
+    mgr profile add Kian Tablet >/dev/null; second=$(cn_of 'Kian Tablet')
+    mgr profile add Kian Watch >/dev/null; third=$(cn_of 'Kian Watch')
+    mgr profile add Kian Laptop >/dev/null; fourth=$(cn_of 'Kian Laptop')
+    mgr profile revoke "$third" --yes >/dev/null
+    mgr profile remove "$fourth" --yes >/dev/null
+}
+serial_in_index() { awk -F '\t' -v cn="/CN=$1" '$6 == cn {print $4}' "$PKI/index.txt"; }
+test_delete_a_user() {
+    # darban user delete: every certificate is revoked with one CRL, sessions, links and files go, and the record goes last.
+    local out rc id user second third fourth other key file=$E/varlib/usage/ start
+    backup_key_set
+    deletable
+    file+=$user.json
+    out=$(mgr user delete "$user"); rc_is 'without --yes it is refused' 2 "$?"
+    has 'and says so' 'user delete is permanent: nothing was changed. Say --yes to do it.' "$out"
+    mgr user delete "$user" more --yes >/dev/null; rc_is 'and with another word' 2 "$?"
+    mgr user delete "$user" --yes --days 5 >/dev/null; rc_is 'and with an option of another command' 2 "$?"
+    out=$(cli_stdout user delete "$user" --yes --if-version 99 --json); rc_is 'another version is refused' 1 "$?"
+    rc_is 'as a conflict' conflict "$(json_at 'd["reason"]' <<<"$out")"
+    out=$(cli_stdout user delete ffffffffffffffffffffffffffffffff --yes --json); rc_is 'a user who is not there is refused' 1 "$?"
+    rc_is 'as not found' not_found "$(json_at 'd["reason"]' <<<"$out")"
+    rc_is 'and nothing was revoked' VV "$(state_row "$id")$(state_row "$second")"
+
+    mgr profile share "$id" >/dev/null
+    ok_if 'a file of a profile is kept on the server' test -s "$E/clients/$id.ovpn"
+    key=$(plant_link "$second")
+    plant_link "$other" >/dev/null
+    start=$(date -u +%s)
+    printf 'open %s %s 0 300\nopen %s %s 0 40\n' "$id" "$start" "$second" "$start" | users_of count >/dev/null
+    sessions_open "$id" "$other"
+    : > "$STUB_LOG"
+    out=$(mgr user delete Kian --yes); rc=$?
+    rc_is 'the user is deleted, by name' 0 "$rc"
+    has 'and it says so' "User $user: deleted." "$out"
+    rc_is 'every certificate is revoked in the CA' RRRR "$(state_row "$id")$(state_row "$second")$(state_row "$third")$(state_row "$fourth")"
+    crl_lists "$CRL" "$(serial_in_index "$id")" && crl_lists "$CRL" "$(serial_in_index "$second")"; rc_is 'and the CRL OpenVPN reads lists them' 0 "$?"
+    rc_is 'one CRL was published for all of them' 1 "$(grep -c 'New CRL published to OpenVPN and verified' <<<"$out")"
+    grep -q "session disconnected: $id" "$STUB_LOG"; rc_is 'the open session ends' 0 "$?"
+    if grep -q "session disconnected: \($second\|$other\)" "$STUB_LOG"; then result 0 'and no other'; else result 1 'and no other'; fi
+    ok_if 'the link is gone' test ! -e "$E/links/$key.meta"
+    ok_if 'and the kept file' test ! -e "$E/clients/$id.ovpn" -a ! -e "$E/clients/$id.share"
+    rc_is 'the link of another user stays' 1 "$(find "$E/links" -name '*.meta' | wc -l)"
+    grep -qF "user deleted: $user (Kian), 4 profile(s), used in this period: 340 bytes" "$STUB_LOG"; rc_is 'the audit log has who it was and what they used' 0 "$?"
+    has 'the user is not there' 'REFUSED: not_found' "$(users_of get --id "$user")"
+    [[ -z $(user_id Kian) ]]; rc_is 'nor in the list' 0 "$?"
+    if grep -q "$user" "$E/varlib/users/profiles.index"; then result 0 'nor in the index of the profiles'; else result 1 'nor in the index of the profiles'; fi
+    lacks 'the usage that stays names no profile' "$id" "$(cat "$file")"
+    opened_backup "$E/after.tar" && tar -tf "$E/after.tar" >"$E/after.list"
+    if grep -q "$user" "$E/after.list"; then result 0 'the newest backup is without the user'; else result 1 'the newest backup is without the user'; fi
+
+    # What comes later brings nobody back, and is owed to nobody.
+    event disconnect "$id" >/dev/null 2>&1
+    mgr events >/dev/null 2>&1
+    mgr sweep >/dev/null 2>&1; menu '0\n' >/dev/null
+    [[ -z $(user_id Kian) && -z $(find "$E/events/new" "$E/events/work" -type f) ]]; rc_is 'after an event, the check and the menu nothing is back, and nothing waits' 0 "$?"
+    ok_if 'what they moved today is still counted' test -s "$file"
+    python3 - "$file" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+r["hour"] -= 25
+json.dump(r, open(sys.argv[1], "w"))
+PY
+    mgr sweep >/dev/null 2>&1
+    ok_if 'a day later the check removes it' test ! -e "$file"
+    rc_is 'the other user connects' yes "$(connects "$other")"
+    out=$(mgr user delete "$user" --yes); rc_is 'the same command again finds no user' 1 "$?"
+    has 'the names of the certificates stay in the CA' "$id" "$(cat "$PKI/index.txt")"
+
+    # A user with no profile that works, and one with no session to ask about.
+    out=$(cli_stdout user delete Omid --yes --json); rc_is 'the last user is deleted too' 0 "$?"
+    has 'with the records of a revocation' '"kind":"revoked"' "$(tr -d ' \n' <<<"$out")"
+    rc_is 'and none is left' 0 "$(find "$E/varlib/users" -name '*.json' | grep -vc plans.json)"
+}
+test_a_deletion_that_stops_is_finished_by_the_same_command() {
+    # Whatever stops it after the first revocation, it is partial and never failed, the user stays listed, and the same command
+    # finishes it.
+    local out rc id user second third fourth other
+    deletable
+    parts() { json_at '" ".join(r["fields"]["what"] for r in d["records"] if r["kind"] == "partial")' <<<"$out"; }
+
+    # The time is up after the first certificate: the CRL has the first, and the second still connects.
+    out=$(DARBAN_TEST_FAIL=revoke_time cli_stdout user delete "$user" --yes --json); rc=$?
+    rc_is 'a deletion that takes too long is partial' 3 "$rc"
+    rc_is 'and says what is left' 'profile user' "$(parts)"
+    rc_is 'one is revoked and one is not' RV "$(state_row "$id")$(state_row "$second")"
+    crl_lists "$CRL" "$(serial_in_index "$id")"; rc_is 'the one that is revoked is blocked' 0 "$?"
+    has 'the user is still listed' "$second" "$(users_of get --id "$user")"
+
+    # The second is revoked in the CA, and no CRL lists it.
+    out=$(FAIL_GENCRL=1 cli_stdout user delete "$user" --yes --json); rc=$?
+    rc_is 'a CRL that was not published makes it partial' 3 "$rc"
+    rc_is 'and says so' 'crl user' "$(parts)"
+    rc_is 'the certificate is revoked in the CA' R "$(state_row "$second")"
+    has 'the user is still listed' "$second" "$(users_of get --id "$user")"
+    # Again without a CRL: nothing is left to revoke, and it is no success all the same.
+    out=$(FAIL_GENCRL=1 cli_stdout user delete "$user" --yes --json); rc_is 'and again' 3 "$?"
+    rc_is 'with the same said' 'crl user' "$(parts)"
+
+    # The record cannot be removed.
+    out=$(DARBAN_TEST_FAIL=user_delete cli_stdout user delete "$user" --yes --json); rc_is 'a record that stays makes it partial' 3 "$?"
+    rc_is 'and only that is left' user "$(parts)"
+    crl_lists "$CRL" "$(serial_in_index "$second")"; rc_is 'the CRL has the second now' 0 "$?"
+    out=$(cli_stdout user delete "$user" --yes --json); rc_is 'the same command finishes it' 0 "$?"
+    rc_is 'and says that it is done' "$user deleted" "$(json_at '" ".join(r["fields"]["id"] + " " + r["fields"]["event"] for r in d["records"] if r["kind"] == "user")' <<<"$out")"
+    [[ -z $(user_id Kian) ]]; rc_is 'the user is gone' 0 "$?"
+
+    # A session OpenVPN does not end: the user is deleted, and it is said.
+    { printf 'TITLE\tOpenVPN\nCLIENT_LIST\t%s\t198.51.100.7:1\t10.8.0.2\t\t1\t1\tnow\t%s\tUNDEF\t0\t0\tAES-256-GCM\n' "$other" "$(date -u +%s)"
+      printf 'END\nERROR: not now\n'; } > "$E/mgmt-reply"
+    out=$(cli_stdout user delete Omid --yes --json); rc_is 'a user whose session stays open is deleted' 0 "$?"
+    has 'and the session is said' '"kind":"open_session"' "$(tr -d ' \n' <<<"$out")"
+}
+test_what_stands_in_the_way_of_a_deletion() {
+    # A certificate the CA lost cannot be revoked and may still connect: the deletion is refused before anything is changed. One of
+    # another CA that server.conf does not trust cannot connect, and is no reason. A record that cannot be read is one.
+    local out rc id user second third fourth other before
+    deletable
+    before=$(cat "$PKI/index.txt")
+    ca_forgets "$second"
+    out=$(cli_stdout user delete "$user" --yes --json); rc_is 'a lost certificate refuses it' 1 "$?"
+    rc_is 'as unavailable' unavailable "$(json_at 'd["reason"]' <<<"$out")"
+    rc_is 'and says which and why' "lost:$second" "$(json_at '[r["fields"]["word"] for r in d["records"] if r["kind"] == "why"][0]' <<<"$out")"
+    out=$(mgr user delete "$user" --yes)
+    has 'a person reads its name' "The profile Tablet ($second) stands in the way: the CA does not have its certificate" "$out"
+    has 'and what can be done' 'The user can be suspended, and the profile removed.' "$out"
+    rc_is 'nothing was revoked' V "$(state_row "$id")"
+    # Also when the profile is a removed one, which no list shows.
+    printf '%s\n' "$before" > "$PKI/index.txt"
+    ca_forgets "$fourth"
+    mgr user delete "$user" --yes >/dev/null; rc_is 'one of a removed profile refuses it too' 1 "$?"
+    rc_is 'and nothing was revoked' V "$(state_row "$id")"
+
+    printf '%s\n' "$before" > "$PKI/index.txt"
+    ca_forgets "$second"
+    user_json "$user" "p['$second']['openvpn'] = {'ca_id': 'f' * 64}"
+    mgr user suspend "$user" >/dev/null; rc_is 'the user can still be suspended' 0 "$?"
+    mgr user delete "$user" --yes >/dev/null; rc_is 'one of a CA the server does not trust is no reason' 0 "$?"
+    [[ -z $(user_id Kian) ]]; rc_is 'and the user is gone' 0 "$?"
+
+    user=$(user_id Omid)
+    printf '{' > "$E/varlib/users/$user.json"
+    out=$(mgr user delete "$user" --yes); rc_is 'a user whose record cannot be read is not deleted' 1 "$?"
+    has 'and it says why' 'cannot be read' "$out"
+    rc_is 'the certificate is not touched' V "$(state_row "$other")"
+    [[ $(cat "$E/varlib/users/$user.json") == '{' ]]; rc_is 'nor the record' 0 "$?"
+}
+test_the_menu_deletes_a_user() {
+    # Menu 2, the user, 10: one question, whose default is No, and then the list of users again.
+    local out id user second third fourth other
+    deletable
+    out=$(menu '2\nKian\n1\n10\n\n\n\n\n0\n')
+    has 'the menu offers it' 'Delete the user (permanent)' "$out"
+    has 'it says that it is for good' 'Deleting Kian is PERMANENT and cannot be undone:' "$out"
+    has 'and how many profiles go' 'every profile of the user (3) is revoked, and never connects again' "$out"
+    has 'Enter keeps the user' 'Cancelled; nothing changed.' "$out"
+    rc_is 'and revokes nothing' VV "$(state_row "$id")$(state_row "$second")"
+    out=$(menu '2\nKian\n1\n10\n2\n\n0\n')
+    has 'the user is deleted' 'Kian is deleted.' "$out"
+    rc_is 'and their certificates are revoked' RR "$(state_row "$id")$(state_row "$second")"
+    has 'the list of users is shown again' 'Omid' "${out##*Kian is deleted.}"
+    [[ -z $(user_id Kian) && -n $(user_id Omid) ]]; rc_is 'only that user is gone' 0 "$?"
 }
 test_a_damaged_user_stays_refused() {
     # The file of one suspended user is damaged: who they are is not known, so what was refused stays refused, Diagnostics

@@ -87,7 +87,10 @@ With the reach `own`:
 - A user belongs to the service that made it, or that the owner gave it to, with its profiles, links, connections, events and
   usage.
 - Any other object is `not_found`, as one that does not exist, and no list shows it (H5).
+- The events of a user who was deleted stay in the log, and `events.since` gives them only to who reaches every user: nobody can say any more whose user that
+  was. `next` passes them, so a service misses nothing else.
 - A service renews its own users (`users.renew`). One that does not count for `max_users`, because the days are over, is renewed only within it.
+- A service deletes its own users (`users.delete`), with all their profiles, for good.
 - A user a person or root made is the server's own, and so is one whose program was removed. No service with the reach `own`
   finds it, also a later one with the same name.
 
@@ -130,6 +133,7 @@ removed and their days have not ended, suspended or not.
 - **Lowering it cuts nobody off.** The users stay, and the service makes no new one until it is below.
 - **A user's file that cannot be read** may be one of the service's. A change that needs the number is `unavailable` then, and
   does not say which file it is.
+- **A deleted user** no longer counts.
 - **Who sees it.** The service sees its `max_users` and `active_users` in `whoami`, and the owner sees both in `programs.get`.
   `active_users` is left out when it cannot be told.
 - `programs.set_access` sets the cap together with the scopes and the reach. Left out there, it means no cap.
@@ -156,6 +160,7 @@ nothing that looks like a program's key.
 - **Whose it is.** The program's that asked, also after `users.assign`. Two programs may use the same text. Persons and root
   share the server's own.
 - **How long.** Each user keeps the last 1,000. The oldest then goes, and a request that names that one acts again.
+- **A deleted user** takes their references with them (`users.delete`). So the same `users.create`, with the same reference, makes a new user.
 - **Not a `request_id`.** That one gives back the same answer for 24 hours, for any verb. A request may carry both. One whose
   `request_id` is `request_pending`, because the core stopped, is sent again with a new `request_id` and the same `reference`.
 - **Not shown.** No verb lists references. The core does not know what the text stands for, so put nothing private in it.

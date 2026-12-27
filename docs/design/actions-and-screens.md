@@ -109,7 +109,7 @@ of the locks.
 Every screen but the setup of a server, uninstalling this tool, and Remove everything:
 
 - The clients and their links: the list (`scr_list`, `act_client_table`), creating (`act_client_create`), revoking
-  (`act_client_revoke`, `act_session_end`), sharing (`act_profile_write`), links and files (`act_files_sweep`,
+  (`act_client_revoke`, `act_session_end`), deleting a user (`act_user_delete`), sharing (`act_profile_write`), links and files (`act_files_sweep`,
   `act_shares_list`, `act_link_cancel`, `act_file_delete`) and who is connected (`act_sessions`).
 - Settings: the server address (`act_set_domain`), the OpenVPN protocol and ports (`act_set_listeners`,
   `act_port_share_on`, `act_port_share_off`), how long shares last (`act_set_link_hours`), the link port

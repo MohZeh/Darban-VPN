@@ -502,6 +502,29 @@ def program_wizard_takes_the_safe_defaults_on_enter(m):
     check('the program is listed, with its safe defaults', m.wait_for('reach own'), m.seen)
 
 
+def the_tenth_row_is_ten_or_zero(m):
+    # Menu 2, a user: the last row is the tenth, one key chooses a row, and 1 then 0 end there. The deletion asks once, and
+    # Enter keeps the user.
+    assert m.wait_for('Choose [0-9]')
+    m.drain()
+    m.press('2', ENTER)
+    assert m.wait_for('Number, or a name or ID to search'), m.seen[-400:]
+    m.press('1', ENTER)
+    assert m.wait_for('What do you want to do with'), m.seen[-400:]
+    assert m.wait_for('Esc: Cancel')
+    m.drain()
+    m.press('1', '0')
+    check('1 and 0 choose the tenth row', m.wait_for('Enter: Delete the user (permanent)'), m.seen)
+    m.drain()
+    m.press(ENTER)
+    check('it says that it is for good', m.wait_for('is PERMANENT and cannot be undone'), m.seen)
+    check('Enter would keep the user', m.wait_for('Enter: No, keep this user'), m.seen)
+    m.drain()
+    m.press(ENTER)
+    check('and does', m.wait_for('Cancelled; nothing changed.'), m.seen)
+    check('nothing is revoked', m.index_state('alice') == 'V', m.index_state('alice'))
+
+
 def ctrl_c_at_main_menu_exits(m):
     assert m.wait_for('Choose [0-9]')
     m.drain()
@@ -520,6 +543,7 @@ for function, options in [
     (share_chooser_moves_with_keys, {}), (share_asks_the_protocol_with_both, {}), (share_esc_means_later, {}), (settings_and_menu_six_name_the_share_time, {}),
     (backup_now_asks_for_a_key_and_shows_the_fingerprint, {}),
     (program_wizard_takes_the_safe_defaults_on_enter, {}),
+    (the_tenth_row_is_ten_or_zero, {}),
     (ctrl_c_at_main_menu_exits, {}),
 ]:
     scenario(function.__name__, function, **options)

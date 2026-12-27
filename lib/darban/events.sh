@@ -519,6 +519,13 @@ sweep_ask() {
         rows=$(MGMT_TIMEOUT=3 engine_sessions 2>/dev/null) || { rows=''; answered=some; }
     fi
 }
+sweep_usage() {
+    # What stays of the usage of a user who was deleted, the bytes of the last hours without a name, goes once it is older than
+    # 24 hours. darban-core goes by the users' folder, so it never touches the usage of a user who is there, or whose record
+    # is damaged; while a restore puts users back, it waits.
+    [[ -d $USERS_DIR && ! -e $DARBAN_RESTORE_JOURNAL ]] || return 0
+    users_core forget-usage >/dev/null 2>&1 || true
+}
 sweep_queue() {
     # What the script left half way, malformed entries older than a week, and more than the newest 100 of them.
     local file
@@ -573,6 +580,7 @@ sweep() {
     # What finished restores replaced, once its time is over.
     if compgen -G "$PKI_BACKUP_DIR/pre-restore-*" >/dev/null && ca_lock 2>/dev/null; then pre_restore_prune || true; ca_unlock; fi
     restore_sweep
+    sweep_usage
     sweep_queue
 }
 sweep_link_cert() {
