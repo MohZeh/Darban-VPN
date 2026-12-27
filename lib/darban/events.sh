@@ -656,6 +656,18 @@ volume_health() {
         fi
     fi
 }
+users_ahead_health() {
+    # users_ahead_health <what darban-core users denied said>: the users whose days began at a time still to come, which nobody
+    # chose. Nothing is put right here: only a person knows when the days began.
+    local count names='' started name shown=0
+    count=$(grep -c $'^ahead\t' <<<"$1") || return 0
+    while IFS=$'\t' read -r _ _ started name; do
+        if (( shown == 5 )); then names+=", and $((count - shown)) more"; break; fi
+        names+="${names:+, }$name (from $(date -u -d "@$started" '+%Y-%m-%d %H:%M UTC'))"
+        shown=$((shown + 1))
+    done < <(grep $'^ahead\t' <<<"$1")
+    check warn "$count user(s) have days that begin at a time still to come, which nobody set: $(safe_text "$names"). The clock of this server was likely ahead when it was recorded, so their days end too late. See with timedatectl that the clock is right now. Then set the day (UTC) their days really began, or first, for all their days to count from their next connection $S_ARROW sudo darban user set-start USER first|DATE"
+}
 limits_health() {
     # The users: a file that cannot be read, where they are not what the CA says, who is connected and should not be, and
     # what stands in the way of their volume and time limits; nothing of these when no user has one.
@@ -676,6 +688,7 @@ limits_health() {
         fi
     fi
     volume_health "$out" "$rows"
+    users_ahead_health "$out"
     limited=$(sed -n 's/^limited\t//p' <<<"$out")
     [[ $limited =~ ^[0-9]+$ ]] || return 0
     if ! engine_deny_ready; then

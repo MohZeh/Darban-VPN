@@ -360,3 +360,72 @@ func TestTheCommandsOfTheDays(t *testing.T) {
 		t.Errorf("left behind: %v", left)
 	}
 }
+
+// A start in the future is said when the clock made it, and never when someone chose it.
+func TestStartsAheadOfTheClock(t *testing.T) {
+	const jump = 40 * day
+	l := newLimited(t)
+	now := l.store.now()
+	ahead := func(what string, want int64) {
+		t.Helper()
+		got := l.denied(t, what, false)
+		if want == 0 && len(got.Ahead) != 0 || want != 0 && !slices.Equal(got.Ahead, []Ahead{{ID: l.user, Name: "limited", Started: want}}) {
+			t.Errorf("%s: %+v, want the start %d", what, got.Ahead, want)
+		}
+	}
+	ahead("days that wait", 0)
+
+	// The first connection, while the clock is ahead, and then put right.
+	l.at(now + jump)
+	l.connected(t, Seen{Profile: l.one})
+	ahead("while the clock is ahead", 0)
+	l.at(now)
+	ahead("a first connection", now+jump)
+	l.at(now + jump - aheadBy)
+	ahead("five minutes before", 0)
+	l.at(now + jump - aheadBy - 1)
+	ahead("a second earlier", now+jump)
+	l.at(now)
+	if _, err := l.store.SetStart(root, l.user, StartFirst, 0); err != nil {
+		t.Fatal(err)
+	}
+	ahead("put right with first", 0)
+
+	// A date someone set, also on a user made, and renewed, while the clock was ahead.
+	set := func(u *User) { u.Start, u.Started = StartAt, now+jump }
+	l.change(t, set)
+	ahead("a chosen date", 0)
+	l.change(t, func(u *User) { u.Created = now + 2*jump })
+	ahead("a chosen date of a user made ahead", 0)
+	l.change(t, func(u *User) { u.Started = u.Created })
+	ahead("days from the creation", now+2*jump)
+	l.change(t, func(u *User) { u.Duration = 0 })
+	ahead("no days", 0)
+	l.change(t, func(u *User) { u.Duration, u.Created, u.Started = 30, now-day, now-day })
+	ahead("days from a creation that is over", 0)
+
+	// A renewal with the start at its moment.
+	l.at(now + jump)
+	in := value(1000, 30)
+	in.Start = StartCreated
+	l.renew(t, in)
+	l.at(now)
+	ahead("days from a renewal", now+jump)
+	l.change(t, func(u *User) { u.Started += day })
+	ahead("a chosen date after a renewal", 0)
+
+	// The record of the command, and a user whose file cannot be read, who holds the others up in nothing.
+	// The command has the clock of the machine, so this start is in 2286.
+	const far = 9999999999
+	l.change(t, func(u *User) {
+		r := *u.Renewal
+		r.Time = far
+		u.Renewal, u.Started = &r, far
+	})
+	other := create(t, l.store, root, NewUser{Name: "damaged"})
+	writeFile(t, filepath.Join(l.store.Dir, other.ID+".json"), "{")
+	rc, out, errText := call(l.fixture, "denied")
+	if rc != 0 || !strings.Contains(out, fmt.Sprintf("\nahead\t%s\t%d\tlimited\n", l.user, far)) || !strings.Contains(out, "\ndamaged\t"+other.ID+"\n") {
+		t.Errorf("denied: %d %q %q", rc, out, errText)
+	}
+}

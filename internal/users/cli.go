@@ -109,7 +109,9 @@ this server. DIR is the users' folder, FILE the identity directory. "-" stands f
            what the connection script refuses, and with --pki also for each profile that was revoked or removed and that the CA's database
            does not have, unless it is another CA's; then "ended USER ENDS" and "over CN USER" for each user whose time is up and each of their
            active profiles, "waiting CN" for each active profile of a user whose days wait for the first connection, and
-           "limited N", how many users have a duration, and "damaged USER" for each user whose file cannot be read. With
+           "limited N", how many users have a duration, "ahead USER STARTED NAME" for each user whose days began more than 5
+           minutes from now by a clock that was ahead, never by a date someone set, and "damaged USER" for each user whose
+           file cannot be read. With
            --list, the names FILE refuses now and no user who can be read holds stay denied while there is such a user.
            "used_up USER VOLUME" and "full CN USER" are the same as ended and over, for each user whose volume is used up,
            "metered N" is how many have a volume limit, and "unread USER" is one of them whose usage cannot be read: what FILE
@@ -649,6 +651,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		if l.Limited > 0 {
 			w.Write("limited", strconv.Itoa(l.Limited))
+		}
+		for _, u := range l.Ahead {
+			w.Write("ahead", u.ID, strconv.FormatInt(u.Started, 10), u.Name)
 		}
 		for _, id := range l.Damaged {
 			w.Write("damaged", id)

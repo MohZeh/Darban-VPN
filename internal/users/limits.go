@@ -38,6 +38,20 @@ func (u *User) Ended(now int64) bool { return u.Ends() > 0 && now >= u.Ends() }
 // so nothing waits for it.
 func (u *User) waits() bool { return u.Duration > 0 && u.Start == StartFirst && u.Started == 0 }
 
+// aheadBy is how far in the future, in seconds, a start may be before it is said: a clock that is set right by seconds or a
+// few minutes moves the end of the days by no more than that. It is what a CRL may begin later too (darban_verify_crl).
+const aheadBy = 300
+
+// ahead reports whether u's days began at a time that is still to come although nobody chose it, so the clock was ahead when
+// it was recorded: the first connection, the user's creation, or the last renewal. A start that is none of these was set
+// with a date, and may be in the future.
+func (u *User) ahead(now int64) bool {
+	if u.Duration == 0 || u.Started <= now+aheadBy {
+		return false
+	}
+	return u.Start == StartFirst || u.Started == u.Created || u.Renewal != nil && u.Started == u.Renewal.Time
+}
+
 // setDuration puts days on u. Days given to a user who had no limit begin anew: with the start "first" they wait for the
 // next connection, whatever connection was recorded under an earlier limit. Otherwise 30 days given today could have
 // passed already.
@@ -69,6 +83,12 @@ type Full struct {
 	Profiles []string
 }
 
+// Ahead is a user whose days began in the future by the clock's fault, and when (User.ahead).
+type Ahead struct {
+	ID, Name string
+	Started  int64
+}
+
 // Limits is what the users say now about who may connect.
 type Limits struct {
 	// Denied are the active profiles that may not connect, sorted: those of a suspended user, of one whose time is up, and of
@@ -85,6 +105,8 @@ type Limits struct {
 	Over []Over
 	// Waiting are the active profiles of the users whose days wait for the first connection, sorted.
 	Waiting []string
+	// Ahead are the users whose days began at a time that is still to come and that nobody chose. It refuses nobody.
+	Ahead []Ahead
 	// Limited is how many users have a duration.
 	Limited int
 	// Damaged are the users whose files cannot be read, by ID, sorted. What the list says of their profiles stays.
@@ -178,6 +200,9 @@ func (s *Store) Limits(r Refusals) (Limits, error) {
 	for i, u := range all {
 		if u.Duration > 0 {
 			out.Limited++
+		}
+		if u.ahead(now) {
+			out.Ahead = append(out.Ahead, Ahead{ID: u.ID, Name: u.Name, Started: u.Started})
 		}
 		if u.Volume > 0 {
 			out.Metered++

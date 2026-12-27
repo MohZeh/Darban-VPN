@@ -9030,6 +9030,37 @@ test_the_first_connection_begins_the_days() {
     out=$(mgr user set-days Free 30); rc_is 'days are given to them' 0 "$?"
     has 'and the command says they wait' 'The days count from the next connection the server accepts' "$out"
 }
+test_diagnostics_name_days_that_begin_in_the_future() {
+    # A clock that was ahead when a user connected for the first time leaves a start in the future. Diagnostics name it, with
+    # the command that puts it right, and change nothing; a date someone set is no fault.
+    local out id user start name said='have days that begin at a time still to come'
+    time_here Kian --days 30
+    lacks 'days that wait are no fault' "$said" "$(mgr status)"
+    event connect "$id"; mgr events >/dev/null
+    lacks 'nor is a user who connected' "$said" "$(mgr status)"
+    start=$(( $(date -u +%s) + 40 * 86400 ))
+    mgr user set-start "$user" "$(date -u -d "@$start" +%Y-%m-%d)" >/dev/null; rc_is 'a date in the future is taken' 0 "$?"
+    lacks 'nor is a date someone set' "$said" "$(mgr status)"
+    begins_at() { sed -i -E 's/("start": *)"[a-z]+"/\1"first"/; s/("started": *)[0-9]+/\1'"$start"'/' "$E/varlib/users/$1.json"; }
+    begins_at "$user"
+    out=$(mgr status)
+    has 'a first connection in the future is named' "! 1 user(s) $said, which nobody set: Kian (from $(date -u -d "@$start" '+%Y-%m-%d %H:%M UTC'))." "$out"
+    has 'with the command that puts it right' 'sudo darban user set-start USER first|DATE' "$out"
+    rc_is 'nothing is changed' "$start" "$(started_of)"
+    rc_is 'and they may connect' yes "$(connects "$id")"
+    for name in B C D E F G; do
+        mgr user create "$name" --days 30 >/dev/null
+        event connect "$(cn_of "$name")"
+    done
+    mgr events >/dev/null
+    for name in B C D E F G; do begins_at "$(user_id "$name")"; done
+    out=$(mgr status)
+    has 'several are one line' "7 user(s) $said" "$out"
+    has 'with the first five and how many more' ' UTC), and 2 more. The clock' "$out"
+    for name in Kian B C D E F G; do mgr user set-start "$name" first >/dev/null; done
+    lacks 'once they are put right it is gone' "$said" "$(mgr status)"
+    unset -f begins_at
+}
 test_a_user_whose_time_is_up_is_refused() {
     # G21: at the end of the days the five-minute check refuses the user's profiles at connect, ends their open sessions, and
     # revokes nothing; also on a server with no link and no file. It says it once in the audit log.
