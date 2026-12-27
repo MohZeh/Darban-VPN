@@ -328,7 +328,7 @@ func Pending(w *records.Writer, idx *Index, o Options) error {
 func pendingNames(idx *Index, o Options) ([]string, error) {
 	listed := map[string]bool{}
 	if o.CRL != "" {
-		serials, err := CRLSerials(o.CRL)
+		serials, err := CRLSerials(o.CRL, o.ca())
 		if err != nil {
 			return nil, err
 		}
@@ -368,7 +368,7 @@ func CheckCRL(idx *Index, o Options) error {
 	if _, known := state[server]; !known {
 		return indexError("CA database does not contain the server certificate (serial %s): it is empty, restored from an old backup, or from another CA.", server)
 	}
-	serials, err := serialsOn(o.CRL)
+	serials, err := serialsOn(o.CRL, o.ca())
 	if err != nil {
 		return err
 	}

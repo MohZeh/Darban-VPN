@@ -881,7 +881,8 @@ darban_crl_configured() {
     ' "$DARBAN_SERVER_CONF"
 }
 darban_crl_facts() {
-    # darban_crl_facts <crl> [--ca <CA file>] [--serials]: what darban-core cert crl reads of a CRL, in one call. Fails,
+    # darban_crl_facts <crl> [--ca <CA file>] [--serials]: what darban-core cert crl reads of a CRL, in one call. Of a
+    # file with the CRLs of several CAs it reads the one the CA of --ca signed; the first when none did. Fails,
     # saying nothing, on a file that is no CRL. It fills DCR_LAST and DCR_NEXT (epochs; DCR_NEXT is - for a CRL that
     # names no next update), DCR_SIGNATURE (ok or bad against the CA file, none without one) and, with --serials,
     # DCR_SERIALS, one a line, as darban_norm_serial gives them.
@@ -898,7 +899,7 @@ darban_crl_facts() {
     [[ -n $DCR_LAST ]]
 }
 darban_crl_expiry_epoch() {
-    darban_crl_facts "$1" && [[ $DCR_NEXT =~ ^[0-9]+$ ]] && printf '%s\n' "$DCR_NEXT"
+    darban_crl_facts "$1" --ca "$DARBAN_PKI/ca.crt" && [[ $DCR_NEXT =~ ^[0-9]+$ ]] && printf '%s\n' "$DCR_NEXT"
 }
 darban_index_expiry_epoch() {
     # OpenSSL CA index records use ASN.1 UTCTime or GeneralizedTime.
@@ -917,14 +918,14 @@ darban_index_expiry_epoch() {
     date -u -d "$year-$month-$day $hour:$minute:$second UTC" +%s
 }
 darban_crl_serials() {
-    darban_crl_facts "$1" --serials || return 1
+    darban_crl_facts "$1" --ca "$DARBAN_PKI/ca.crt" --serials || return 1
     [[ -z $DCR_SERIALS ]] || printf '%s\n' "$DCR_SERIALS"
 }
 darban_crl_has_serial() {
     # darban_crl_has_serial <crl> <serial>: false too when the CRL cannot be read.
     local sought nl=$'\n'
     sought=$(darban_norm_serial "$2") || return 1
-    darban_crl_facts "$1" --serials || return 1
+    darban_crl_facts "$1" --ca "$DARBAN_PKI/ca.crt" --serials || return 1
     [[ $nl$DCR_SERIALS$nl == *"$nl$sought$nl"* ]]
 }
 darban_crl_signature_ok() {
@@ -970,6 +971,14 @@ darban_crl_dropped_serials() {
     # A published file this CA did not sign is no evidence, so it can never block a repair.
     darban_crl_compared dropped "$1" --published "$DARBAN_CRL"
 }
+darban_crl_others() {
+    # The CRLs of the published file that are not of this tool's CA, as PEM: server.conf may trust another CA too, and
+    # its CRL stays when this tool publishes its own. Nothing when there is none.
+    local server options=()
+    [[ -x $DARBAN_CORE ]] || return 1
+    if server=$(darban_conf_single ca 2>/dev/null); then options=(--server "$(darban_conf_path "$server")"); fi
+    "$DARBAN_CORE" cert crl-others --file "$DARBAN_CRL" --ca "$DARBAN_PKI/ca.crt" "${options[@]}"
+}
 darban_rollback_hint() {
     printf 'The CA database looks older than the published CRL (restored backup?). Restore the current %s. Only if un-revoking is really intended: darban-crl-maintain --renew --allow-crl-shrink\n' "$DARBAN_PKI/index.txt"
 }
@@ -995,7 +1004,7 @@ darban_verify_crl() {
     "$DARBAN_CORE" index --pki "$DARBAN_PKI" --view crl --crl "$file" --now "$now" --server-serial "$server_serial" >/dev/null
 }
 darban_publish_crl() {
-    local file=$1 temp dropped
+    local file=$1 temp dropped others
     darban_verify_crl "$file" || return 1
     # The new CRL agrees with the database, so only the published CRL can reveal a database rollback.
     dropped=$(darban_crl_dropped_serials "$file") || { darban_error 'Could not compare the new CRL with the published CRL; not publishing.'; return 1; }
@@ -1007,9 +1016,10 @@ darban_publish_crl() {
         printf 'WARNING: explicitly un-revoking serial(s): %s\n' "${dropped//$'\n'/ }" >&2 || true
         logger -t darban -p authpriv.warning -- "CRL shrink allowed by operator; un-revoked serial(s): ${dropped//$'\n'/ }" 2>/dev/null || true
     fi
+    others=$(darban_crl_others) || { darban_error 'The CRLs of other CAs in the published file could not be read, so nothing is published.'; return 1; }
     temp=$(mktemp "$DARBAN_SERVER_DIR/.darban-crl.XXXXXXXX") || return 1
     darban_tmp_register "$temp"
-    if ! install -o root -g root -m 644 "$file" "$temp" || ! mv -f -- "$temp" "$DARBAN_CRL"; then
+    if ! install -o root -g root -m 644 "$file" "$temp" || ! { [[ -z $others ]] || printf '%s\n' "$others" >>"$temp"; } || ! mv -f -- "$temp" "$DARBAN_CRL"; then
         rm -f -- "$temp"
         darban_error 'Failed to publish CRL. Previously active CRL is unchanged if rename did not occur.'
         return 1

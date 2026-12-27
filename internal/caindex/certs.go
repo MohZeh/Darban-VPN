@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/MohZeh/Darban-VPN/internal/certcheck"
 )
 
 // MaxPEMSize is the largest certificate or CRL file read.
@@ -78,10 +80,11 @@ func ReadCert(path string) Cert {
 // ErrCRLSerial is a CRL that names a serial no CA could have given.
 var ErrCRLSerial = errors.New("malformed serial in CRL")
 
-// CRLSerials reads the serials a CRL file revokes, in its order, as NormSerial gives them. Whether this CA signed
-// it, and its dates, the caller has checked with openssl before.
-func CRLSerials(path string) ([]string, error) {
-	der, err := readPEM(path, "X509 CRL")
+// CRLSerials reads the serials a CRL file revokes, in its order, as NormSerial gives them: those of the CRL of the CA in
+// the file ca, wherever it is in the file (certcheck.CRLOf). Whether this CA signed it, and its dates, the caller has
+// checked before.
+func CRLSerials(path, ca string) ([]string, error) {
+	der, err := certcheck.CRLOf(path, ca)
 	if err != nil {
 		return nil, err
 	}

@@ -62,7 +62,13 @@ darban-core cert COMMAND [options]: certificates, keys and CRLs, read with crypt
            error when nothing answers within 5 seconds
   crl --file FILE [--ca FILE] [--serials] [--now EPOCH]
            crl LASTUPDATE NEXTUPDATE SIGNATURE: epochs (NEXTUPDATE - when it has none), and SIGNATURE ok or bad
-           against a CA certificate of --ca, none without it; with --serials, serial SERIAL for each revoked one
+           against a CA certificate of --ca, none without it; with --serials, serial SERIAL for each revoked one.
+           Of a file with several CRLs, the one a CA of --ca signed; without one, the first
+  crl-others --file FILE --ca FILE [--server FILE]
+           prints, as PEM, the CRLs of --file that are not of this tool's CA (--ca). None when --server, the CA file
+           of server.conf, holds no other CA, or when --file is missing or is no CRL
+  crl-cas --file FILE --ca FILE --server FILE
+           ca ID yes|no NAME for each CA of --server that is not this tool's (--ca): whether --file has its CRL
 `
 
 var errUsage = errors.New("usage")
@@ -83,6 +89,7 @@ func Run(args []string, in io.Reader, stdout, stderr io.Writer) int {
 
 type options struct {
 	file, key, roots, ca, host, ip string
+	server                         string
 	addr, serverName               string
 	now                            int64
 	endWithin                      int64
@@ -104,6 +111,7 @@ func run(args []string, in io.Reader, stdout io.Writer) error {
 	flags.StringVar(&o.key, "key", "", "")
 	flags.StringVar(&o.roots, "roots", "", "")
 	flags.StringVar(&o.ca, "ca", "", "")
+	flags.StringVar(&o.server, "server", "", "")
 	flags.StringVar(&o.host, "host", "", "")
 	flags.StringVar(&o.ip, "ip", "", "")
 	flags.StringVar(&now, "now", "", "")
@@ -132,8 +140,30 @@ func run(args []string, in io.Reader, stdout io.Writer) error {
 	if (o.host != "" && o.ip != "") || o.key == "-" || o.roots == "-" || o.ca == "-" {
 		return errUsage
 	}
+	if o.server != "" && args[0] != "crl-others" && args[0] != "crl-cas" {
+		return errUsage
+	}
 	w := records.NewWriter(stdout)
 	switch args[0] {
+	case "crl-others", "crl-cas":
+		if o.ca == "" || o.key != "" || o.roots != "" || o.host != "" || o.ip != "" || o.haveEnd || o.names || o.noCheckTime ||
+			o.serials || o.file == "-" {
+			return errUsage
+		}
+		if args[0] == "crl-others" {
+			kept, err := OtherCRLs(o.file, o.ca, o.server)
+			if err != nil {
+				return err
+			}
+			_, err = stdout.Write(kept)
+			return err
+		}
+		if o.server == "" {
+			return errUsage
+		}
+		if err := otherCAs(w, o.file, o.ca, o.server); err != nil {
+			return err
+		}
 	case "info":
 		if o.serials {
 			return errUsage
@@ -394,7 +424,7 @@ func issuedBy(c *x509.Certificate, caFile string, now int64, noCheckTime bool) b
 }
 
 func crl(w *records.Writer, o options) error {
-	list, err := readCRL(o.file)
+	list, err := readCRL(o.file, o.ca)
 	if err != nil {
 		return err
 	}

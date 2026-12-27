@@ -382,6 +382,77 @@ test_publishing_a_crl_never_half_succeeds() {
     has 'found by reading it again' 'Published CRL failed post-publication verification.' "$out"
 }
 
+# Another CA in $E/other-ca, whose CRL $E/other-ca/crl.pem revokes serial 0C, and which server.conf trusts beside this one.
+other_ca_here() {
+    local dir=$E/other-ca
+    mkdir -p "$dir/issued" "$dir/private"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$dir/private/ca.key" -out "$dir/ca.crt" \
+        -subj /CN=OldCA -days 3650 >/dev/null 2>&1
+    printf 'R\t491231235959Z\t250101000000Z\t0C\tunknown\t/CN=old-client\n' >"$dir/index.txt"
+    echo 1000 >"$dir/crlnumber"
+    (cd "$dir" && openssl ca -batch -config "$E/openssl.cnf" -gencrl -out crl.pem 2>/dev/null)
+    cat "$PKI/ca.crt" "$dir/ca.crt" >"$E/server/two-cas.crt"
+    sed -i "s#^ca .*#ca $E/server/two-cas.crt#" "$SERVER_CONF"
+}
+crls_in() { grep -c -- '-----BEGIN X509 CRL-----' "$1"; }
+other_crl_kept() {
+    # The CRL of the other CA is in the published file, line by line as that CA made it, and OpenVPN's file has two.
+    [[ $(crls_in "$CRL") == 2 && $(cat "$CRL") == *"$(cat "$E/other-ca/crl.pem")"* ]]
+}
+
+test_the_crls_of_other_cas_stay_when_one_is_published() {
+    # server.conf may trust a second CA, whose CRL is in the same file. Each thing that publishes a CRL here keeps it.
+    local out dir=$E/several serial order
+    mkdir -p "$dir"
+    other_ca_here
+    crl_of "$dir/own.pem"
+    cat "$dir/own.pem" "$E/other-ca/crl.pem" >"$dir/first.pem"
+    cat "$E/other-ca/crl.pem" "$dir/own.pem" >"$dir/second.pem"
+    for order in first second; do
+        cp "$dir/$order.pem" "$CRL"
+        out=$(lib_verify); rc_is "a file of two CRLs passes the check, this CA's $order" 0 "$?"
+        out=$(lib_run 'darban_publish_crl "$2"' "$dir/own.pem"); rc_is 'a CRL is published' 0 "$?"
+        ok_if 'and the one of the other CA stays' other_crl_kept
+    done
+    out=$(maintain --renew); rc_is 'a renewal' 0 "$?"
+    ok_if 'keeps it' other_crl_kept
+    menu '1\nbob\n0\n' >/dev/null
+    serial=$(serial_of "$PKI/issued/$(cn_of bob).crt")
+    cat "$E/other-ca/crl.pem" "$dir/own.pem" >"$CRL"
+    out=$(revoke_menu bob)
+    has 'a client is revoked' 'bob is revoked.' "$out"
+    ok_if 'its serial is on the CRL of this CA' crl_lists "$CRL" "$serial"
+    ok_if 'and the other CRL stays' other_crl_kept
+
+    # What cannot be read is not left out unsaid.
+    cp "$CRL" "$E/crl.keep"
+    easyrsa gen-crl
+    printf '#!/usr/bin/env bash\nif [[ $2 == crl-others ]]; then exit 1; fi\nexec "%s" "$@"\n' "$E/lib/darban-core" >"$E/core-stub"; chmod 755 "$E/core-stub"
+    out=$(lib_run 'DARBAN_CORE=$E/core-stub; darban_publish_crl "$2"' "$PKI/crl.pem"); rc_is 'other CRLs that cannot be read stop it' 1 "$?"
+    has 'and it says why' 'The CRLs of other CAs in the published file could not be read, so nothing is published.' "$out"
+    ok_if 'the file stays as it was' cmp -s "$CRL" "$E/crl.keep"
+    out=$(lib_run 'DARBAN_CORE=$E/none; darban_crl_others'); rc_not0 'nor is there an answer without darban-core' "$?"
+
+    # A server that trusts this CA alone has no use for another CRL.
+    sed -i "s#^ca .*#ca $PKI/ca.crt#" "$SERVER_CONF"
+    out=$(lib_run 'darban_publish_crl "$2"' "$PKI/crl.pem"); rc_is 'with one CA' 0 "$?"
+    ok_if 'the file is its CRL' cmp -s "$CRL" "$PKI/crl.pem"
+}
+
+test_diagnostics_name_a_ca_without_a_crl() {
+    local out
+    lacks 'a server with one CA has no such line' 'has no CRL of another CA' "$(mgr status)"
+    other_ca_here
+    out=$(mgr status)
+    has 'a CA whose CRL is not in the file is named' 'has no CRL of another CA that server.conf trusts, OldCA (ID ' "$out"
+    has 'with what to do' 'add the CRL of that CA to the end of the file' "$out"
+    has 'and the CRL of this tool is judged by itself' 'Published CRL valid and complete' "$out"
+    cat "$E/other-ca/crl.pem" >>"$CRL"
+    out=$(mgr status)
+    lacks 'with its CRL there is nothing to say' 'has no CRL of another CA' "$out"
+    has 'and the CRL passes' 'Published CRL valid and complete' "$out"
+}
+
 # Publishes a CRL of 90 days, so that a new one always differs from it: the real Easy-RSA gives a CRL no number and
 # signs with RSA, so two made in one second with the same end are the same bytes.
 publish_90_days() { crl_of "$CRL" -crldays 90; cp "$CRL" "$E/crl.keep"; }

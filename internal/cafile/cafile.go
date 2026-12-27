@@ -69,7 +69,7 @@ func Parse(data []byte) ([]*x509.Certificate, error) {
 			return nil, fmt.Errorf("certificate %d does not parse: %v", len(certs)+1, err)
 		}
 		if !c.BasicConstraintsValid || !c.IsCA {
-			return nil, fmt.Errorf("certificate %d (%s) is not a CA", len(certs)+1, name(c))
+			return nil, fmt.Errorf("certificate %d (%s) is not a CA", len(certs)+1, Name(c))
 		}
 		certs = append(certs, c)
 	}
@@ -124,9 +124,9 @@ func Holds(certs []*x509.Certificate, c *x509.Certificate) bool {
 	return false
 }
 
-// name is the common name of a certificate, for a person to read; - when it has none. A tab or a line break, which a
+// Name is the common name of a certificate, for a person to read; - when it has none. A tab or a line break, which a
 // record cannot hold, becomes a space.
-func name(c *x509.Certificate) string {
+func Name(c *x509.Certificate) string {
 	n := strings.Map(func(r rune) rune {
 		if r == '\t' || r == '\n' || r == '\r' || r == 0 {
 			return ' '
@@ -140,7 +140,7 @@ func name(c *x509.Certificate) string {
 }
 
 func row(c *x509.Certificate, more ...string) []string {
-	return append([]string{"ca", ID(c), strconv.FormatInt(c.NotAfter.Unix(), 10), name(c)}, more...)
+	return append([]string{"ca", ID(c), strconv.FormatInt(c.NotAfter.Unix(), 10), Name(c)}, more...)
 }
 
 // Run is darban-core ca.

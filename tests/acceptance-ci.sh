@@ -396,6 +396,58 @@ disconnect
 darban status >/dev/null
 echo 'PASS: a CRL OpenVPN cannot read is named, refuses every client, and works again once readable.'
 
+# server.conf may trust a second CA, whose CRL is in the same file: this tool keeps it when it publishes its own, so a
+# client on that CRL stays refused, and Diagnostics name the CA while its CRL is not there.
+OTHER_PKI=/root/pki-other
+other_ca() { EASYRSA_PKI=$OTHER_PKI EASYRSA_BATCH=1 EASYRSA_ALGO=ec EASYRSA_CURVE=prime256v1 EASYRSA_CRL_DAYS=180 /usr/share/easy-rsa/easyrsa "$@" </dev/null >>"$LOG/other-ca.log" 2>&1; }
+other_profile() {
+    # other_profile <name>: accept1's file with the certificate and the key of a client of the other CA.
+    sed '/<cert>/,/<\/cert>/d; /<key>/,/<\/key>/d' "$LOG/accept1.ovpn" >"$LOG/$1.ovpn"
+    printf '<cert>\n%s\n</cert>\n<key>\n%s\n</key>\n' "$(openssl x509 -in "$OTHER_PKI/issued/$1.crt")" "$(cat "$OTHER_PKI/private/$1.key")" >>"$LOG/$1.ovpn"
+}
+crls_in_file() { grep -c -- '-----BEGIN X509 CRL-----' "$CRL_FILE"; }
+other_ca init-pki
+EASYRSA_REQ_CN='Other CA' other_ca build-ca nopass
+for name in other-ok other-listed; do
+    other_ca build-client-full "$name" nopass
+    other_profile "$name"
+done
+other_ca revoke other-listed
+other_ca gen-crl
+two_conf_before=$(cat "$CONF")
+cat /etc/openvpn/server/ca.crt "$OTHER_PKI/ca.crt" >/etc/openvpn/server/two-cas.crt
+chmod 644 /etc/openvpn/server/two-cas.crt
+sed -i 's/^ca .*/ca two-cas.crt/' "$CONF"
+darban status >"$LOG/two-cas-one-crl.log" || true
+grep 'has no CRL of another CA that server.conf trusts, Other CA' "$LOG/two-cas-one-crl.log" >/dev/null || { echo 'FAIL: Diagnostics do not name the CA whose CRL is not in the file.'; exit 1; }
+cat "$OTHER_PKI/crl.pem" >>"$CRL_FILE"
+systemctl restart "$UNIT"
+darban status >"$LOG/two-cas-two-crls.log"
+if grep 'has no CRL of another CA' "$LOG/two-cas-two-crls.log" >/dev/null; then echo 'FAIL: Diagnostics name a CA whose CRL is in the file.'; exit 1; fi
+darban-crl-maintain --renew
+[[ $(crls_in_file) == 2 ]] || { echo 'FAIL: after a renewal the CRL of the other CA is not in the file.'; exit 1; }
+printf '1\ntwo1\n0\n' | darban >/dev/null
+printf '4\ntwo1\ntwo1\n0\n' | darban >/dev/null
+[[ $(crls_in_file) == 2 ]] || { echo 'FAIL: after a revocation the CRL of the other CA is not in the file.'; exit 1; }
+connect "$LOG/other-ok.ovpn" "$LOG/other-ok.log" || { echo 'FAIL: a client of the other CA does not connect.'; exit 1; }
+disconnect
+sleep 1
+refused "$LOG/other-listed.ovpn" "$LOG/other-listed.log" 'certificate revoked' || { echo 'FAIL: a client on the CRL of the other CA connects.'; exit 1; }
+disconnect
+connect "$LOG/accept1.ovpn" "$LOG/two-cas-own.log" || { echo 'FAIL: a client of this CA does not connect on a server with two CAs.'; exit 1; }
+disconnect
+sleep 1
+refused "$LOG/own1.ovpn" "$LOG/two-cas-own1.log" 'certificate revoked' || { echo 'FAIL: a revoked client of this CA connects on a server with two CAs.'; exit 1; }
+disconnect
+printf '%s\n' "$two_conf_before" >"$CONF"
+rm -f /etc/openvpn/server/two-cas.crt
+rm -rf /root/pki-other
+darban-crl-maintain --renew
+[[ $(crls_in_file) == 1 ]] || { echo 'FAIL: with one CA again, the file holds more than its CRL.'; exit 1; }
+systemctl restart "$UNIT"
+darban status >/dev/null
+echo 'PASS: on a server with two CAs both CRLs stay in the file, and a client on either is refused.'
+
 # T67 and C.15.1: when the server records the end of a session. It runs client-disconnect when it closes the
 # session, which may be well after the device went away; a kill -9 must still be recorded in time. The product
 # default (keepalive 10 60) takes about two minutes; this test's server uses keepalive 2 10, so it notices a dead
