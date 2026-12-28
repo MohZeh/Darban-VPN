@@ -1061,10 +1061,10 @@ test_setup_menu_and_commands() {
 pack_release() {
     # The fixture as a release: an archive for each architecture, one with both as v1.0 downloads it, and checksums. It
     # has a library when the fixture has one: without it, it is a release of v1.0, which names no data format.
-    local name lib=()
-    if [[ -d $E/fixture/lib ]]; then lib=(lib); fi
+    local name release_parts=(setup VERSION)
+    if [[ -d $E/fixture/lib ]]; then release_parts+=(lib); fi
     for name in darban-ovpn.tar.gz darban-ovpn-amd64.tar.gz darban-ovpn-arm64.tar.gz; do
-        tar -C "$E/fixture" -czf "$RELEASE/$name" setup VERSION "${lib[@]}"
+        tar -C "$E/fixture" -czf "$RELEASE/$name" "${release_parts[@]}"
     done
     (cd "$RELEASE" && sha256sum darban-ovpn.tar.gz darban-ovpn-amd64.tar.gz darban-ovpn-arm64.tar.gz > SHA256SUMS)
 }
