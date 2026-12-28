@@ -301,7 +301,7 @@ sudo darban programs access off        # no program connects
 ```
 
 - **`local`** starts the socket `/run/darban/api.sock`. A program on this server connects as an account of the group `darban-api`: `sudo usermod -aG darban-api ACCOUNT`.
-- **`remote`** also makes the SSH account `darban-api`. A program on another server signs in as it with an SSH key that you give that program: `sudo darban programs ssh-add PROGRAM < key.pub`. The key runs the machine interface and nothing else: no shell, no files, no forwarding. Your `sshd_config` is not changed; `darban status` says if it keeps the account out.
+- **`remote`** also makes the SSH account `darban-api`. A program on another server signs in as it with an SSH key that you give that program: `sudo darban programs ssh-add PROGRAM < key.pub`. The key runs the machine interface and nothing else: no shell, no files, no forwarding. Your `sshd_config` is not changed; `darban status` says if it keeps the account out, or takes keys for it from elsewhere too.
 - **`off`** stops the socket and removes the SSH account. A request under way finishes, and no job stops. The group stays, with the accounts you put in it.
 
 Only root changes it. An update keeps it as it is; `darban uninstall` removes all of it. A unit, group or account named `darban-api` that this tool did not make is never taken over: the command says so and changes nothing.

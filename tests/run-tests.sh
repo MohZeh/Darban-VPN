@@ -6495,6 +6495,22 @@ test_version_order_is_the_same_everywhere() {
     done
 }
 
+test_the_release_is_tested_from_the_last_stable_and_the_last_candidate() {
+    # scripts/update-from.sh: a pre-release comes before the release it is for, and one older than the last stable is left out.
+    local all='v1.0.1 false\nv1.0.0 false\nv1.0.0-rc.10 true\nv1.0.0-rc.9 true\nv1.0.0-beta.1 true\n'
+    from() { local tag=$1; shift; printf "$@" | bash "$REPO/scripts/update-from.sh" "$tag"; }
+    is_from() { if [[ $3 == "$2" ]]; then result 1 "$1"; else result 0 "$1 (wanted: $2, got: $3)"; fi; }
+    is_from 'the first candidate' '["v1.0.1"]' "$(from v1.1.0-rc.1 "$all")"
+    is_from 'the second' '["v1.0.1","v1.1.0-rc.1"]' "$(from v1.1.0-rc.2 "v1.1.0-rc.1 true\n$all")"
+    is_from 'the release after its candidates' '["v1.0.1","v1.1.0-rc.10"]' "$(from v1.1.0 "v1.1.0-rc.9 true\nv1.1.0-rc.10 true\n$all")"
+    is_from 'with itself in the list' '["v1.0.1","v1.1.0-rc.1"]' "$(from v1.1.0 "v1.1.0 true\nv1.1.0-rc.1 true\n$all")"
+    is_from 'a fix after the release' '["v1.1.0"]' "$(from v1.1.1 "v1.1.0 false\nv1.1.0-rc.1 true\n$all")"
+    is_from 'a fix of an older one' '["v1.0.1"]' "$(from v1.0.2 "v1.1.0 false\nv1.1.0-rc.1 true\n$all")"
+    is_from 'a release that never became stable' '["v1.0.1","v1.1.0"]' "$(from v1.1.1 "v1.1.0 true\nv1.1.0-rc.1 true\n$all")"
+    is_from 'v1.10.0 is after v1.9.0' '["v1.10.0"]' "$(from v1.11.0 'v1.9.0 false\nv1.10.0 false\n')"
+    is_from 'candidates only' '["v1.0.0-rc.2"]' "$(from v1.0.0 'v1.0.0-rc.1 true\nv1.0.0-rc.2 true\n')"
+    is_from 'none at all' '[""]' "$(from v1.0.0 '\n')"
+}
 test_ci_scope_skips_only_documentation() {
     local dir=$WORK/scope base docs code
     scope() { (cd "$dir" && env -u GITHUB_REF GITHUB_REF=refs/heads/main "$@" bash "$REPO/scripts/ci-scope.sh"); }
@@ -15275,6 +15291,29 @@ test_programs_access_in_the_diagnostics() {
     out=$(FAKE_SSHD_T='pubkeyauthentication no\ndenygroups darban-*\nauthorizedkeysfile .ssh/authorized_keys' mgr status)
     has 'keys refused' 'PubkeyAuthentication no' "$out"
     has 'a group refused' 'DenyGroups' "$out"
+}
+test_programs_access_warns_of_other_keys_of_sshd() {
+    # A key sshd takes for darban-api from anywhere but its key file is a warning, with the line of sshd_config that ends it.
+    # The account is still let in with the keys of the programs, and that is said too.
+    local out usual='pubkeyauthentication yes\nauthorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2'
+    access_units
+    mgr programs access remote >/dev/null
+    out=$(FAKE_SSHD_T="$usual\nauthorizedkeyscommand none\ntrustedusercakeys none" mgr status)
+    has 'the usual configuration lets it in' 'sshd lets darban-api in with the keys of the programs' "$out"
+    lacks 'and has no other key' 'sshd also' "$out"
+    out=$(FAKE_SSHD_T="$usual\nauthorizedkeyscommand /usr/bin/find-keys %u %f\ntrustedusercakeys /etc/ssh/ca.pub" mgr status)
+    has 'a command that gives keys' 'sshd also asks /usr/bin/find-keys for keys of darban-api' "$out"
+    has 'what to do about it' 'AuthorizedKeysCommand none, under Match User darban-api in /etc/ssh/sshd_config' "$out"
+    has 'a CA of certificates' 'sshd also takes certificates of the CA in /etc/ssh/ca.pub for darban-api' "$out"
+    has 'what to do about that' 'TrustedUserCAKeys none, under Match User darban-api' "$out"
+    has 'the programs still get in' 'sshd lets darban-api in with the keys of the programs' "$out"
+    mkdir -p "$E/more-keys"
+    : > "$E/more-keys/darban-api"
+    out=$(FAKE_SSHD_T="pubkeyauthentication yes\nauthorizedkeysfile %h/.ssh/authorized_keys $E/more-keys/%u $E/no-keys/%u" mgr status)
+    has 'another key file' "sshd also reads keys of darban-api from $E/more-keys/darban-api" "$out"
+    has 'what to do about the file' 'AuthorizedKeysFile .ssh/authorized_keys, under Match User darban-api' "$out"
+    lacks 'one that is not there gives no key' "$E/no-keys" "$out"
+    lacks 'its own file is no other' "sshd also reads keys of darban-api from $E/api-home" "$out"
 }
 test_programs_access_goes_with_uninstall_and_an_older_version() {
     # The uninstall removes the units, the account with its home, the group and its mark, and asks nothing new. Going back

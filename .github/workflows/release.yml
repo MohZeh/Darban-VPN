@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       sums: ${{ steps.build.outputs.sums }}
+      update_from: ${{ steps.releases.outputs.update_from }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,6 +36,15 @@ jobs:
         run: |
           bash scripts/build-release.sh "$RUNNER_TEMP/release"
           echo "sums=$(sha256sum < "$RUNNER_TEMP/release/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # The last stable release, and the last pre-release after it when there is one. A list that cannot be read stops here.
+      - name: The releases to test the update from
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 --json tagName,isPrerelease --jq '.[] | "\(.tagName) \(.isPrerelease)"')
+          update_from=$(bash scripts/update-from.sh "$GITHUB_REF_NAME" <<<"$releases")
+          echo "update_from=$update_from" | tee -a "$GITHUB_OUTPUT"
 
   test:
     needs: check
@@ -104,28 +114,28 @@ jobs:
           sha256sum -c SHA256SUMS
           test "v$(cat VERSION)" = "$GITHUB_REF_NAME"
 
-  # The command users are told to run, from the published files. Downloads need a public repository.
+  # The command users are told to run, from the published files. Downloads need a public repository. Each release to
+  # update from has a machine of its own.
   smoke:
-    name: Install with the one-line command (Ubuntu ${{ matrix.ubuntu }})
-    needs: verify
+    name: Install with the one-line command (Ubuntu ${{ matrix.ubuntu }}, update from ${{ matrix.from || 'none' }})
+    needs: [check, verify]
     if: ${{ !github.event.repository.private }}
     strategy:
       fail-fast: false
       matrix:
         ubuntu: ['24.04', '26.04']
+        from: ${{ fromJSON(needs.check.outputs.update_from) }}
     runs-on: ubuntu-${{ matrix.ubuntu }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install, update from the release before it, and run again
+      - name: Install an earlier release, update from it, and run again
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          earlier=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 --json tagName --jq '.[].tagName' | grep -vxF "$GITHUB_REF_NAME" | sort -V | tail -n 1 || true)
-          # With no earlier release, no argument at all.
-          bash tests/release-smoke.sh --i-know "$GITHUB_REF_NAME" ${earlier:+"$earlier"}
+          EARLIER: ${{ matrix.from }}
+        # With no earlier release, no argument at all.
+        run: bash tests/release-smoke.sh --i-know "$GITHUB_REF_NAME" ${EARLIER:+"$EARLIER"}
 
   # A tag with a suffix, such as -rc.1, stays a pre-release and is never offered as an update. A stable one
   # becomes latest only after the one-line command installed it, so a private repository never promotes.
