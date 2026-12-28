@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # D5 on a disposable machine, such as a CI runner: a real backup encrypted with age, a restore refused for a client
 # revoked since, an archive changed to run a program refused before any change, and the way back from a lost server:
-# everything removed, a new server with a new CA, the backup restored, and the profiles made before connecting.
+# everything removed, a new server with a new CA, the backup restored, and the profiles made before connecting. Last,
+# DNS on this server with the real Unbound, over a restore that is undone and one that is done.
 #   restore-ci.sh --i-know
 set -Eeuo pipefail
 # shellcheck source=tests/lib-ids.sh
@@ -16,11 +17,13 @@ KEPT=/root/openvpn-clients
 BACKUPS=/var/backups/darban-pki
 trap 'echo "FAILED at line $LINENO"; journalctl -u "$UNIT" -n 30 --no-pager || true; tail -n 30 "$LOG"/*.log 2>/dev/null || true' ERR
 
+# What connect runs OpenVPN under: nothing, or "ip netns exec NAME" for a client in a network of its own.
+CLIENT_IN=()
 connect() {
     # connect <profile> <log>: 0 when the tunnel comes up within 20 seconds.
     local attempt
     rm -f "$PIDFILE"
-    openvpn --config "$1" --route-nopull --dev tun9 --daemon --writepid "$PIDFILE" --log "$2" --verb 3
+    "${CLIENT_IN[@]}" openvpn --config "$1" --route-nopull --dev tun9 --daemon --writepid "$PIDFILE" --log "$2" --verb 3
     for attempt in $(seq 1 20); do
         if grep -q 'Initialization Sequence Completed' "$2"; then return 0; fi
         sleep 1
@@ -343,4 +346,129 @@ printf '2\n' | darban restore "$LOG/own.tar" --ca-fingerprint "$fp" >"$LOG/resto
 runs_as nobody nogroup || { echo 'FAIL: the backup of a server with darban-openvpn changed the user of OpenVPN here.'; grep -E '^(user|group) ' "$CONF"; exit 1; }
 recorded "$LOG/a1.ovpn" "$LOG/a1-nobody.log" "$a1_id" || { echo 'FAIL: after the restore on a server with nobody a connection was not recorded.'; exit 1; }
 echo 'PASS: the backup of a server with darban-openvpn, restored where OpenVPN runs as nobody, keeps nobody there, and a client connects.'
+
+# DNS on this server, with the real Unbound and a real client, over a restore. The backup and this server ask two
+# different DNS, both of this test, and each gives every name its own address. So the answer a client gets says which
+# settings Unbound runs with: no answer, or that of the other DNS, fails the check.
+dns_began=$SECONDS
+NS=darban-dns
+backup_dns=198.51.100.53 backup_answer=192.0.2.101
+server_dns=203.0.113.53 server_answer=192.0.2.202
+elsewhere=192.0.2.53
+cat >"$LOG/upstreams.py" <<'PY'
+import socket, struct, sys, threading
+def serve(address, answer):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind((address, 53))
+    while True:
+        data, peer = sock.recvfrom(4096)
+        end = 12
+        while end < len(data) and data[end]:
+            end += data[end] + 1
+        question = data[12:end + 5]
+        if len(question) < 5:
+            continue
+        found = question[-4:-2] == b'\x00\x01'
+        reply = data[:2] + struct.pack('>HHHHH', 0x8180, 1, found, 0, 0) + question
+        if found:
+            reply += b'\xc0\x0c' + struct.pack('>HHIH', 1, 1, 60, 4) + socket.inet_aton(answer)
+        sock.sendto(reply, peer)
+for pair in sys.argv[1:]:
+    threading.Thread(target=serve, args=pair.split('=')).start()
+PY
+cat >"$LOG/ask.py" <<'PY'
+# The address a DNS gives for a name nobody asked before, or "none".
+import os, socket, struct, sys
+name = os.urandom(8).hex().encode()
+ident = os.urandom(2)
+query = ident + struct.pack('>HHHHH', 0x0100, 1, 0, 0, 0) + bytes([len(name)]) + name + b'\x07example\x03com\x00\x00\x01\x00\x01'
+for attempt in range(3):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(2)
+    try:
+        sock.connect((sys.argv[1], 53))
+        sock.send(query)
+        data = sock.recv(4096)
+    except OSError:
+        continue
+    flags, _, answers = struct.unpack('>HHH', data[2:8])
+    if data[:2] == ident and flags & 0xF == 0 and answers == 1:
+        print(socket.inet_ntoa(data[len(query) + 12:len(query) + 16]))
+        sys.exit()
+print('none')
+PY
+ask() { python3 -I "$LOG/ask.py" "$1"; }
+names_over_vpn() {
+    # names_over_vpn <log>: a1 connects from a network of its own, and asks for a name twice: the DNS it is told to ask,
+    # and a DNS elsewhere, where none answers, so an answer comes only when this server sends the question to its own.
+    # Sets NAMES to both answers.
+    NAMES='no tunnel'
+    CLIENT_IN=(ip netns exec "$NS")
+    if connect "$LOG/a1-dns.ovpn" "$1"; then
+        NAMES='not told to ask this server'
+        if grep -q "dhcp-option DNS $gateway[,']" "$1"; then
+            ip netns exec "$NS" ip route add "$elsewhere/32" dev tun9
+            NAMES="$(ip netns exec "$NS" python3 -I "$LOG/ask.py" "$gateway") $(ip netns exec "$NS" python3 -I "$LOG/ask.py" "$elsewhere")"
+        fi
+    fi
+    disconnect
+    CLIENT_IN=()
+}
+names_are() {
+    # names_are <answer> <when>: a client gets that answer both times.
+    names_over_vpn "$LOG/dns-client.log"
+    [[ $NAMES == "$1 $1" ]] && return 0
+    echo "FAIL: $2, a client that asks for a name gets: $NAMES; wanted $1 twice."
+    cat /etc/unbound/unbound.conf.d/darban.conf || true
+    journalctl -u unbound.service -n 30 --no-pager || true
+    exit 1
+}
+dns_set() { darban settings set "$1" >"$LOG/dns-set.log" 2>&1 || { cat "$LOG/dns-set.log"; echo "FAIL: $1 was not set."; exit 1; }; }
+gateway=$(awk '$1 == "server" {print $2; exit}' "$CONF")
+gateway=${gateway%.0}.1
+ip addr add "$backup_dns/32" dev lo
+ip addr add "$server_dns/32" dev lo
+python3 -I "$LOG/upstreams.py" "$backup_dns=$backup_answer" "$server_dns=$server_answer" >"$LOG/upstreams.log" 2>&1 &
+upstreams=$!
+[[ $(ask "$backup_dns") == "$backup_answer" && $(ask "$server_dns") == "$server_answer" ]] || { echo 'FAIL: the two DNS of this test do not answer.'; exit 1; }
+ip netns add "$NS"
+ip link add dns0 type veth peer name dns1
+ip link set dns1 netns "$NS"
+ip addr add 198.18.0.1/30 dev dns0
+ip link set dns0 up
+ip netns exec "$NS" ip link set lo up
+ip netns exec "$NS" ip addr add 198.18.0.2/30 dev dns1
+ip netns exec "$NS" ip link set dns1 up
+sed 's/^remote .*/remote 198.18.0.1 1194/' "$LOG/a1.ovpn" >"$LOG/a1-dns.ovpn"
+# The two DNS sign nothing, so the DNSSEC check is off.
+dns_set dns_dnssec=no
+dns_set "dns_upstream=$backup_dns"
+dns_set dns_server=yes
+names_are "$backup_answer" 'before the backup'
+own_backup "$LOG/dns.tar"
+dns_set "dns_upstream=$server_dns"
+names_are "$server_answer" 'after the backup, with another DNS set'
+# The restore stops once OpenVPN runs with the restored files, as at a crash. Unbound has the settings of the backup by
+# then, so there is something to undo.
+printf '2\n' | DARBAN_TEST_RESTORE_STOP=after:started darban restore "$LOG/dns.tar" --ca-fingerprint "$fp" >"$LOG/dns-stopped.log" 2>&1 || true
+grep -qx 'state=starting' /var/lib/darban/restore.journal || { cat "$LOG/dns-stopped.log"; echo 'FAIL: the restore did not stop half way.'; exit 1; }
+half=$(ask "$gateway")
+[[ $half == "$backup_answer" ]] || { echo "FAIL: half way, Unbound does not have the settings of the backup: $half"; exit 1; }
+darban restore --rollback >"$LOG/dns-undone.log" 2>&1 || { cat "$LOG/dns-undone.log"; exit 1; }
+grep -q 'The restore was undone' "$LOG/dns-undone.log"
+[[ ! -e /var/lib/darban/restore.journal ]]
+names_are "$server_answer" 'after a restore that stopped half way and was undone'
+systemctl is-enabled --quiet unbound.service
+echo 'PASS: a restore that stops half way and is undone leaves the DNS of this server as it was, and a client gets its answers.'
+printf '2\n' | darban restore "$LOG/dns.tar" --ca-fingerprint "$fp" >"$LOG/dns-restored.log" 2>&1 || { cat "$LOG/dns-restored.log"; exit 1; }
+names_are "$backup_answer" 'after the restore'
+systemctl is-enabled --quiet unbound.service
+echo 'PASS: after a restore Unbound asks the DNS of the backup, and a client gets its answers.'
+# The check itself: without Unbound the same client gets no answer.
+systemctl stop unbound.service
+names_over_vpn "$LOG/dns-client.log"
+[[ $NAMES == 'none none' ]] || { echo "FAIL: with Unbound stopped a client still gets: $NAMES"; exit 1; }
+kill "$upstreams"
+ip netns del "$NS"
+echo "PASS: with Unbound stopped the same client gets no answer. The DNS checks took $((SECONDS - dns_began)) seconds."
 echo 'All restore checks passed.'
