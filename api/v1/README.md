@@ -4,20 +4,24 @@ This folder is the contract of Darban's machine interface: the types of every re
 error codes, and one example of each verb. It holds no handler. The interface that answers with these types is
 `darban-core api` (G8b, #112).
 
-A program written in Go imports the Go package `github.com/MohZeh/Darban-VPN/api/v1` and pins a commit of this repository
-until `v1.1.0`, then the tag.
+A program written in Go imports the Go package `github.com/MohZeh/Darban-VPN/v2/api/v1` and pins a commit of this repository
+until `v2.0.0`, then the tag.
 
 ## Stability rule
 
 Decided by the owner on 2026-12-06:
 
-- **Until `v1.1.0`,** an existing field, type or verb may still change. Each change is written in
+- **Until `v2.0.0`,** an existing field, type or verb may still change. Each change is written in
   [CHANGES.md](CHANGES.md), with its date and the reason. The core decides, and every program that connects follows it;
   no change waits for one of them (the owner, 2026-12-16).
-- **An error code is never reused,** before or after `v1.1.0`. A code never changes its name, a row of the table is
+- **An error code is never reused,** before or after `v2.0.0`. A code never changes its name, a row of the table is
   never removed, and a number is never used again. The table only grows.
-- **From `v1.1.0` on,** nothing that exists changes: no field, type, verb, name or meaning. The contract only grows,
-  with new verbs, new optional fields and new codes. A change that cannot be made that way is a new version, `v2`.
+- **From `v2.0.0` on,** nothing that exists changes: no field, type, verb, name or meaning. The contract only grows,
+  with new verbs, new optional fields and new codes. A change that cannot be made that way is a new version
+  of the contract, `api/v2`, beside this one.
+- **The version of the contract is not that of the program.** Darban `v2.0.0` is the first release with this contract, and the
+  contract is version 1: `hello` answers `"api": "v1"`. The `v2` in the import path is the program's: Go asks for it in the path
+  of a module from its version 2 on.
 
 ## What belongs here
 

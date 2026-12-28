@@ -24,7 +24,7 @@ used=$("$go" env GOVERSION)
 [[ $used == "$toolchain" ]] || { echo "darban-core is built with $toolchain (go.mod), for the same bytes on every machine; this Go is $used." >&2; exit 1; }
 mkdir -p -- "$(dirname -- "$out")"
 "$go" build -trimpath -buildvcs=false \
-    -ldflags="-s -w -buildid= -X github.com/MohZeh/Darban-VPN/internal/buildinfo.Version=$version" \
+    -ldflags="-s -w -buildid= -X github.com/MohZeh/Darban-VPN/v2/internal/buildinfo.Version=$version" \
     -o "$out" ./cmd/darban-core
 chmod 755 -- "$out"
 printf '%s  %s\n' "$(sha256sum <"$out" | cut -d' ' -f1)" "$out"

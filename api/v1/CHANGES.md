@@ -1,7 +1,7 @@
 # Changes to the contract
 
-Until `v1.1.0`, every change to something that already exists in `api/v1` is written here: the date, what changed,
-and why. The core decides, and every program that connects follows. Additions are written here too. After `v1.1.0`
+Until `v2.0.0`, every change to something that already exists in `api/v1` is written here: the date, what changed,
+and why. The core decides, and every program that connects follows. Additions are written here too. After `v2.0.0`
 the contract only grows (README.md).
 
 ## 2026-12-06
@@ -261,7 +261,7 @@ the contract only grows (README.md).
 - No code is added. These are additions.
 - #227, the core sells nothing. The owner decided on 2026-12-16 that the core has one job, running the VPN server; a shop, a
   bot and a web panel are programs of their own that use it (docs/design/core-boundary.md). What follows was never in a
-  release, and is removed now because nothing of `api/v1` is removed after `v1.1.0`. What another program can use again is
+  release, and is removed now because nothing of `api/v1` is removed after `v2.0.0`. What another program can use again is
   listed in docs/design/work-for-other-programs.md.
   - Removed verbs, with their types and examples: `agents.credit_get`, `agents.credit_ledger`, `agents.credit_add`,
     `agents.set_cap`, `agents.set_plans` and `buyers.create`, since selling and customers are a shop's; `telegram.link` and
@@ -281,10 +281,10 @@ the contract only grows (README.md).
   changes its import path when it moves to a commit that has this line; a commit before it keeps the old path. No request
   and no answer changes.
 - #228, no engine is assumed. The owner decided on 2026-12-16 that the core is not tied to OpenVPN for ever. No second engine is
-  built, but nothing of `api/v1` changes after `v1.1.0`, so what assumed OpenVPN changes now:
+  built, but nothing of `api/v1` changes after `v2.0.0`, so what assumed OpenVPN changes now:
   - `User` has no `engine` any more. Each profile has its own, as before, so one user can later hold profiles of two engines.
   - `ca_id` of a `Profile` moves into a part of its own, `"openvpn": {"ca_id": "..."}`, since only OpenVPN has one. The part is
-    absent when there is nothing to say, as `ca_id` was: a client made before v1.1 has none.
+    absent when there is nothing to say, as `ca_id` was: a client made before v2.0 has none.
   - `Share` and `ProfileFile` have two more fields, `engine` and `file_type`, so a program knows what it hands out. The type is
     `ovpn` (`FileTypeOVPN`) for every profile of `openvpn`.
   - A program ignores a key it does not know in an answer, and skips a profile whose `engine` it does not know (README.md).
@@ -462,3 +462,7 @@ the contract only grows (README.md).
   the sessions it ends are ended and the SSH keys are written again, as after any other. `result` holds the verb's result: the key,
   the code or the session that is shown once. When the sessions could not be ended either, the part `session` is there too.
   `auth.login` and the use of a session go on, and are `ok`.
+- The release that was to be `v1.1.0` is `v2.0.0` (the owner, 2026-12-28), and the Go package is
+  `github.com/MohZeh/Darban-VPN/v2/api/v1`, since Go asks for `/v2` in the path of a module from its version 2 on. A program written
+  in Go changes its import path when it moves to a commit that has this line. The contract is the same: it stays version 1,
+  `hello` answers `"api": "v1"`, and no request and no answer changes. What this file said of `v1.1.0` it now says of `v2.0.0`.

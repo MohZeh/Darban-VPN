@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
 )
 
 var (

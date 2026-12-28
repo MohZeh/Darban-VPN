@@ -18,9 +18,9 @@ import (
 	"syscall"
 	"time"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
 )
 
 // The files of the log, in its folder.

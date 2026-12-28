@@ -12,12 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/auth"
-	"github.com/MohZeh/Darban-VPN/internal/clijson"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/mgmt"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/auth"
+	"github.com/MohZeh/Darban-VPN/v2/internal/clijson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/mgmt"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // The verbs of the contract are exactly those of the one policy table: a verb without a policy entry, or a policy
@@ -542,7 +542,7 @@ func TestTheStabilityRuleIsWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, words := range []string{"v1.1.0", "CHANGES.md", "never reused", "only grows"} {
+	for _, words := range []string{"v2.0.0", "CHANGES.md", "never reused", "only grows"} {
 		if !bytes.Contains(readme, []byte(words)) {
 			t.Errorf("README.md does not say %q", words)
 		}

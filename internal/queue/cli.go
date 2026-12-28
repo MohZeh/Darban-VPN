@@ -9,9 +9,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/MohZeh/Darban-VPN/internal/eventlog"
-	"github.com/MohZeh/Darban-VPN/internal/records"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/eventlog"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // Usage is the part of darban-core's usage about the queue.

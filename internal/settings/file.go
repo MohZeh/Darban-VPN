@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 )
 
 // MaxFile is the most of a settings file, or of a server.conf, that is read.

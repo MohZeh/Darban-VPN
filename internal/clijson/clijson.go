@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/MohZeh/Darban-VPN/internal/caindex"
+	"github.com/MohZeh/Darban-VPN/v2/internal/caindex"
 )
 
 // Version is the version of every document below.
@@ -51,7 +51,7 @@ type Summary struct {
 	ExpiringSoon int `json:"expiring_soon"`
 }
 
-// Client is one certificate of the list. A client made before v1.1 has no name of its own: its name is its ID.
+// Client is one certificate of the list. A client made before v2.0 has no name of its own: its name is its ID.
 type Client struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`

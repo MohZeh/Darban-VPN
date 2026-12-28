@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/MohZeh/Darban-VPN/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
 )
 
 // The history of the usage (G21, docs/design/users-and-profiles.md): what usage.server and usage.user give. The files of

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 // #228: a user's file has no engine of its own, and the CA is in the part openvpn. The store has one engine: a profile of

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 )
 
 // deleted is a darban that deletes Sara, as darban user delete does last, and answers with the records.

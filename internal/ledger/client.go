@@ -9,7 +9,7 @@ import (
 )
 
 // ID is the ID of a client: the common name of its certificate, the name of its record in the ledger, and of its
-// files. Both kinds are IDs: a name, as clients made before v1.1 have, and a random one. It is safe as a file name.
+// files. Both kinds are IDs: a name, as clients made before v2.0 have, and a random one. It is safe as a file name.
 var ID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$`)
 
 // ValidID reports whether id can name a client's record.
@@ -27,7 +27,7 @@ type Client struct {
 	SessionSent     string // session_sent
 	SessionSeconds  string // session_seconds
 	SessionStart    string // session_start: seconds since 1970
-	CAID            string // ca_id: the CA that issued the certificate (internal/cafile); "" before v1.1: the one CA
+	CAID            string // ca_id: the CA that issued the certificate (internal/cafile); "" before v2.0: the one CA
 	Name            string // name: what a person calls the client, in any script; "" when it is its ID
 	Offered         string // offered: the name its profile is offered under, fixed when it was made (Offered)
 	other           []field

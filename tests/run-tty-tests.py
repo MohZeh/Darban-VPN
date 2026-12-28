@@ -314,7 +314,7 @@ def list_offers_revoked_history(m):
 
 
 def cn_of(m, name):
-    """The ID of the client called name, as tests/lib-ids.sh finds it: a client made before v1.1 has its name as
+    """The ID of the client called name, as tests/lib-ids.sh finds it: a client made before v2.0 has its name as
     its ID; a new one has a random ID, and its name in its record (#110)."""
     found = subprocess.run([m.env_dir + '/lib/darban-core', 'ledger', 'client', 'find', '--dir', m.env_dir + '/varlib/clients',
                             '--name', name], capture_output=True, text=True).stdout

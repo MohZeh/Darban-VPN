@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/cafile"
+	"github.com/MohZeh/Darban-VPN/v2/internal/cafile"
 )
 
 // Life is how long a certificate is valid.

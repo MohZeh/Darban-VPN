@@ -5,10 +5,10 @@ import (
 	"slices"
 	"sort"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/auth"
-	"github.com/MohZeh/Darban-VPN/internal/buildinfo"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/auth"
+	"github.com/MohZeh/Darban-VPN/v2/internal/buildinfo"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // handlers are the verbs the frame answers. Here are its own, the jobs of G15 it reads, and the sign-in of persons; the

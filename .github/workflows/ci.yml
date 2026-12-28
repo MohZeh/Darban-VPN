@@ -148,7 +148,7 @@ jobs:
           VULN: ${{ needs.scope.outputs.vuln }}
         run: |
           test ! -e go.sum
-          test "$(go list -m all)" = github.com/MohZeh/Darban-VPN
+          test "$(go list -m all)" = github.com/MohZeh/Darban-VPN/v2
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then echo "Not formatted with gofmt: $unformatted"; exit 1; fi
           go vet ./...

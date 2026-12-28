@@ -176,7 +176,7 @@ NAMES_DNS_PORT=53
 NAMES_OWN_MAX=200
 # The lines this tool added to server.conf for connection events, so their removal takes only those.
 EVENT_LINES_FILE=$CONFIG_DIR/.event-lines
-# The owner's age public key for backups, and the programs that get each new backup (v1.1 delivers them).
+# The owner's age public key for backups, and the programs that get each new backup (v2.0 delivers them).
 BACKUP_CONF=$CONFIG_DIR/backup.conf
 BACKUP_HOOKS=$CONFIG_DIR/backup-hooks
 # Sending the backups elsewhere (lib/darban/delivery.sh): the script the stubs in the hooks folder start, and its settings,

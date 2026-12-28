@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // The refusals of a cap on the active users of a service (max_users, internal/programs).

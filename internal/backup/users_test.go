@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/usage"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // usersOf is the users' folder of the fake server, made as darban-core users migrate makes it: alice a user with an

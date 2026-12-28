@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
 )
 
 // DefaultIdentity is the identity directory of a server; the programs are kept beside it.

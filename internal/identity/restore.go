@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 // journalFile is the journal of a restore that is not finished (lib/darban/restore.sh), beside the directory.

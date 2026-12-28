@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/MohZeh/Darban-VPN/internal/certcheck"
+	"github.com/MohZeh/Darban-VPN/v2/internal/certcheck"
 )
 
 // MaxPEMSize is the largest certificate or CRL file read.

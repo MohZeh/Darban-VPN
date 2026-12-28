@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"slices"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // The updates (G18, part 3). A version is named by its number and comes from the official release, with the checksums and
@@ -83,7 +83,7 @@ func updateRun(s *Service, c *Call) (Outcome, error) {
 	version := c.Params.(*v1.VersionParams).Version
 	if !versionForm.MatchString(version) {
 		// The caller's own text is not repeated.
-		return Outcome{}, fmt.Errorf("%w: version is a version of update.list, as 1.1.1", identity.ErrInvalid)
+		return Outcome{}, fmt.Errorf("%w: version is a version of update.list, as 2.0.1", identity.ErrInvalid)
 	}
 	return h.startJob(c, "update.run", "--offered", version)
 }

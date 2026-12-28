@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/programs"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/programs"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
 )
 
 // programsOf is the store of the programs of the fake server, beside its identity directory: a service with an SSH key and

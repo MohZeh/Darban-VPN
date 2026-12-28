@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/certcheck"
-	"github.com/MohZeh/Darban-VPN/internal/jobs"
-	"github.com/MohZeh/Darban-VPN/internal/settings"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/certcheck"
+	"github.com/MohZeh/Darban-VPN/v2/internal/jobs"
+	"github.com/MohZeh/Darban-VPN/v2/internal/settings"
 )
 
 // The overview (G22): what any dashboard shows at a glance, of the whole server. The three verbs change nothing, take no CA

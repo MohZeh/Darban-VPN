@@ -189,7 +189,7 @@ flock -u 9; exec 9>&-
 if [[ -e $DARBAN_RESTORE_JOURNAL ]]; then
     /usr/local/sbin/darban restore --resume </dev/null || { echo 'INSTALL INCOMPLETE: a restore of the CA is unfinished. See: sudo darban status' >&2; exit 1; }
 fi
-# The link service of a version before this one ran as root, and one from before v1.1 ran lib/linkd.py, which is gone now.
+# The link service of a version before this one ran as root, and one from before v2.0 ran lib/linkd.py, which is gone now.
 # Its files get the group of its new user, and one that runs is started again as that user: it serves the same link files,
 # so the links that are open keep working, and only a download in progress at that moment is cut.
 /usr/local/sbin/darban links-setup </dev/null || echo 'WARNING: the link service is not ready on this version, so open links may not open. Try again: sudo darban links-setup' >&2

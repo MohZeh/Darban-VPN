@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/cafile"
+	"github.com/MohZeh/Darban-VPN/v2/internal/cafile"
 )
 
 // spoiled is a CRL with one byte of its signature changed.

@@ -10,11 +10,11 @@ import (
 	"os"
 	"regexp"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/programs"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
-	"github.com/MohZeh/Darban-VPN/internal/usage"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/programs"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // Clients are the counts of the CA database when the backup was made.
@@ -46,7 +46,7 @@ type Stores struct {
 }
 
 // Inner is manifest.json, the first member of an archive. The fields are those of v1.0's lib/backup.py, which every
-// backup has, and, from v1.1, server_id, sequence and stores, which a backup of v1.0 lacks.
+// backup has, and, from v2.0, server_id, sequence and stores, which a backup of v1.0 lacks.
 type Inner struct {
 	// CAFingerprint is the SHA-256 of the DER of the first certificate of pki/ca.crt, as lowercase hex.
 	CAFingerprint string  `json:"ca_fingerprint"`

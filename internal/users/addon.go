@@ -3,7 +3,7 @@ package users
 import (
 	"fmt"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // users.addon (G23, docs/design/users-and-profiles.md): an add-on plan on a user. It adds the plan's volume and days to

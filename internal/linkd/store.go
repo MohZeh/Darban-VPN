@@ -166,7 +166,7 @@ func parseRecord(data []byte) (*record, bool) {
 var offeredRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 
 // offered is the name, without .ovpn, the profile of the link is offered under: the field "file" darban wrote, or
-// the client's ID, which is the name of a client made before v1.1 and of a link made before this field.
+// the client's ID, which is the name of a client made before v2.0 and of a link made before this field.
 func (r *record) offered() string {
 	for _, f := range r.extra {
 		if f.key == "file" && offeredRE.MatchString(f.value) {

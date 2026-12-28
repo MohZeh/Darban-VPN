@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/cafile"
-	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/cafile"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
 )
 
 // MaxFile is the largest file this reads, but for the file of trusted roots.

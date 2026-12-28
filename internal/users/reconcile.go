@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/MohZeh/Darban-VPN/internal/cafile"
-	"github.com/MohZeh/Darban-VPN/internal/caindex"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/cafile"
+	"github.com/MohZeh/Darban-VPN/v2/internal/caindex"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 // The users follow the CA: what its database says of a certificate is what counts, and the list of the users is put
@@ -126,7 +126,7 @@ func compare(users []*User, ca clients, caID string) Differences {
 	return out
 }
 
-// foreign reports whether p's record names another CA than caID. A profile without one, made before v1.1, may be of any.
+// foreign reports whether p's record names another CA than caID. A profile without one, made before v2.0, may be of any.
 func (p *Profile) foreign(caID string) bool {
 	return caID != "" && p.CAID() != "" && p.CAID() != caID
 }

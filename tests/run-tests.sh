@@ -1156,7 +1156,7 @@ test_get_sh_picks_the_archive_of_this_architecture() {
     has 'it says why' 'runs on amd64 and arm64 servers; this one is i386. Nothing was downloaded.' "$out"
     ok_if 'nothing was downloaded' test ! -s "$STUB_LOG"
     ok_if 'the installer did not run' test ! -e "$MARKER"
-    # A release before v1.1 has one archive for every architecture, and going back to it still works.
+    # A release before v2.0 has one archive for every architecture, and going back to it still works.
     rm -f "$RELEASE/darban-ovpn-amd64.tar.gz" "$RELEASE/darban-ovpn-arm64.tar.gz"
     (cd "$RELEASE" && sha256sum darban-ovpn.tar.gz > SHA256SUMS)
     out=$(bash "$E/get.sh" --version v1.0.1 2>&1 </dev/null); rc=$?
@@ -6493,6 +6493,12 @@ test_version_order_is_the_same_everywhere() {
         newer_get "$a" "$b"; x=$?; newer_tool "$a" "$b"; y=$?
         rc_is "get.sh and darban agree on $a > $b" "$x" "$y"
     done
+    # From v1.0.1, whose own copy of this is the same, to version 2 and its candidates.
+    for pair in '2.0.0-rc.1 1.0.1 0' '2.0.0 1.0.1 0' '2.0.0 2.0.0-rc.1 0' '1.0.1 2.0.0-rc.1 1' '1.0.1 2.0.0 1'; do
+        read -r a b x <<<"$pair"
+        newer_get "$a" "$b"; rc_is "get.sh: is $a newer than $b" "$x" "$?"
+        newer_tool "$a" "$b"; rc_is "darban: is $a newer than $b" "$x" "$?"
+    done
 }
 
 test_the_release_is_tested_from_the_last_stable_and_the_last_candidate() {
@@ -6507,6 +6513,8 @@ test_the_release_is_tested_from_the_last_stable_and_the_last_candidate() {
     is_from 'a fix after the release' '["v1.1.0"]' "$(from v1.1.1 "v1.1.0 false\nv1.1.0-rc.1 true\n$all")"
     is_from 'a fix of an older one' '["v1.0.1"]' "$(from v1.0.2 "v1.1.0 false\nv1.1.0-rc.1 true\n$all")"
     is_from 'a release that never became stable' '["v1.0.1","v1.1.0"]' "$(from v1.1.1 "v1.1.0 true\nv1.1.0-rc.1 true\n$all")"
+    is_from 'the first candidate of version 2' '["v1.0.1"]' "$(from v2.0.0-rc.1 "$all")"
+    is_from 'version 2 after its candidates' '["v1.0.1","v2.0.0-rc.2"]' "$(from v2.0.0 "v2.0.0-rc.1 true\nv2.0.0-rc.2 true\n$all")"
     is_from 'v1.10.0 is after v1.9.0' '["v1.10.0"]' "$(from v1.11.0 'v1.9.0 false\nv1.10.0 false\n')"
     is_from 'candidates only' '["v1.0.0-rc.2"]' "$(from v1.0.0 'v1.0.0-rc.1 true\nv1.0.0-rc.2 true\n')"
     is_from 'none at all' '[""]' "$(from v1.0.0 '\n')"

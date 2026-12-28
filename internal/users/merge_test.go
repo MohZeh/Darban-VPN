@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 // A profile that two users hold is damage: no winner is picked, and the error names the profile and both users.

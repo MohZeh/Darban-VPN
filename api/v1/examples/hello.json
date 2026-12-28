@@ -12,7 +12,7 @@
     "status": "ok",
     "result": {
       "api": "v1",
-      "version": "1.1.0",
+      "version": "2.0.0",
       "verbs": [
         "hello",
         "users.create",

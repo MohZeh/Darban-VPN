@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/programs"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/programs"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // users.add_days and users.add_volume run darban user add-days|add-volume on a user the caller reaches, with the

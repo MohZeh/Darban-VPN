@@ -5,8 +5,8 @@ import (
 	"io"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/caindex"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/caindex"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // ExpiringDoc is darban expiring --json: what ends within Days days, or has ended, soonest first.

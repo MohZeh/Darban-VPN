@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/caindex"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/caindex"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // now is 2026-11-23 00:00:00 UTC.
@@ -74,7 +74,7 @@ func TestListShape(t *testing.T) {
 		first.LastSeen == nil || *first.LastSeen != now-3600 || *first.ExpiresDay != caindex.Day(now+10*days) {
 		t.Errorf("the first client: %+v", first)
 	}
-	// A client made before v1.1 has no name of its own: its ID is its name. A client that was never seen is null.
+	// A client made before v2.0 has no name of its own: its ID is its name. A client that was never seen is null.
 	if second := doc.Clients[1]; second.ID != bob || second.Name != bob || second.LastSeen != nil || second.Connected {
 		t.Errorf("the second client: %+v", second)
 	}

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
 )
 
 // Usage is the help of darban-core watch.

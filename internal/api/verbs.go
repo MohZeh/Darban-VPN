@@ -12,15 +12,15 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/clijson"
-	"github.com/MohZeh/Darban-VPN/internal/eventlog"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/linkd"
-	"github.com/MohZeh/Darban-VPN/internal/node"
-	"github.com/MohZeh/Darban-VPN/internal/settings"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/clijson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/eventlog"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/linkd"
+	"github.com/MohZeh/Darban-VPN/v2/internal/node"
+	"github.com/MohZeh/Darban-VPN/v2/internal/settings"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // The verbs of G8c (#148), behind the frame: each runs only after the whole admission of Serve, and follows the

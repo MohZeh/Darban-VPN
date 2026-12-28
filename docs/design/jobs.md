@@ -29,7 +29,7 @@ revoked after the backup is refused unless they said so too.
 
 ## cert.get: getting the certificate apart from using it
 
-Up to v1.1 `cert.get` ran `act_link_cert_set <address> letsencrypt`: it got the certificate and put it in use at once,
+Before v2.0 `cert.get` ran `act_link_cert_set <address> letsencrypt`: it got the certificate and put it in use at once,
 and a refusal by Let's Encrypt ended it `done`. It now only gets it, so that a change of `link_cert` spends its 120
 seconds on checking, not on the network: `le_cert_get` runs certbot or acme.sh and ends with the files in their own
 folder (certbot's live folder, or acme.sh's folder for the links). It makes, switches and serves no pair of the links,

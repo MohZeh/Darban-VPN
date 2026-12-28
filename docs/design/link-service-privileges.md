@@ -15,7 +15,7 @@ Each fact carries where it comes from:
    - Every file it reads or writes changes owner or mode, and so does the key of the link certificate.
    - Updates and rollbacks have to carry that change both ways.
    - One missed file shows up on a real server as every link answering "This link is no longer valid". That page looks like an expired link, not like an error.
-   - **Recommendation: v1.1.**
+   - **Recommendation: v2.0.**
 2. **A smaller step removes most of what a broken-into link service could reach today, without a new user.**
    - systemd hides from the service every path it does not need.
    - The service stops reading OpenVPN's management interface. The five-minute check, which runs as root, already does that work.
@@ -193,7 +193,7 @@ That is a medium PR, with the failure described in section 1.
 | Where `.url` lives, and who removes it | Beside the link in B, since the user does not change. In its own root-only folder in C, removed by this tool and by the five-minute check. |
 | Rollback | B: nothing on disk changes. C: back works, and forward needs the update step. |
 | Size | B: small, one PR. C: medium, with a round on a real server. |
-| Before or after v1.0.0 | B before, if the owner agrees. C in v1.1. |
+| Before or after v1.0.0 | B before, if the owner agrees. C in v2.0. |
 
 ## 5. The rule both steps keep
 
@@ -204,11 +204,11 @@ Lowering what the link service can do must not give it anything new: no `.url`, 
 
 ## 6. Decision and order
 
-**Decision (2026-11-17):** B is built before v1.0.0. C is planned for v1.1 and will be done; B does not replace it.
+**Decision (2026-11-17):** B is built before v1.0.0. C is planned for v2.0, which was called v1.1 then, and will be done; B does not replace it.
 
 1. This report.
 2. B as its own PR, before the release preparation of v1.0.0. It changes one unit, the description in `linkd.py`, one sentence in Diagnostics and in the guides. Its tests run in CI on both supported Ubuntu releases.
-3. C in v1.1, after a round on a real server.
+3. C in v2.0, after a round on a real server.
 
 ## 7. Tests for the PR that builds it
 

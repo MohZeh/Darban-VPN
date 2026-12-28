@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 // View is a person as the verbs show them: never a password hash, a TOTP secret or a sign-in code.

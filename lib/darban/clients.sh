@@ -115,7 +115,7 @@ export_block_reason() {
 }
 client_valid() { [[ $(client_index_status "$1") == V && -z $(export_block_reason "$1") ]]; }
 # A client's ID is the common name of its certificate, and names its files and its record. A client made before
-# v1.1 has its name as its ID. A new one gets a random ID (darban-core ledger client new-id), and its name, in any
+# v2.0 has its name as its ID. A new one gets a random ID (darban-core ledger client new-id), and its name, in any
 # language, lives only in its record, so it can change without a new certificate. Everything that asks for a client
 # takes either: its ID, or its name.
 # A name of digits only would be read as a number of a list. This first check needs no darban-core: no control
@@ -147,7 +147,7 @@ client_name_check() {
 }
 client_offered_name() {
     # client_offered_name <ID>: the name, with .ovpn, its profile is offered to its user under: its name in Latin
-    # letters, digits, - and _, or its ID for a client made before v1.1 (darban-core ledger client offer).
+    # letters, digits, - and _, or its ID for a client made before v2.0 (darban-core ledger client offer).
     local offered
     if [[ -n $MADE_ID && $1 == "$MADE_ID" ]]; then printf '%s.ovpn\n' "$MADE_OFFERED"; return 0; fi
     offered=$("$DARBAN_CORE" ledger client offer --dir "$LEDGER_DIR" --pki "$DARBAN_PKI" --id "$1" 2>/dev/null) || offered=$1
@@ -1395,7 +1395,7 @@ revoke_serials() {
 }
 revoke_issuer_ok() {
     # revoke_issuer_ok <name>: revocation goes by the CA that issued the certificate: the CRL of this tool's CA can revoke only
-    # what it issued. A record from before v1.1 names no CA: the one this tool has. Otherwise it says so, and fails.
+    # what it issued. A record from before v2.0 names no CA: the one this tool has. Otherwise it says so, and fails.
     local issuer mine
     if issuer=$(ledger_value "$1" ca_id) && mine=$(ca_id_tool) && [[ $issuer != "$mine" ]]; then
         warn "$1 was issued by another CA ($issuer), not by this tool's ($mine), so its CRL cannot revoke it. Nothing was revoked."

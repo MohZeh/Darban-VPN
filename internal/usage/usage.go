@@ -17,8 +17,8 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
 )
 
 // FormatVersion is the version of the files. A backup records it (backup.Stores.Usage).

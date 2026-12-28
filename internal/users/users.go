@@ -27,9 +27,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
 )
 
 // FormatVersion is the version of the files of the store. A backup records it (backup.Stores.Users).
@@ -142,7 +142,7 @@ type Profile struct {
 }
 
 // OpenVPN is the part of a profile that only OpenVPN has. CAID is the CA that issued the certificate (internal/cafile);
-// a client made before v1.1 has none, and so no such part.
+// a client made before v2.0 has none, and so no such part.
 type OpenVPN struct {
 	CAID string `json:"ca_id"`
 }

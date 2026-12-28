@@ -12,7 +12,7 @@
 # The checksum comes from the same release, so it catches a damaged download, not a compromised account.
 # A release has one archive for each architecture, darban-ovpn-amd64.tar.gz and darban-ovpn-arm64.tar.gz, and
 # darban-ovpn.tar.gz with both, which the get.sh of v1.0 downloads, so an update from it still works. A release
-# before v1.1 has only that one.
+# before v2.0 has only that one.
 set -Eeuo pipefail
 umask 077
 REPO=MohZeh/Darban-VPN

@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/eventlog"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/node"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/eventlog"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/node"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // engine is OpenVPN in memory. What only server.conf says, its network, its certificate and its CRL, is read from conf as

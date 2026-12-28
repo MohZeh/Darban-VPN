@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
 )
 
 // now is the time every test judges expiry by: 2026-11-23 00:00:00 UTC.

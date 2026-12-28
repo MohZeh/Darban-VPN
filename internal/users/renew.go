@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // users.renew (G10, #114, docs/design/users-and-profiles.md): new days and a new volume for a user, from a base plan or by

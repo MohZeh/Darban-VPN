@@ -7,11 +7,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/MohZeh/Darban-VPN/internal/caindex"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/usage"
-	"github.com/MohZeh/Darban-VPN/internal/watch"
+	"github.com/MohZeh/Darban-VPN/v2/internal/caindex"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/watch"
 )
 
 // The duration of a user, enforced (G21, docs/design/users-and-profiles.md): when it starts, when it ends, and who may

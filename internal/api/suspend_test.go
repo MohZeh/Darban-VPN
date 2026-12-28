@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // users.suspend and users.resume run darban user suspend|resume, as every verb that touches OpenVPN does, and reach

@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/MohZeh/Darban-VPN/internal/caindex"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/caindex"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 // Sources are what Migrate reads: the CA's database, the records of the clients (internal/ledger), and the serial of
@@ -184,7 +184,7 @@ func (s *Store) mark(data []byte, src Sources, m Migration) {
 	_ = ledger.Write(s.seenPath(), want)
 }
 
-// adopt is the user a client becomes: its name, or its ID for a client made before v1.1, and one profile.
+// adopt is the user a client becomes: its name, or its ID for a client made before v2.0, and one profile.
 func adopt(cn string, record ledger.Client, active bool, now int64, taken map[string]bool) (*User, error) {
 	name := record.Name
 	if name == "" || !ValidName(name) {

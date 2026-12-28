@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // Usage is the part of darban-core's usage about eventlog.

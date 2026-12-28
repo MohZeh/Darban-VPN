@@ -85,7 +85,7 @@ func SafeName(name string) string {
 }
 
 // Offered is the name, without ".ovpn", a client's profile is offered to its user under (the owner's choice of
-// 2026-12-01). A client without a name in its record, as every client before v1.1, keeps its ID, which is its name.
+// 2026-12-01). A client without a name in its record, as every client before v2.0, keeps its ID, which is its name.
 // One with a name gets SafeName of it, unless nothing is left, or another client has that name or ID in any
 // letter case: then darban- and the first six characters of its ID.
 func Offered(id, name string, others []string) string {
@@ -111,7 +111,7 @@ func offeredIn(dir, pki, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Fixed when the client was made; a client made before v1.1 has its ID as its name.
+	// Fixed when the client was made; a client made before v2.0 has its ID as its name.
 	if c.Offered != "" {
 		return c.Offered, nil
 	}
@@ -218,7 +218,7 @@ func checkName(records []Named, rows []pkiRow, pki, out, name string) NameFacts 
 			f.Used = true
 		}
 	}
-	// Files a certificate of this name, made before v1.1, left behind.
+	// Files a certificate of this name, made before v2.0, left behind.
 	if ValidID(name) {
 		for _, p := range []string{filepath.Join(pki, "issued", name+".crt"), filepath.Join(pki, "private", name+".key"),
 			filepath.Join(out, name+".ovpn")} {
