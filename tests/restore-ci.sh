@@ -378,7 +378,7 @@ for pair in sys.argv[1:]:
 PY
 cat >"$LOG/ask.py" <<'PY'
 # The address a DNS gives for a name nobody asked before, or "none".
-import os, socket, struct, sys
+import os, socket, struct, sys, time
 name = os.urandom(8).hex().encode()
 ident = os.urandom(2)
 query = ident + struct.pack('>HHHHH', 0x0100, 1, 0, 0, 0) + bytes([len(name)]) + name + b'\x07example\x03com\x00\x00\x01\x00\x01'
@@ -390,6 +390,8 @@ for attempt in range(3):
         sock.send(query)
         data = sock.recv(4096)
     except OSError:
+        # A port that is not open yet refuses at once: the wait makes the three tries last some seconds.
+        time.sleep(1)
         continue
     flags, _, answers = struct.unpack('>HHH', data[2:8])
     if data[:2] == ident and flags & 0xF == 0 and answers == 1:
@@ -406,7 +408,7 @@ names_over_vpn() {
     CLIENT_IN=(ip netns exec "$NS")
     if connect "$LOG/a1-dns.ovpn" "$1"; then
         NAMES='not told to ask this server'
-        if grep -q "dhcp-option DNS $gateway[,']" "$1"; then
+        if grep -q "dhcp-option DNS ${gateway}[,']" "$1"; then
             ip netns exec "$NS" ip route add "$elsewhere/32" dev tun9
             NAMES="$(ip netns exec "$NS" python3 -I "$LOG/ask.py" "$gateway") $(ip netns exec "$NS" python3 -I "$LOG/ask.py" "$elsewhere")"
         fi
@@ -430,7 +432,7 @@ ip addr add "$backup_dns/32" dev lo
 ip addr add "$server_dns/32" dev lo
 python3 -I "$LOG/upstreams.py" "$backup_dns=$backup_answer" "$server_dns=$server_answer" >"$LOG/upstreams.log" 2>&1 &
 upstreams=$!
-[[ $(ask "$backup_dns") == "$backup_answer" && $(ask "$server_dns") == "$server_answer" ]] || { echo 'FAIL: the two DNS of this test do not answer.'; exit 1; }
+[[ $(ask "$backup_dns") == "$backup_answer" && $(ask "$server_dns") == "$server_answer" ]] || { cat "$LOG/upstreams.log"; echo 'FAIL: the two DNS of this test do not answer.'; exit 1; }
 ip netns add "$NS"
 ip link add dns0 type veth peer name dns1
 ip link set dns1 netns "$NS"
