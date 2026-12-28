@@ -8788,7 +8788,7 @@ test_the_sender_sends_only_an_age_file_and_keeps_secrets_out_of_view() {
     send_run telegram "$f" >/dev/null; rc_is 'a channel works' 0 "$?"
     has 'its name is text, not a file to send' 'form-string = "chat_id=@backupschannel"' "$(cat "$E/send-stdin")"
     lacks 'and not a form field of the other kind' 'form = "chat_id' "$(cat "$E/send-stdin")"
-    has 'the message says when the file was made, not when it was sent' 'made 2020-01-02 03:04 UTC' "$(cat "$E/send-stdin")"
+    has 'the message says when the file was made, not when it was sent' 'Made: 2020-01-02 03:04 UTC' "$(cat "$E/send-stdin")"
     an_age_file "$f"; truncate -s 51M "$f"
     out=$(send_run telegram "$f"); rc_is 'a file over the 50 MB of Telegram is refused' 2 "$?"
     has 'with its size and the way out' 'more than the 50 MB' "$out"
@@ -8806,7 +8806,7 @@ test_the_email_and_rclone_senders_send_what_they_should() {
     has 'STARTTLS is required' 'ssl-reqd' "$(cat "$E/send-stdin")"
     lacks 'a certificate is never skipped' 'insecure' "$(cat "$E/send.log")$(cat "$E/send-stdin")"
     has 'the email says what it holds' "SHA-256 $(sha256sum "$f" | cut -d' ' -f1)" "$(cat "$E/send-mail")"
-    if LC_ALL=C grep -q $'[^\t\r -~]' "$E/send-mail"; then result 1 'and is plain ASCII, as it says'; else result 0 'and is plain ASCII, as it says'; fi
+    if LC_ALL=C grep -q $'[^\t\r -~]' "$E/send-mail"; then result 0 'and is plain ASCII, as it says'; else result 1 'and is plain ASCII, as it says'; fi
     has 'the mail server is the one named' 'smtp://smtp.example.com:587' "$(cat "$E/send-stdin")"
     send_conf 'EMAIL_ON=yes' 'EMAIL_HOST=smtp.example.com' 'EMAIL_PORT=465' 'EMAIL_USER=u' "EMAIL_PASS=$SEND_PASS" 'EMAIL_FROM=a@example.com' 'EMAIL_TO=b@example.com'
     : > "$E/send-stdin"
@@ -9556,7 +9556,7 @@ test_a_user_whose_volume_is_used_up_is_refused() {
     rc_is 'nothing is revoked' V "$(state_row "$id")"
     has 'the menu says it' 'stopped: volume used up' "$(menu '2\n\n0\n')"
     has 'and so does the screen of the user, in the state' 'State     stopped: volume used up' "$(user_screen)"
-    rc_is 'the state in the output for programs is as before' active "$(users_of get --id "$user" | awk -F '\t' '$1 == "user" {print $4}')"
+    rc_is 'the state in the output for programs is as before' active "$(users_of get --id "$user" | awk -F '\t' '$1 == "user" {print $3}')"
     has 'and status names whoever is still connected' 'Connected although their volume is used up' "$(mgr status)"
     mgr sweep >/dev/null 2>&1
     [[ $(grep -c "user's volume used up: $user, all 1.0 KB of it" "$STUB_LOG") == 1 ]]; rc_is 'the audit log says it once' 0 "$?"

@@ -54,7 +54,7 @@ quote() {
     # A value for a curl configuration: in double quotes, with backslash, quote and line break escaped. No other control
     # character gets here.
     local v=$1 break='\n'
-    v=${v//\\/\\\\}; v=${v//\"/\\\"}; v=${v//$'\n'/$break}
+    v=${v//\\/\\\\}; v=${v//\"/\\\"}; v=${v//$'\n'/"$break"}
     printf '"%s"' "$v"
 }
 looks_like_age() {
