@@ -3,7 +3,8 @@
 //
 // encoding/json alone accepts more than that. It ignores an unknown key, keeps the last of two equal keys, and
 // matches a key to a field without regard to case, so {"scope": "a", "Scope": "b"} or {"SCOPE": "b"} would both
-// fill the field "scope". Decode refuses each of these before anything is decoded.
+// fill the field "scope". Decode refuses each of these before anything is decoded, and a document nested deeper than
+// MaxDepth.
 package strictjson
 
 import (
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -20,6 +22,10 @@ import (
 
 // MaxSize is the most Decode reads.
 const MaxSize = 1 << 20
+
+// MaxDepth is how many objects and arrays may be open at once in a document. The deepest one of the contract needs less
+// than a quarter of it (TestTheContractIsFarFromTheDepth of api/v1).
+const MaxDepth = 64
 
 // Validator is implemented by a type that checks its own values once decoded. Decode calls it on the value it
 // filled, so what was validated is what the caller then uses.
@@ -53,8 +59,9 @@ func Read(r io.Reader, v any) error {
 }
 
 // Decode fills v, a pointer to a struct, from data. It refuses a document that is not one JSON value, a key the
-// type does not have, a key that matches a field only when case is ignored, and an object that holds the same
-// key twice, or two keys that differ only in case. Then, if v is a Validator, it calls Validate.
+// type does not have, a key that matches a field only when case is ignored, an object that holds the same key
+// twice, or two keys that differ only in case, and one nested deeper than MaxDepth. Then, if v is a Validator, it
+// calls Validate.
 func Decode(data []byte, v any) error {
 	target := reflect.TypeOf(v)
 	if target == nil || target.Kind() != reflect.Pointer || target.Elem().Kind() != reflect.Struct {
@@ -65,7 +72,7 @@ func Decode(data []byte, v any) error {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	if err := checkValue(dec, target.Elem(), "$"); err != nil {
+	if err := checkValue(dec, target.Elem(), nil); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -136,38 +143,74 @@ func fieldNames(t reflect.Type) map[string]reflect.Type {
 	return names
 }
 
-func checkValue(dec *json.Decoder, t reflect.Type, path string) error {
+// place is where in a document a value is: the key of an object, or the index of an array when key is nil, and the place
+// of what holds it. The document itself is nil. It is put into words only for an error.
+type place struct {
+	in    *place
+	key   *string
+	index int
+	depth int
+}
+
+func (p *place) object(key string) *place { return &place{in: p, key: &key, depth: p.level() + 1} }
+func (p *place) array() *place            { return &place{in: p, depth: p.level() + 1} }
+
+// level is how many objects and arrays hold p.
+func (p *place) level() int {
+	if p == nil {
+		return 0
+	}
+	return p.depth
+}
+
+func (p *place) String() string {
+	var steps []string
+	for ; p != nil; p = p.in {
+		if p.key != nil {
+			steps = append(steps, "."+*p.key)
+		} else {
+			steps = append(steps, fmt.Sprintf("[%d]", p.index))
+		}
+	}
+	slices.Reverse(steps)
+	return "$" + strings.Join(steps, "")
+}
+
+func checkValue(dec *json.Decoder, t reflect.Type, at *place) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	token, err := dec.Token()
 	if err != nil {
-		return &Error{Path: path, Reason: err.Error()}
+		return &Error{Path: at.String(), Reason: err.Error()}
 	}
 	delim, isDelim := token.(json.Delim)
 	if !isDelim {
 		return nil
 	}
+	if (delim == '{' || delim == '[') && at.level() >= MaxDepth {
+		return &Error{Reason: fmt.Sprintf("nested deeper than %d levels", MaxDepth)}
+	}
 	switch delim {
 	case '{':
-		return checkObject(dec, t, path)
+		return checkObject(dec, t, at)
 	case '[':
 		elem := t
 		if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
 			elem = t.Elem()
 		}
-		for i := 0; dec.More(); i++ {
-			if err := checkValue(dec, elem, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+		for next := at.array(); dec.More(); next.index++ {
+			if err := checkValue(dec, elem, next); err != nil {
 				return err
 			}
 		}
 		_, err := dec.Token()
 		return err
 	}
-	return &Error{Path: path, Reason: "unexpected " + delim.String()}
+	return &Error{Path: at.String(), Reason: "unexpected " + delim.String()}
 }
 
-func checkObject(dec *json.Decoder, t reflect.Type, path string) error {
+func checkObject(dec *json.Decoder, t reflect.Type, at *place) error {
 	var fields map[string]reflect.Type
 	if t.Kind() == reflect.Struct {
 		fields = fieldNames(t)
@@ -180,13 +223,13 @@ func checkObject(dec *json.Decoder, t reflect.Type, path string) error {
 	for dec.More() {
 		token, err := dec.Token()
 		if err != nil {
-			return &Error{Path: path, Reason: err.Error()}
+			return &Error{Path: at.String(), Reason: err.Error()}
 		}
 		key, ok := token.(string)
 		if !ok {
-			return &Error{Path: path, Reason: "an object key that is not a string"}
+			return &Error{Path: at.String(), Reason: "an object key that is not a string"}
 		}
-		where := path + "." + key
+		where := at.object(key)
 		// The keys of a struct are matched to its fields without regard to case, so two that differ only in case
 		// would fill one field. The keys of a map are data, matched exactly: "X" and "x" are two keys there.
 		same := key
@@ -195,9 +238,9 @@ func checkObject(dec *json.Decoder, t reflect.Type, path string) error {
 		}
 		if earlier, dup := seen[same]; dup {
 			if earlier == key {
-				return &Error{Path: where, Reason: "the key appears twice"}
+				return &Error{Path: where.String(), Reason: "the key appears twice"}
 			}
-			return &Error{Path: where, Reason: fmt.Sprintf("the key differs only in case from %q", earlier)}
+			return &Error{Path: where.String(), Reason: fmt.Sprintf("the key differs only in case from %q", earlier)}
 		}
 		seen[same] = key
 		next := reflect.TypeOf((*any)(nil)).Elem()
@@ -206,9 +249,9 @@ func checkObject(dec *json.Decoder, t reflect.Type, path string) error {
 			fieldType, exact := fields[key]
 			if !exact {
 				if name, near := folded[fold(key)]; near {
-					return &Error{Path: where, Reason: fmt.Sprintf("the key differs only in case from the field %q", name)}
+					return &Error{Path: where.String(), Reason: fmt.Sprintf("the key differs only in case from the field %q", name)}
 				}
-				return &Error{Path: where, Reason: "unknown key"}
+				return &Error{Path: where.String(), Reason: "unknown key"}
 			}
 			next = fieldType
 		case reflect.Map:
@@ -219,7 +262,7 @@ func checkObject(dec *json.Decoder, t reflect.Type, path string) error {
 		}
 	}
 	if _, err := dec.Token(); err != nil {
-		return &Error{Path: path, Reason: err.Error()}
+		return &Error{Path: at.String(), Reason: err.Error()}
 	}
 	return nil
 }

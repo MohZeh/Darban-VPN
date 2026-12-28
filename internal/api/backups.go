@@ -139,9 +139,9 @@ func backupDownloadPart(s *Service, c *Call) (Outcome, error) {
 		return Outcome{}, backupFault(backup.ErrChanged)
 	}
 	data := make([]byte, min(g.Size-p.Offset, v1.DownloadPartSize))
-	if _, err := f.ReadAt(data, p.Offset); err != nil && !errors.Is(err, io.EOF) {
+	if n, err := f.ReadAt(data, p.Offset); err != nil && !errors.Is(err, io.EOF) {
 		return Outcome{}, backupFault(err)
-	} else if err != nil && p.Offset+int64(len(data)) != g.Size {
+	} else if n != len(data) {
 		return Outcome{}, backupFault(backup.ErrChanged)
 	}
 	return Outcome{Result: &v1.DownloadPart{Download: p.Download, Offset: p.Offset, Size: g.Size, Data: data}}, nil

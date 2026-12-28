@@ -14,7 +14,7 @@
 //  9. the one check of internal/identity (H3): the person as the directory holds them now and their role, or the
 //     service's mark in the table and its reach; the password again; and how far they reach (all, or only their own);
 //  10. the person's rate limit;
-//  11. request_id: a retry gets the first answer, and acts once;
+//  11. request_id, of a verb that changes something: a retry gets the first answer, and acts once;
 //  12. the handler; what it did becomes ok, partial or failed (N30-13);
 //  13. the audit entry.
 //
@@ -24,6 +24,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -36,6 +37,7 @@ import (
 	"github.com/MohZeh/Darban-VPN/internal/backup"
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/jobs"
+	"github.com/MohZeh/Darban-VPN/internal/ledger"
 	"github.com/MohZeh/Darban-VPN/internal/strictjson"
 )
 
@@ -168,11 +170,13 @@ type Outcome struct {
 
 // Handler answers one verb, after the admission. An error is a refusal or a fault; it means nothing was changed
 // (N30-13), and the request_id is given back: a handler that changed something and then failed, or that cannot know
-// whether something was changed, returns an Outcome with Partial instead (unread, unknownEffect).
+// whether something was changed, returns an Outcome with Partial instead (unread, unknownEffect). One error is apart: a
+// store's ledger.ErrUnsynced says that the change was written, and may not last, so run makes it an unknown effect.
 type Handler func(s *Service, c *Call) (Outcome, error)
 
-// readOnly are the verbs that change nothing: a fault of one after its handler ran is failed. Any other verb is taken
-// as one that acted, so a verb missing here is only told with more care.
+// readOnly are the verbs that change nothing: a fault of one after its handler ran is failed, and its request_id is not
+// kept, so asked again it is answered with what is there then, and to who may see it then (begin). Any other verb is
+// taken as one that acted, so a verb missing here is only told with more care.
 var readOnly = map[string]bool{"hello": true, "whoami": true, "audit.list": true, "audit.get": true, "jobs.list": true,
 	"jobs.get": true, "status": true, "events.since": true, "sessions.list": true, "shares.list": true,
 	"settings.get": true, "settings.pending": true, "dns.lists": true, "plans.list": true, "plans.get": true,
@@ -344,7 +348,10 @@ func (s *Service) run(c *Call, entry *v1.AuditEntry) v1.Response {
 	out, err := h(s, c)
 	entry.Target = out.Target
 	if err != nil && len(out.Partial) == 0 {
-		return failure(err, c.Verb.Area, "")
+		if readOnly[c.Verb.Name] || !errors.Is(err, ledger.ErrUnsynced) {
+			return failure(err, c.Verb.Area, "")
+		}
+		out.Partial = unknownEffect("the change was written, but the disk did not confirm it")
 	}
 	var raw json.RawMessage
 	if err == nil {

@@ -186,6 +186,60 @@ func TestThereIsOneUploadAndItIsItsPersons(t *testing.T) {
 	}
 }
 
+// A new upload takes the place of the person's earlier one only once it is there: one that finds no room, or cannot be
+// written, leaves the earlier one whole. The room of the earlier one counts as free, since it goes.
+func TestAnUploadThatDoesNotBeginLeavesTheEarlierOne(t *testing.T) {
+	srv := uploadServer(t)
+	var p v1.UploadPart
+	result(t, srv.sendPart(srv.owner, "", 0, 8, []byte("data")), &p)
+	first := p.Upload
+	files := func() []string {
+		names, _ := filepath.Glob(filepath.Join(srv.Host.Uploads, "*.part"))
+		return names
+	}
+	// Four bytes are held by the earlier upload.
+	room(t, 100+uploadMargin-5)
+	want(t, "no room", "unavailable", srv.sendPart(srv.owner, "", 0, 100, []byte("more")))
+	if got := files(); len(got) != 1 || filepath.Base(got[0]) != first+".part" {
+		t.Errorf("after one without room: %v", got)
+	}
+	// A folder in the place of the state: the bytes are written, and the state is not.
+	state := filepath.Join(srv.Host.Uploads, UploadsFile)
+	whole, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room(t, 100+uploadMargin-4)
+	restore := srv.Now
+	srv.Now = func() time.Time {
+		// The time is asked for last once the part is written, just before the state is.
+		if len(files()) == 2 {
+			os.Remove(state)
+			os.MkdirAll(filepath.Join(state, "inside"), 0o700)
+		}
+		return restore()
+	}
+	want(t, "a state that cannot be written", "internal", srv.sendPart(srv.owner, "", 0, 100, []byte("more")))
+	srv.Now = restore
+	if got := files(); len(got) != 1 || filepath.Base(got[0]) != first+".part" {
+		t.Errorf("after one that failed: %v", got)
+	}
+	os.RemoveAll(state)
+	if err := os.WriteFile(state, whole, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if result(t, srv.sendPart(srv.owner, first, 4, 8, []byte("more")), &p); p.Received != 8 {
+		t.Errorf("the earlier upload goes on: %+v", p)
+	}
+	// With just enough room, counting what the earlier one holds.
+	room(t, 100+uploadMargin-8)
+	result(t, srv.sendPart(srv.owner, "", 0, 100, []byte("more")), &p)
+	if got := files(); len(got) != 1 || filepath.Base(got[0]) != p.Upload+".part" {
+		t.Errorf("after a new one: %v", got)
+	}
+	want(t, "the upload it replaced", "not_found", srv.sendPart(srv.owner, first, 4, 8, []byte("more")))
+}
+
 func TestWhatAnUploadRefuses(t *testing.T) {
 	srv := uploadServer(t)
 	for what, c := range map[string]struct {

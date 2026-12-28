@@ -27,7 +27,8 @@ import (
 // with an HMAC of its verb and its params, the secrets taken out, and then its response. A retry with the same ID and
 // the same request gets that response and acts no more; the same ID with another request is refused. Nothing of a
 // secret is kept: not the session token, not the password sent again, not a password, a code or a token among the
-// params, and not the result of a verb whose result is shown only once.
+// params, and not the result of a verb whose result is shown only once. A verb that only reads (readOnly) keeps nothing
+// here: it runs each time it is asked.
 const (
 	RequestsFile = "requests.json"
 	RequestsKey  = "requests.key"
@@ -58,11 +59,11 @@ const (
 )
 
 // shownOnce are the verbs whose result holds a secret shown only once: a session token, a first sign-in code, a TOTP
-// secret, a link, a program's key, a file or a part of one. Their response is not kept, so a retry of one with the same ID
-// is refused instead of answered again.
+// secret, a link, a program's key or a file. Their response is not kept, so a retry of one with the same ID is refused
+// instead of answered again.
 var shownOnce = map[string]bool{"auth.login": true, "auth.setup": true, "account.totp_enroll": true,
 	"shares.create": true, "profiles.download": true, "backup.download": true,
-	"backup.download_part": true, "programs.add": true, "programs.new_key": true,
+	"programs.add": true, "programs.new_key": true,
 	"persons.add": true, "persons.add_owner": true}
 
 // secretKeys are the keys of params whose values are secrets, in any letter case: never part of a digest.
@@ -298,13 +299,13 @@ func (f *requestsFile) capped() ([]byte, error) {
 	}
 }
 
-// begin takes the request's ID, when it has one. A first request is kept as pending, and runs. A retry of a request
-// that ended gets its response, and does not run; of one still pending, request_pending, with when to ask again
-// while it may still be running, and without once it ran longer than PendingLife, or ended without it being known
-// whether it acted. The same ID with another request, or with one whose response is not kept, is request_id_used. An
-// error means the request is not run.
+// begin takes the request's ID, when it has one and its verb changes something. A first request is kept as pending, and
+// runs. A retry of a request that ended gets its response, and does not run; of one still pending, request_pending, with
+// when to ask again while it may still be running, and without once it ran longer than PendingLife, or ended without it
+// being known whether it acted. The same ID with another request, or with one whose response is not kept, is
+// request_id_used. An error means the request is not run.
 func (s *Service) begin(c *Call, req *v1.Request) (*begun, *v1.Response, error) {
-	if req.RequestID == "" {
+	if req.RequestID == "" || readOnly[c.Verb.Name] {
 		return nil, nil, nil
 	}
 	text, err := digestText(c.Verb.Name, req.Params)
@@ -345,6 +346,10 @@ func (s *Service) begin(c *Call, req *v1.Request) (*begun, *v1.Response, error) 
 		b = &begun{key: id, withhold: shownOnce[c.Verb.Name]}
 		return nil
 	})
+	if b != nil && errors.Is(err, ledger.ErrUnsynced) {
+		// The ID is in the file, and the request does not run: it is given back, as that of any that failed.
+		_ = s.finish(b, v1.Response{Status: v1.StatusFailed})
+	}
 	if err != nil {
 		return nil, nil, err
 	}

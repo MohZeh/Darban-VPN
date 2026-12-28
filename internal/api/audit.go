@@ -103,16 +103,17 @@ func trimTorn(f *os.File) error {
 // auditEntries are every entry kept, the oldest first. A last line cut short (the write of a process that stopped)
 // is left out; any other line that is not an entry is a damage, and stops the read (H6).
 func (s *Service) auditEntries() ([]v1.AuditEntry, error) {
+	names := []string{AuditOld, AuditFile}
+	files, err := s.auditFiles(names)
+	if err != nil {
+		return nil, err
+	}
 	var out []v1.AuditEntry
-	for _, name := range []string{AuditOld, AuditFile} {
-		data, exists, err := ledger.ReadFile(s.auditPath(name), 2*AuditRotate)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
+	for f, name := range names {
+		if files[f] == nil {
 			continue
 		}
-		lines := bytes.Split(data, []byte("\n"))
+		lines := bytes.Split(files[f], []byte("\n"))
 		// The text after the last line break is a line cut short, or nothing.
 		lines = lines[:len(lines)-1]
 		for i, line := range lines {
@@ -124,6 +125,27 @@ func (s *Service) auditEntries() ([]v1.AuditEntry, error) {
 		}
 	}
 	return out, nil
+}
+
+// auditFiles are the bytes of the files of the audit, nil for one that is not there. They are read under the lock of the
+// audit, so none turns over between them. The lock is let go before they are parsed: the entry of the request that reads
+// them is written after its handler, under the same lock.
+func (s *Service) auditFiles(names []string) ([][]byte, error) {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return nil, err
+	}
+	unlock, err := lock(s.auditPath(AuditFile) + ".lock")
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	files := make([][]byte, len(names))
+	for i, name := range names {
+		if files[i], _, err = ledger.ReadFile(s.auditPath(name), 2*AuditRotate); err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
 }
 
 // auditList is the verb audit.list: the entries that match every filter given, the latest first, one page of them,

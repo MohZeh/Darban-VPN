@@ -81,7 +81,7 @@ Every request goes through these steps, in this order, before any handler runs. 
 | 8 | Who asks: root; the service itself; or the person of the console's session (`internal/auth`), with the password again when the request sends it. | `session_expired`, `address_banned`, `bad_credentials`, `code_required`, `slow_down`, `role_forbidden` |
 | 9 | The one check of `internal/identity` (H3): the person as the directory holds them now, their role and the password again; or the mark of the verb and the service's reach; and how far they reach. | `role_forbidden`, `reauth_required`, `program_not_allowed`, `not_available` |
 | 10 | The person's rate limit, by role. | `quota_exhausted` |
-| 11 | The request ID. | `request_id_used`, `request_pending` |
+| 11 | The request ID, of a verb that changes something. | `request_id_used`, `request_pending` |
 | 12 | The handler; what it did becomes `ok`, `partial` or `failed`. | the handler's |
 | 13 | The audit entry. | (none: a failure to write it is told on stderr, and the response stays what the verb did) |
 
@@ -121,6 +121,8 @@ internet.
 A request may carry a `request_id` (1 to 64 letters, digits and `. _ : -`). A retry with the
 same ID acts once.
 
+- **Only of a change.** The ID of a verb that only reads (`readOnly` of `internal/api`) is not kept. Such a request runs each
+  time, after the whole admission, and answers with what is there now, to who may see it now.
 - **Scope.** An ID is the caller's own: the channel and the actor (root, a service, a person, or, before a
   session, the address at that console). Two callers may use the same ID.
 - **Store.** `/var/lib/darban/api/requests.json`, root's only, read strictly and written whole (H6). Each request is
@@ -129,9 +131,9 @@ same ID acts once.
 - **No secret.** Neither the program's key, the session token nor the password sent again is part of the digest; every
   value of a key named `password`, `new_password`, `code`, `token` or `secret` in the params, in any letter case, is
   taken out before the digest. The response of a verb whose result is shown only once (`auth.login`, `auth.setup`,
-  `account.totp_enroll`, `shares.create`, `profiles.download`, `backup.download`, `backup.download_part`,
-  `programs.add`, `programs.new_key`, `persons.add`, `persons.add_owner`) is not kept: a retry of one is `request_id_used`. A part of a backup is asked for
-  again without an ID, or with a new one.
+  `account.totp_enroll`, `shares.create`, `profiles.download`, `backup.download`, `programs.add`, `programs.new_key`,
+  `persons.add`, `persons.add_owner`) is not kept: a retry of one is `request_id_used`. A part of a backup
+  (`backup.download_part`) is only read, so it may be asked for again with the same ID.
 - **States.** A first request is kept as `pending`, then runs. What is kept when it ends follows from its response:
 
   | How it ended | What is kept | A retry |
@@ -222,7 +224,7 @@ The contract has no status of its own for these. They are `partial`, with a part
 
 | `what` | When | `result` |
 | --- | --- | --- |
-| `outcome` | Whether the verb acted, or how far, is not known: its command was started, and was killed, wrote no result document, or one that contradicts itself (exit 3 without a `partial` record too); or OpenVPN was asked to end a session and did not answer. | what the state shows now, or only the ID the caller sent |
+| `outcome` | Whether the verb acted, or how far, is not known: its command was started, and was killed, wrote no result document, or one that contradicts itself (exit 3 without a `partial` record too); OpenVPN was asked to end a session and did not answer; or the change was written, and the disk did not confirm it (`ledger.ErrUnsynced`). | what the state shows now, or only the ID the caller sent |
 | `result` | The verb acted, and its result could not be read or built: the user, the settings, the link's address, the job's ID, or the deadline of a plan. | only what is known, such as the user's ID |
 | `session` | A profile is revoked, and a connection it has open could not be ended (`profiles.revoke`, `profiles.remove`, `users.delete`); a password is set, and no session was opened (`auth.setup`); or a change of a program, of a person or of the own account is saved, and the sessions it ends could not be ended. | the verb's |
 | `profile` | The profile is revoked, and is still listed (`profiles.remove`): the same verb again finishes it. | the user |
