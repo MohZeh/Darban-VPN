@@ -19,6 +19,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 UP, DOWN, ENTER, ESC, CTRL_C, TAB = '\x1b[A', '\x1b[B', '\r', '\x1b', '\x03', '\t'
+CTRL_D, BACKSPACE = '\x04', '\x7f'
 ANSI = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 results = []
 
@@ -33,10 +34,13 @@ def check(name, condition, context=''):
 class Manager:
     """The manager in a pty on a fresh fake server."""
 
-    def __init__(self, base, colors=False, args=()):
+    def __init__(self, base, colors=False, args=(), idle=None):
         self.env_dir = os.path.join(base, 'env')
         subprocess.run(['bash', os.path.join(HERE, 'fake-server.sh'), REPO, self.env_dir], check=True,
                        stdout=subprocess.DEVNULL)
+        if idle is not None:
+            # The real wait is 15 minutes.
+            subprocess.run(['sed', '-i', f's/^IDLE_TIMEOUT=.*/IDLE_TIMEOUT={idle}/', self.env_dir + '/lib/ui.sh'], check=True)
         env = dict(os.environ, E=self.env_dir, SERVER_CONF=self.env_dir + '/server/server.conf',
                    STUB_LOG=self.env_dir + '/stub.log', EASYRSA_PKI=self.env_dir + '/pki',
                    PATH=self.env_dir + '/bin:' + os.environ['PATH'], TERM='xterm-256color', LC_ALL='C.UTF-8')
@@ -91,8 +95,23 @@ class Manager:
             os.write(self.master, key.encode())
             time.sleep(0.12)
 
-    def echo_on(self):
-        return bool(termios.tcgetattr(self.slave)[3] & termios.ECHO)
+    def left_as_found(self):
+        """The manager has ended, and the terminal shows typed text and reads whole lines again. While a prompt waits it
+        does neither: the manager reads by key."""
+        try:
+            self.proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            return False
+        flags = termios.tcgetattr(self.slave)[3]
+        return bool(flags & termios.ECHO and flags & termios.ICANON)
+
+    def leave(self):
+        """From the end of an action back to the menu, and out."""
+        assert self.wait_for('Press Enter to return'), self.seen[-400:]
+        self.press(ENTER)
+        assert self.wait_for('Choose [0-9, Esc = exit]'), self.seen[-400:]
+        self.press('0', ENTER)
+        return self.left_as_found()
 
     def close(self):
         try:
@@ -108,7 +127,7 @@ class Manager:
             return ''.join(line[0] for line in handle if line.rstrip('\n').endswith('/CN=' + name))
 
     def to_revoke_prompt(self):
-        assert self.wait_for('Choose [0-9]'), self.seen[-400:]
+        assert self.wait_for('Choose [0-9, Esc = exit]'), self.seen[-400:]
         self.press('4', ENTER)
         assert self.wait_for('Number or name'), self.seen[-400:]
         self.press('alice', ENTER)
@@ -141,8 +160,8 @@ def default_is_no(m):
     m.press(ENTER)
     check('Enter alone keeps the client', m.wait_for('Cancelled; nothing changed'), m.seen)
     check('index unchanged', m.index_state('alice') == 'V')
-    check('terminal echo restored', m.echo_on())
     check('cursor shown again', m.seen.rfind('\x1b[?25h') > m.seen.rfind('\x1b[?25l'))
+    check('terminal echo restored', m.leave())
 
 
 def down_then_enter_revokes(m):
@@ -194,7 +213,7 @@ def esc_cancels(m):
     m.press(ESC)
     check('Esc cancels even on option 2', m.wait_for('Cancelled; nothing changed'), m.seen)
     check('index unchanged', m.index_state('alice') == 'V')
-    check('terminal echo restored', m.echo_on())
+    check('terminal echo restored', m.leave())
 
 
 def ctrl_c_cancels_and_restores(m):
@@ -203,11 +222,9 @@ def ctrl_c_cancels_and_restores(m):
     m.press(CTRL_C)
     check('Ctrl+C cancels', m.wait_for('Cancelled.'), m.seen)
     check('index unchanged', m.index_state('alice') == 'V')
-    check('terminal echo restored', m.echo_on())
     check('cursor shown again', m.seen.rfind('\x1b[?25h') > m.seen.rfind('\x1b[?25l'))
     check('line wrap restored', m.seen.rfind('\x1b[?7h') > m.seen.rfind('\x1b[?7l'))
-    m.press(ENTER)
-    check('back at the menu', m.wait_for('Choose [0-9]'), m.seen)
+    check('back at the menu, and the terminal is restored', m.leave(), m.seen)
 
 
 def unknown_keys_ignored(m):
@@ -220,7 +237,7 @@ def unknown_keys_ignored(m):
 
 
 def typed_ahead_keys_do_not_answer(m):
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.press('4', ENTER)
     assert m.wait_for('Number or name')
     # 2 and Enter arrive together with the name, before the question has been shown.
@@ -263,7 +280,7 @@ def rows_redraw_in_place(m):
 
 
 def restart_needs_two_key_presses(m):
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.press('8', ENTER)
     assert m.wait_for('Choose [0-5')
     m.press('3', ENTER)
@@ -292,14 +309,14 @@ def revoke_alice(m):
     m.press(ENTER)
     assert m.wait_for('alice is revoked.')
     m.press(ENTER)
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
 
 
 def list_offers_revoked_history(m):
     # Menu 2 lists the users; c shows the certificates, as menu 2 did before the users.
     revoke_alice(m)
     m.press('2', ENTER)
-    check('menu 2 lists the users', m.wait_for('Enter = back'), m.seen)
+    check('menu 2 lists the users', m.wait_for('Esc = back'), m.seen)
     m.press('c', ENTER)
     assert m.wait_for('Esc: Cancel')
     check('the question is asked', 'Show revoked clients too?' in plain(m.seen), m.seen)
@@ -308,9 +325,9 @@ def list_offers_revoked_history(m):
     m.press(DOWN, ENTER)
     check('choosing option 2 shows it', m.wait_for('REVOKED'), m.seen)
     m.press(ENTER)
-    check('back at the users', m.wait_for('Enter = back'), m.seen)
+    check('back at the users', m.wait_for('Esc = back'), m.seen)
     m.press(ENTER)
-    check('back at the menu', m.wait_for('Choose [0-9]'), m.seen)
+    check('back at the menu', m.wait_for('Choose [0-9, Esc = exit]'), m.seen)
 
 
 def cn_of(m, name):
@@ -344,7 +361,7 @@ def name_reuse_never_carries_old_settings(m):
 
 
 def diagnostics_start_with_a_summary(m):
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.press('8', ENTER)
     assert m.wait_for('Choose [0-5')
     start = len(m.seen)
@@ -360,7 +377,7 @@ def diagnostics_start_with_a_summary(m):
 
 
 def share_chooser_moves_with_keys(m):
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.press('5', ENTER)
     assert m.wait_for('Number or name')
     m.press('alice', ENTER)
@@ -392,7 +409,7 @@ def share_asks_the_protocol_with_both(m):
         rest = [line for line in handle.read().splitlines() if line.split(' ')[0] not in ('port', 'proto', 'local', 'explicit-exit-notify')]
     with open(conf, 'w', encoding='utf-8') as handle:
         handle.write('\n'.join(['local * 1194 udp', 'local * 443 tcp', 'explicit-exit-notify 1'] + rest) + '\n')
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.press('5', ENTER)
     assert m.wait_for('Number or name')
     m.press('alice', ENTER)
@@ -416,7 +433,7 @@ def share_asks_the_protocol_with_both(m):
 
 
 def share_esc_means_later(m):
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.press('5', ENTER)
     assert m.wait_for('Number or name')
     m.press('alice', ENTER)
@@ -425,11 +442,11 @@ def share_esc_means_later(m):
     time.sleep(0.2)
     m.press(ESC)
     check('Esc keeps the file for later', m.wait_for('Kept on the server'), m.seen)
-    check('terminal echo restored', m.echo_on())
+    check('terminal echo restored', m.leave())
 
 
 def settings_and_menu_six_name_the_share_time(m):
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     # A file kept on the server, made by a second manager without a terminal while this one waits.
     subprocess.run(['bash', m.env_dir + '/manager.sh'], input='1\nbob\n0\n', env=m.env, text=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
@@ -442,7 +459,7 @@ def settings_and_menu_six_name_the_share_time(m):
           re.search(r'USERS\s+10\s+Users ending soon\s+3 days before the end\s+11\s+Users near their volume\s+from 90% used\s+12\s+Renewal before the end\s+starts fresh', screen), screen)
     m.drain()
     m.press(ENTER)
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.drain()
     m.press('6', ENTER)
     check('menu 6 shows the time a kept file has left', m.wait_for('24 h left'), m.seen)
@@ -458,7 +475,7 @@ def backup_now_asks_for_a_key_and_shows_the_fingerprint(m):
         conf.write('# Created by Darban OVPN server-setup.\nport 1194\nproto udp4\ndev tun\ntopology subnet\n'
                    'server 10.8.0.0 255.255.255.0\nca ca.crt\ncert server.crt\nkey server.key\ntls-crypt tls-crypt.key\n'
                    'crl-verify %s/server/crl.pem\nverb 3\n' % env)
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.press('8', ENTER)
     assert m.wait_for('Choose [0-5')
     m.press('4', ENTER)
@@ -477,7 +494,7 @@ def backup_now_asks_for_a_key_and_shows_the_fingerprint(m):
 def program_wizard_takes_the_safe_defaults_on_enter(m):
     # #134: Settings > Programs > Add a program. The name, then Enter is the safe defaults, and Enter at the offer to open
     # the access keeps it closed. Each prompt says what Enter does.
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.drain()
     m.press('7', ENTER)
     assert m.wait_for('Programs'), m.seen[-400:]
@@ -505,7 +522,7 @@ def program_wizard_takes_the_safe_defaults_on_enter(m):
 def the_tenth_row_is_ten_or_zero(m):
     # Menu 2, a user: the last row is the tenth, one key chooses a row, and 1 then 0 end there. The deletion asks once, and
     # Enter keeps the user.
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.drain()
     m.press('2', ENTER)
     assert m.wait_for('Number, or a name or ID to search'), m.seen[-400:]
@@ -526,11 +543,131 @@ def the_tenth_row_is_ten_or_zero(m):
 
 
 def ctrl_c_at_main_menu_exits(m):
-    assert m.wait_for('Choose [0-9]')
+    assert m.wait_for('Choose [0-9, Esc = exit]')
     m.drain()
     m.press(CTRL_C)
     time.sleep(0.5)
     check('Ctrl+C at the main menu exits at once', m.proc.poll() is not None, m.seen[-300:])
+    check('and the terminal is restored', m.left_as_found())
+
+
+def to_new_client_name(m):
+    assert m.wait_for('Choose [0-9, Esc = exit]')
+    m.press('1', ENTER)
+    assert m.wait_for('New client name (Esc = cancel): '), m.seen[-400:]
+
+
+def certificates(m):
+    with open(m.env_dir + '/pki/index.txt') as handle:
+        return handle.read()
+
+
+def esc_cancels_a_typed_prompt(m):
+    before = certificates(m)
+    to_new_client_name(m)
+    m.press('zed', ESC)
+    check('Esc cancels, whatever was typed', m.wait_for('Cancelled; nothing changed'), m.seen)
+    check('no certificate is made', certificates(m) == before)
+    check('the terminal is restored', m.leave(), m.seen)
+
+
+def ctrl_d_and_ctrl_c_still_cancel_a_typed_prompt(m):
+    before = certificates(m)
+    to_new_client_name(m)
+    m.press(CTRL_D)
+    check('Ctrl+D cancels', m.wait_for('Cancelled; nothing changed'), m.seen)
+    assert m.wait_for('Press Enter to return')
+    m.press(ENTER)
+    to_new_client_name(m)
+    m.press('zed', CTRL_C)
+    check('Ctrl+C cancels', m.wait_for('Cancelled.'), m.seen)
+    check('no certificate is made', certificates(m) == before)
+    check('the terminal is restored', m.leave(), m.seen)
+
+
+def esc_goes_back_in_a_numbered_menu(m):
+    assert m.wait_for('Choose [0-9, Esc = exit]')
+    m.press('8', ENTER)
+    assert m.wait_for('Choose [0-5, Esc = back]'), m.seen[-400:]
+    m.press(ESC)
+    check('Esc goes back one level', m.wait_for('Choose [0-9, Esc = exit]'), m.seen)
+    m.press('0', ESC)
+    check('at the main menu it leaves, as Ctrl+D does', m.wait_for('To open this menu again'), m.seen)
+    check('the terminal is restored', m.left_as_found())
+
+
+def esc_does_not_take_the_suggested_value(m):
+    before = certificates(m)
+    assert m.wait_for('Enter: Create a client'), m.seen[-400:]
+    m.drain()
+    m.press(ENTER)
+    assert m.wait_for('Client name [client1] (Esc = cancel): '), m.seen[-400:]
+    m.press(ESC)
+    check('Esc cancels', m.wait_for('Cancelled; nothing changed'), m.seen)
+    check('client1 is not made', certificates(m) == before)
+    check('and the menu follows', m.wait_for('Choose [0-9, Esc = exit]'), m.seen)
+
+
+def arrow_keys_do_not_cancel_a_typed_prompt(m):
+    to_new_client_name(m)
+    # Left, Ctrl+Right, F1, F5, Delete and Alt+x, each as one key; then a letter too many, taken back.
+    m.press('z', '\x1b[D', 'e', '\x1b[1;5C', '\x1bOP', '\x1b[15~', '\x1b[3~', '\x1bx', 'dd', BACKSPACE)
+    m.drain()
+    typed = m.seen[m.cursor:]
+    check('nothing of them is shown', typed == 'zedd\b \b', repr(typed))
+    m.press(ENTER)
+    check('and they do not cancel', m.wait_for('created and verified'), m.seen)
+    check('the name is what was typed', m.index_state(cn_of(m, 'zed')) == 'V', cn_of(m, 'zed'))
+
+
+def pasted_text_arrives_whole(m):
+    assert m.wait_for('Choose [0-9, Esc = exit]')
+    # Longer than a line of the terminal, all of it in one write, Enter too.
+    pasted = 'k' + 'x' * 900 + 'z'
+    m.press(pasted + ENTER)
+    check('a long line is read whole', m.wait_for('Unknown option "' + pasted + '"'), m.seen[-300:])
+    assert m.wait_for('Choose [0-9, Esc = exit]')
+    m.press('۱' + ENTER)
+    check('a Persian digit chooses', m.wait_for('New client name (Esc = cancel): '), m.seen[-300:])
+    m.press('کاربر شماره ۱۲ تهرانن' + BACKSPACE + ENTER)
+    check('Persian text is taken', m.wait_for('created and verified'), m.seen[-600:])
+    name = 'کاربر شماره 12 تهران'
+    check('letter by letter, and Backspace takes one letter', m.index_state(cn_of(m, name)) == 'V', cn_of(m, name))
+
+
+def esc_cancels_a_hidden_prompt(m):
+    secret = 'violet staple 4 river'
+    assert m.wait_for('(Esc = cancel): '), m.seen[-400:]
+    m.press('Ali', ENTER)
+    assert m.wait_for('not shown; Esc = cancel): '), m.seen[-400:]
+    m.press(secret, ENTER)
+    assert m.wait_for('The same password again: '), m.seen[-400:]
+    m.press('violet', ESC)
+    check('Esc cancels', m.wait_for('Cancelled; nothing changed'), m.seen)
+    check('the terminal is restored', m.left_as_found())
+    check('nothing of the password was shown', 'violet' not in m.seen, m.seen)
+
+
+def a_prompt_nobody_answers_closes(m):
+    assert m.wait_for('Choose [0-9, Esc = exit]')
+    m.press('4')
+    check('the idle timeout closes the manager', m.wait_for('closing the manager'), m.seen)
+    check('and the terminal is restored', m.left_as_found())
+
+
+def the_state_of_a_stopped_user_stands_out(m):
+    core = [m.env_dir + '/lib/darban-core', 'users']
+    where = ['--dir', m.env_dir + '/varlib/users', '--identity', m.env_dir + '/varlib/identity.json']
+    assert m.wait_for('Choose [0-9, Esc = exit]')
+    m.press('2', ENTER)
+    assert m.wait_for('(Esc = back): '), m.seen[-400:]
+    listed = subprocess.run(core + ['list'] + where, capture_output=True, text=True).stdout
+    user = [line.split('\t')[1] for line in listed.splitlines() if line.startswith('user\t')][0]
+    subprocess.run(core + ['set-duration'] + where + ['--id', user, '--days', '1'], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(core + ['set-start'] + where + ['--id', user, '--start', str(int(time.time()) - 5 * 86400)], check=True,
+                   stdout=subprocess.DEVNULL)
+    m.press('1', ENTER)
+    check('its screen says that the user is stopped, in bold red', m.wait_for('\x1b[1m\x1b[31mstopped: time ended '), repr(m.seen[-900:]))
 
 
 for function, options in [
@@ -545,6 +682,10 @@ for function, options in [
     (program_wizard_takes_the_safe_defaults_on_enter, {}),
     (the_tenth_row_is_ten_or_zero, {}),
     (ctrl_c_at_main_menu_exits, {}),
+    (esc_cancels_a_typed_prompt, {}), (ctrl_d_and_ctrl_c_still_cancel_a_typed_prompt, {}), (esc_goes_back_in_a_numbered_menu, {}),
+    (esc_does_not_take_the_suggested_value, {'args': ['welcome']}), (arrow_keys_do_not_cancel_a_typed_prompt, {}),
+    (pasted_text_arrives_whole, {}), (esc_cancels_a_hidden_prompt, {'args': ['persons', 'add-owner']}),
+    (a_prompt_nobody_answers_closes, {'idle': 3}), (the_state_of_a_stopped_user_stands_out, {'colors': True}),
 ]:
     scenario(function.__name__, function, **options)
 

@@ -65,7 +65,7 @@ advanced_menu() {
     while :; do
         if (( redraw )); then draw_advanced || true; fi
         redraw=1
-        ask 'Choose [0-9, Enter = back]: ' || return 0
+        ask 'Choose [0-9, Esc = back]: ' || return 0
         case $REPLY in
             1) menu_action 'Traffic routing' scr_set_routing ;;
             2) menu_action 'DNS for clients' scr_set_dns ;;
@@ -86,7 +86,7 @@ settings_menu() {
     while :; do
         if (( redraw )); then draw_settings || true; fi
         redraw=1
-        ask 'Choose [0-12, Enter = back]: ' || return 0
+        ask 'Choose [0-12, Esc = back]: ' || return 0
         case $REPLY in
             1) menu_action 'Change server address' scr_set_domain ;;
             2) menu_action 'OpenVPN protocol' scr_set_protocol ;;
@@ -122,7 +122,7 @@ blocked_menu() {
     while :; do
         if (( redraw )); then draw_blocked || true; fi
         redraw=1
-        ask 'Choose [0-5, Enter = back]: ' || return 0
+        ask 'Choose [0-5, Esc = back]: ' || return 0
         case $REPLY in
             1) menu_action 'Countries' scr_set_countries ;;
             2) menu_action 'Their sites' scr_set_country_mode ;;
@@ -156,7 +156,7 @@ dns_server_menu() {
     while :; do
         if (( redraw )); then draw_dns_server || true; fi
         redraw=1
-        ask 'Choose [0-9, Enter = back]: ' || return 0
+        ask 'Choose [0-9, Esc = back]: ' || return 0
         case $REPLY in
             1) menu_action 'DNS on this server' scr_set_dns_server ;;
             2) menu_action 'Upstream DNS' scr_set_dns_upstream ;;

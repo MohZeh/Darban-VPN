@@ -7,7 +7,7 @@
 scr_users() {
     # Menu 2: the users, a page at a time. A number opens one; any other text searches by a name, part of one, a
     # user's ID or a profile's; > and < turn the pages.
-    local search='' page=1 pages=1 total=0 data kind id state count name n row
+    local search='' page=1 pages=1 total=0 data kind id state count name n row status='' time='' ends='' volume='' left=''
     local -a ids=() find=()
     users_ready || true
     info 'A user is a person. Each of its profiles is one device, with a certificate of its own.'
@@ -23,22 +23,26 @@ scr_users() {
         row=''
         say
         # The line of a user is shown once the next one is read: a line "time" after it says where the user's days stand, and
-        # a line "usage" what is left of the volume.
+        # a line "usage" what is left of the volume. The line "end" is ours, for the last user.
         while IFS=$'\t' read -r kind id state count name; do
-            if [[ $kind == time ]]; then row+=", $(user_time_text "$state" "$count")"; continue; fi
-            if [[ $kind == usage ]]; then row+=", $(user_left_text "$count" "${name%%$'\t'*}")"; continue; fi
-            if [[ -n $row ]]; then say "$row"; row=''; fi
+            if [[ $kind == time ]]; then time=$state ends=$count; continue; fi
+            if [[ $kind == usage ]]; then
+                volume=${name%%$'\t'*}
+                if [[ $volume != used_up ]]; then left=", $(user_left_text "$count" "$volume")"; fi
+                continue
+            fi
+            if [[ -n $row ]]; then say "$row$(user_state_text "$status" "$time" "$ends" "$volume")$left"; row=''; fi
             case $kind in
                 user)
                     if (( n == 0 )); then printf '  %s     %-28s %-9s %s%s\n' "$C_BOLD" USER PROFILES STATE "$C_RESET" || true; fi
                     n=$((n + 1))
                     ids+=("$id")
-                    printf -v row '  %s%3d%s  %-28s %-9s %s' "$C_KEY" "$n" "$C_RESET" "$(safe_text "$name")" "$count" "$state" ;;
+                    status=$state time='' ends='' volume='' left=''
+                    printf -v row '  %s%3d%s  %-28s %-9s ' "$C_KEY" "$n" "$C_RESET" "$(safe_text "$name")" "$count" ;;
                 page) pages=$state total=$count ;;
                 damaged) warn "The record of the user $id cannot be read. It is left as it was." ;;
             esac
-        done <<<"$data"
-        if [[ -n $row ]]; then say "$row"; fi
+        done <<<"$data"$'\nend'
         if (( n == 0 )); then
             if [[ -n $search ]]; then
                 warn "No user matches \"$(safe_text "$search")\"."
@@ -53,7 +57,7 @@ scr_users() {
         if [[ -n $search ]]; then info "Users matching \"$(safe_text "$search")\". Enter shows them all again."; fi
         info 'Type c to see the certificates, and when each device was last seen.'
         # Back to the menu at once: the list was read already.
-        if ! ask 'Number, or a name or ID to search (Enter = back): '; then no_pause; fi
+        if ! ask 'Number, or a name or ID to search (Esc = back): '; then no_pause; fi
         if [[ -z $REPLY ]]; then
             if [[ -z $search ]]; then no_pause; fi
             search='' page=1
@@ -78,9 +82,9 @@ scr_users() {
     done
 }
 users_limit_text() {
-    # users_limit_text <volume> <reset> <duration> <start> <started, 0 for not yet> <carried over>: the limits of a user, as one
-    # line. What a renewal carried over is not in the volume, and counts in this period only.
-    local volume=$1 reset=$2 duration=$3 start=$4 started=$5 carried=${6:-0} text
+    # users_limit_text <volume> <reset> <duration> <start> <started, 0 for not yet> <carried over> [1 when renewed]: the limits
+    # of a user, as one line. What a renewal carried over is not in the volume, and counts in this period only.
+    local volume=$1 reset=$2 duration=$3 start=$4 started=$5 carried=${6:-0} renewed=${7:-0} text
     if [[ $volume == 0 ]]; then text='no volume limit'; else text="$(human_bytes "$volume")"; fi
     if [[ $volume != 0 && $reset == 30d ]]; then text+=' every 30 days'; fi
     if [[ $carried != 0 ]]; then
@@ -91,9 +95,22 @@ users_limit_text() {
     if [[ $duration != 0 && $started != 0 ]]; then
         text+=" from $(date -u -d "@$started" +%Y-%m-%d 2>/dev/null || printf '%s' "$started")"
     elif [[ $start == first && $duration != 0 ]]; then
-        text+=' from the first connection'
+        # A renewed user may have connected before, and that connection does not begin the new days.
+        if [[ $renewed == 1 ]]; then text+=' from the next connection'; else text+=' from the first connection'; fi
     fi
     printf '%s\n' "$text"
+}
+user_state_text() {
+    # user_state_text <active|suspended> <waiting|running|ended, or '' without days> <when they end> <open|used_up|unread>: the
+    # state of a user in words. A limit that stops the user is said first, and in red: "active" would say that they connect.
+    local time='' why=''
+    if [[ -n $2 ]]; then time=$(user_time_text "$2" "$3"); fi
+    if [[ $4 == used_up ]]; then why='volume used up'; fi
+    if [[ $2 == ended ]]; then why+="${why:+, }$time"
+    elif [[ -n $why && -n $time ]]; then why+=" (time $time)"; fi
+    if [[ -z $why ]]; then printf '%s\n' "$1${time:+, $time}"; return; fi
+    if [[ $1 == active ]]; then why="stopped: $why"; else why="$1, $why"; fi
+    printf '%s\n' "$C_BOLD$C_DANGER$why$C_RESET"
 }
 user_left_text() {
     # user_left_text <bytes left, "-" without a limit> <open|used_up|unread>: what is left of a user's volume, in a few words.
@@ -105,7 +122,7 @@ user_left_text() {
 }
 scr_user() {
     # scr_user <ID>: one user, its profiles, and what can be done with them.
-    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time='' ca unlisted used='' bytes=0 carried
+    local user=$1 data kind id state plan volume reset duration start started version name uname='' limits status='' rc days=0 time='' ends='' left='' ca unlisted used='' bytes=0 carried renewed
     local -a terms=()
     local -a profiles=() pnames=() pstates=()
     while :; do
@@ -113,18 +130,19 @@ scr_user() {
             users_say_refusal "$data"
             return 1
         fi
-        profiles=() pnames=() pstates=() time='' used='' carried=0
+        profiles=() pnames=() pstates=() time='' ends='' left='' used='' carried=0 renewed=0
         while IFS=$'\t' read -r kind id state plan volume reset duration start started version name; do
             if [[ $kind == user ]]; then
                 uname=$name days=$duration status=$state bytes=$volume
                 terms=("$volume" "$reset" "$duration" "$start" "$started")
             elif [[ $kind == time ]]; then
-                time=$(user_time_text "$state" "$plan")
+                time=$state ends=$plan
             elif [[ $kind == renewal ]]; then
                 # renewal USER TIME fresh|add DAYS BYTES NOW
-                carried=$duration
+                carried=$duration renewed=1
             elif [[ $kind == usage ]]; then
                 # usage USER USED LEFT STATE RESETS
+                left=$volume
                 if [[ $volume == unread ]]; then used='not readable: sudo darban status says what to do'
                 else
                     used="$(human_bytes "$state") used"
@@ -133,7 +151,7 @@ scr_user() {
                 fi
             fi
         done <<<"$data"
-        limits=$(users_limit_text "${terms[@]}" "$carried")
+        limits=$(users_limit_text "${terms[@]}" "$carried" "$renewed")
         # A profile's line: profile ID STATUS CA_ID NAME.
         while IFS=$'\t' read -r kind id state _ name; do
             if [[ $kind == profile ]]; then profiles+=("$id") pstates+=("$state") pnames+=("$name"); fi
@@ -149,7 +167,7 @@ scr_user() {
         done
         clear_screen
         section "User: $(safe_text "$uname")"
-        kv State "$status${time:+, $time}"
+        kv State "$(user_state_text "$status" "$time" "$ends" "$left")"
         kv Limits "$limits"
         kv Usage "$used"
         kv ID "$user"
@@ -216,7 +234,7 @@ pick_profile() {
     fi
     say "$question"
     while :; do
-        if ! ask 'Number or name of the profile (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; pause; return 1; fi
+        if ! ask 'Number or name of the profile (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; pause; return 1; fi
         for i in "${offered[@]}"; do
             if [[ ${pnames[i],,} == "${REPLY,,}" || ${profiles[i]} == "$REPLY" ]] \
                 || { [[ $REPLY =~ ^[0-9]+$ ]] && (( 10#$REPLY == i + 1 )); }; then
@@ -232,7 +250,7 @@ scr_profile_add() {
     # client is. Its name is asked first and checked before anything is issued.
     local user=$1 uname=$2 name data client rows valid in_use used reused=0
     profile_preconditions || return 1
-    if ! ask 'Name of the new profile, such as tablet (Enter = the next of P1, P2...): '; then cancelled; return 0; fi
+    if ! ask 'Name of the new profile, such as tablet (Enter = the next of P1, P2..., Esc = cancel): '; then cancelled; return 0; fi
     if ! data=$(users_core profile-name --id "$user" --name "$REPLY" 2>&1); then
         users_say_refusal "$data"
         return 1
@@ -263,7 +281,7 @@ scr_user_rename() {
     # scr_user_rename <user> <name>: a new name, in any language; the certificates do not change.
     local user=$1 uname=$2
     info "The certificates of $(safe_text "$uname") do not change, and its devices stay connected."
-    if ! ask 'New name of the user (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if ! ask 'New name of the user (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     act_users_change rename --id "$user" --name "$REPLY" || return
     ok "Renamed to \"$(safe_text "$REPLY")\"."
 }
@@ -276,7 +294,7 @@ scr_user_days() {
     info 'days the same profiles connect again.'
     say
     info '+30 adds 30 days. 30 makes it 30 days in all. 0 is no time limit. f counts the days anew, from the next connection.'
-    if ! ask 'Days (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if ! ask 'Days (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     if [[ $REPLY =~ ^\+[0-9]{1,5}$ ]] && (( 10#${REPLY#+} >= 1 )); then
         act_user_days add-days "$user" --days "$((10#${REPLY#+}))" || rc=$?
     elif [[ $REPLY =~ ^[0-9]{1,5}$ ]] && (( 10#$REPLY <= 36500 )); then
@@ -300,7 +318,7 @@ scr_user_volume() {
     info 'the user within five minutes. Nothing is revoked: with more volume the same profiles connect again.'
     say
     info '+10 adds 10 GB. 50 makes it 50 GB in all. 0 is no volume limit. r starts the count again every 30 days, n never does.'
-    if ! ask 'Volume (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if ! ask 'Volume (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     if [[ $REPLY =~ ^\+[0-9]{1,6}$ ]] && (( 10#${REPLY#+} >= 1 )); then
         act_user_volume add-volume "$user" --bytes "$((10#${REPLY#+} * 1000000000))" || rc=$?
     elif [[ $REPLY =~ ^[0-9]{1,6}$ ]]; then
@@ -366,10 +384,10 @@ scr_user_renew() {
     say
     if (( CHOSEN == ${#options[@]} )); then
         text='no time limit'; if (( days )); then text=$(days_label "$days"); fi
-        renew_number "Days, 0 for no time limit (Enter = $text): " 36500 "$days" || return 0
+        renew_number "Days, 0 for no time limit (Enter = $text, Esc = cancel): " 36500 "$days" || return 0
         new_days=$REPLY
         text='no volume limit'; if [[ $volume != 0 ]]; then text=$(human_bytes "$volume"); fi
-        renew_number "Volume in GB, 0 for no volume limit (Enter = $text): " 999999 "$volume" || return 0
+        renew_number "Volume in GB, 0 for no volume limit (Enter = $text, Esc = cancel): " 999999 "$volume" || return 0
         if (( RENEW_KEPT )); then new_volume=$REPLY; else new_volume=$((REPLY * 1000000000)); fi
         new_reset=$reset
         options=(--days "$new_days" --bytes "$new_volume")
@@ -411,7 +429,7 @@ scr_user_renew() {
 scr_profile_rename() {
     # scr_profile_rename <user> <profile>: a new name for one of its profiles; its certificate does not change.
     local user=$1 profile=$2
-    if ! ask 'New name of the profile (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if ! ask 'New name of the profile (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     act_users_change profile-rename --id "$user" --profile "$profile" --name "$REPLY" || return
     ok "The profile is now \"$(safe_text "$REPLY")\"."
 }

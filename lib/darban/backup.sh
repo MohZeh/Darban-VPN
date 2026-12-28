@@ -255,7 +255,7 @@ backup_command() {
 }
 backup_ask_key() {
     info 'On your own computer, make a key once: age-keygen -o darban-backup.key. It prints a public key starting with age1. Keep that file safe: only it opens the backups.'
-    prompt_valid 'Your age public key, starting with age1 (Enter = cancel): ' valid_age_key \
+    prompt_valid 'Your age public key, starting with age1 (Esc = cancel): ' valid_age_key \
         'Paste the public key age-keygen printed: age1 and 58 more letters and digits.' || return 1
     act_backup_set_key "$REPLY" root || return 1
     ok 'Saved. Backups are also made after each change to the CA, and daily when something changed.'
@@ -308,8 +308,9 @@ act_backup_now() {
     record backup "$BACKUP_MADE"
 }
 backup_report() {
-    # backup_report <archive>: where the backup is, its CA fingerprint, and how to copy and restore it.
-    local file=$1 manifest home name
+    # backup_report <archive>: where the backup is, its CA fingerprint, and how to copy and restore it. What the owner
+    # copies comes first, each value alone on its line and from its first column, so that selecting it takes nothing else.
+    local file=$1 manifest home name=${1##*/} print
     manifest=${file%.tar.age}.manifest.json
     ok "Backup made: $file"
     if [[ ${BACKUP_DRILL:-} == ok ]]; then
@@ -317,9 +318,15 @@ backup_report() {
     elif [[ ${BACKUP_DRILL:-} == failed ]]; then
         warn "Restore drill failed: $BACKUP_DRILL_WHY. The backup is kept, and the older ones are not deleted. Do not rely on it alone."
     fi
-    kv Manifest "$manifest"
-    kv 'CA fingerprint' "$(ca_fingerprint_label)"
+    print=$(ca_fingerprint_label) || print=''
+    say
+    say "${C_BOLD}File name:${C_RESET}"
+    say "$C_BOLD$C_VALUE$name$C_RESET"
+    say "${C_BOLD}CA fingerprint:${C_RESET}"
+    say "$C_BOLD$C_VALUE${print:-not readable}$C_RESET"
+    say
     info 'Write the fingerprint down: a restore asks for it, or for a profile from one of your devices.'
+    kv Manifest "$manifest"
     info 'This copy is on this server. To recover from a lost server you need a copy elsewhere and your private key.'
     # Encrypted, so another SSH user may get a copy it can read.
     if [[ $DOWNLOAD_SSH_USER != root ]] && home=$(ssh_user_home); then
@@ -330,9 +337,12 @@ backup_report() {
         say '  Copy it to your computer:'
         printf '%s%s%s\n' "$C_CMD" "scp -P $DOWNLOAD_SSH_PORT $DOWNLOAD_SSH_USER@$DOWNLOAD_SSH_HOST:$file ./" "$C_RESET" || true
     fi
-    name=${file##*/}
     say
-    info "To restore: on your computer, age -d -i darban-backup.key $name > darban-pki.tar; then on the server, sudo darban restore darban-pki.tar --ca-fingerprint <the fingerprint above>."
+    say '  To restore, first open the backup on your computer:'
+    cmd "age -d -i darban-backup.key $name > darban-pki.tar"; say
+    say
+    say '  Then, on the server:'
+    cmd "sudo darban restore darban-pki.tar --ca-fingerprint ${print:-<the CA fingerprint>}"; say
 }
 backup_key_health() {
     # Who set the backup key, and when: the next backups open only with the private key that goes with it, so a change

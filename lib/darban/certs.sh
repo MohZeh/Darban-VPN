@@ -1412,15 +1412,15 @@ choose_another_cert() {
         1) act_link_cert_set "$host" tool ;;
         2)
             info 'Two files: the certificate with its chain (fullchain), and its private key. They are copied, so the originals stay where they are.'
-            prompt_valid 'Certificate file (Enter = cancel): ' valid_abs_path 'Enter a full path that starts with /.' || return 0
+            prompt_valid 'Certificate file (Esc = cancel): ' valid_abs_path 'Enter a full path that starts with /.' || return 0
             cert=$REPLY
             guess=''
             if [[ -s ${cert%/*}/privkey.pem ]]; then guess=${cert%/*}/privkey.pem; elif [[ -s ${cert%.*}.key ]]; then guess=${cert%.*}.key; fi
             if [[ -n $guess ]]; then
-                ask "Key file [$guess]: " || { cancelled; return 0; }
+                ask "Key file [$guess] (Esc = cancel): " || { cancelled; return 0; }
                 key=${REPLY:-$guess}
             else
-                prompt_valid 'Key file (Enter = cancel): ' valid_abs_path 'Enter a full path that starts with /.' || return 0
+                prompt_valid 'Key file (Esc = cancel): ' valid_abs_path 'Enter a full path that starts with /.' || return 0
                 key=$REPLY
             fi
             act_link_cert_set "$host" files "$cert" "$key" ;;

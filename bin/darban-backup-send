@@ -10,7 +10,7 @@
 #   darban-backup-send --chats                                           a bot token on stdin: the chats it can write to, "id<TAB>name"
 #
 # Only a file that really begins as an age file leaves the server, and only that file: the message holds the name of
-# this server, the time and the SHA-256 of the file, and no client name. The settings are in a file of their own,
+# this server, the time, the size and the SHA-256 of the file, and no client name. The settings are in a file of their own,
 # written by the menu, readable by root only, and read here as data, never as shell. A secret is never an argument or
 # an environment variable of a program this starts: curl reads its URL and its password from a configuration on its
 # standard input. Every certificate is verified; there is no way to turn that off. Output is in our own words: what
@@ -51,9 +51,10 @@ load() {
 }
 on() { [[ ${S[${1^^}_ON]:-} == yes ]]; }
 quote() {
-    # A value for a curl configuration: in double quotes, backslash and quote escaped. Control characters never get here.
-    local v=$1
-    v=${v//\\/\\\\}; v=${v//\"/\\\"}
+    # A value for a curl configuration: in double quotes, with backslash, quote and line break escaped. No other control
+    # character gets here.
+    local v=$1 break='\n'
+    v=${v//\\/\\\\}; v=${v//\"/\\\"}; v=${v//$'\n'/$break}
     printf '"%s"' "$v"
 }
 looks_like_age() {
@@ -64,10 +65,26 @@ looks_like_age() {
     [[ $first == "$AGE_MAGIC" ]]
 }
 server_name() { hostname -s 2>/dev/null | tr -cd 'A-Za-z0-9._-' | cut -c1-63; }
+made_at() { date -u -d "@$(stat -c %Y -- "$1")" '+%Y-%m-%d %H:%M UTC'; }
+size_text() {
+    # size_text <bytes>: "812 B", "46.3 KB" or "1.2 MB".
+    if (( $1 < 1000 )); then printf '%d B' "$1"
+    elif (( $1 < 1000000 )); then printf '%d.%d KB' $(($1 / 1000)) $(($1 % 1000 / 100))
+    else printf '%d.%d MB' $(($1 / 1000000)) $(($1 % 1000000 / 100000)); fi
+}
 caption() {
-    # caption <file> <sha256>: the words that go with the file, with the time the file was made, which may be days ago.
-    # No client name, no path of this server.
-    printf 'Darban backup of %s, made %s UTC. SHA-256 %s' "$(server_name)" "$(date -u -d "@$(stat -c %Y -- "$1")" '+%Y-%m-%d %H:%M')" "$2"
+    # caption <file> <sha256>: the words that go with the file in an email, in plain ASCII, with the time the file was made,
+    # which may be days ago. No client name, no path of this server.
+    printf 'Darban backup of %s, made %s. SHA-256 %s' "$(server_name)" "$(made_at "$1")" "$2"
+}
+telegram_caption() {
+    # telegram_caption <file> <sha256>: the same for Telegram, in its HTML, where a tap copies what is in <code>. Every value
+    # is of letters, digits and . : _ - only (server_name), so none needs escaping. Telegram takes 1024 characters; this is
+    # some 250 of them.
+    local name
+    name=$(server_name)
+    printf '🔐 <b>Darban backup</b>\n\n🖥 Server: <b>%s</b>\n🕒 Made: %s\n📦 Size: %s\n🔑 SHA-256:\n<code>%s</code>\n\n🔒 Encrypted: only your private key opens it.' \
+        "${name:-unknown}" "$(made_at "$1")" "$(size_text "$(stat -c %s -- "$1")")" "$2"
 }
 safe_name() { [[ $1 =~ ^[A-Za-z0-9._-]{1,128}$ ]]; }
 
@@ -83,7 +100,8 @@ send_telegram() {
         { printf 'url = %s\n' "$(quote "https://api.telegram.org/bot$token/sendDocument")"
           # form-string: a value that begins with @, such as a channel, is text there, and not a file to send.
           printf 'form-string = %s\n' "$(quote "chat_id=$chat")"
-          printf 'form-string = %s\n' "$(quote "caption=$(caption "$1" "$2")")"
+          printf 'form-string = %s\n' "$(quote "caption=$(telegram_caption "$1" "$2")")"
+          printf 'form-string = "parse_mode=HTML"\n'
           printf 'form = %s\n' "$(quote "document=@$1;filename=${1##*/}")"
         } | timeout -k 5 100 curl -q --config - --silent --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 90 \
             --output /dev/null --write-out '%{http_code}' 2>/dev/null

@@ -147,13 +147,9 @@ delivery_command() {
 }
 delivery_ask_secret() {
     # delivery_ask_secret <prompt>: REPLY is what was typed, which the terminal does not show. 1: cancelled.
-    local value=''
-    REPLY=''
-    printf '%s' "$1" || true
-    if ! read -rs -t "$IDLE_TIMEOUT" value; then printf '\n' || true; cancelled; return 1; fi
-    printf '\n' || true
-    if [[ -z $value ]]; then cancelled; return 1; fi
-    REPLY=$value
+    if ! ask_line "$1" hidden; then cancelled; return 1; fi
+    trim_reply
+    if [[ -z $REPLY ]]; then cancelled; return 1; fi
 }
 delivery_ask() {
     # delivery_ask <prompt> <validator> <hint> [default]: re-asks until valid. Enter takes the default, and cancels when
@@ -206,9 +202,9 @@ delivery_chat_pick() {
     CHAT=''
     while :; do
         say '  Now send any message to your bot, in Telegram. For a channel: make the bot an admin of it, and post a message there.'
-        ask 'Press Enter when you have sent it (0 = type the chat id myself): ' || { cancelled; return 1; }
+        ask 'Press Enter when you have sent it (0 = type the chat id myself, Esc = cancel): ' || { cancelled; return 1; }
         if [[ $REPLY == 0 ]]; then
-            delivery_ask 'Chat id, a number or @channel (Enter = cancel): ' delivery_valid_chat 'A number such as 123456789 or -1001234567890, or the @name of a channel.' || return 1
+            delivery_ask 'Chat id, a number or @channel (Esc = cancel): ' delivery_valid_chat 'A number such as 123456789 or -1001234567890, or the @name of a channel.' || return 1
             CHAT=$REPLY; return 0
         fi
         chats=$(delivery_chats "$1") || { warn "$(safe_text "$chats")"; chats=''; }
@@ -223,13 +219,13 @@ delivery_chat_pick() {
             choose_one 'Which chat gets the backups?' "${opts[@]}" || { cancelled; return 1; }
             if (( CHOSEN <= n )); then CHAT=${ids[CHOSEN - 1]}; return 0; fi
             if (( CHOSEN == n + 1 )); then
-                delivery_ask 'Chat id, a number or @channel (Enter = cancel): ' delivery_valid_chat 'A number such as 123456789 or -1001234567890, or the @name of a channel.' || return 1
+                delivery_ask 'Chat id, a number or @channel (Esc = cancel): ' delivery_valid_chat 'A number such as 123456789 or -1001234567890, or the @name of a channel.' || return 1
                 CHAT=$REPLY; return 0
             fi
         else
             choose_one 'No chat was found yet.' 'Look again, after sending the message' 'I will type the chat id' || { cancelled; return 1; }
             if (( CHOSEN == 2 )); then
-                delivery_ask 'Chat id, a number or @channel (Enter = cancel): ' delivery_valid_chat 'A number such as 123456789 or -1001234567890, or the @name of a channel.' || return 1
+                delivery_ask 'Chat id, a number or @channel (Esc = cancel): ' delivery_valid_chat 'A number such as 123456789 or -1001234567890, or the @name of a channel.' || return 1
                 CHAT=$REPLY; return 0
             fi
         fi
@@ -240,7 +236,7 @@ scr_delivery_telegram() {
     local token
     say '  1. In Telegram, talk to @BotFather, send /newbot, and follow what it says. It gives you a token like 123456789:ABC...'
     say '  2. Open your new bot and press Start.'
-    delivery_ask_secret 'Bot token (not shown; Enter = cancel): ' || return 2
+    delivery_ask_secret 'Bot token (not shown; Esc = cancel): ' || return 2
     token=$REPLY
     delivery_valid_telegram_token "$token" || { warn 'That is not a bot token: digits, a colon, then letters and digits.'; return 1; }
     delivery_chat_pick "$token" || return 2
@@ -250,20 +246,20 @@ scr_delivery_email() {
     local host port user pass from to default=''
     warn 'Use an email account made only for this, not your main one: its password is kept on this server.'
     info 'Gmail and some others need an "app password" (Google Account, Security, App passwords), not your usual password.'
-    delivery_ask 'SMTP server, such as smtp.example.com (Enter = cancel): ' delivery_valid_host 'A server name: letters, digits, dots and dashes.' || return 2
+    delivery_ask 'SMTP server, such as smtp.example.com (Esc = cancel): ' delivery_valid_host 'A server name: letters, digits, dots and dashes.' || return 2
     host=$REPLY
     info 'Port 465 protects the connection from the start; any other port starts TLS first (STARTTLS). Nothing is sent without it.'
-    delivery_ask 'Port (Enter = 587): ' delivery_valid_port 'A number from 1 to 65535.' 587 || return 2
+    delivery_ask 'Port (Enter = 587, Esc = cancel): ' delivery_valid_port 'A number from 1 to 65535.' 587 || return 2
     port=$((10#$REPLY))
-    delivery_ask 'User name, often the whole address (Enter = cancel): ' delivery_valid_user 'The user name your provider gave.' || return 2
+    delivery_ask 'User name, often the whole address (Esc = cancel): ' delivery_valid_user 'The user name your provider gave.' || return 2
     user=$REPLY
-    delivery_ask_secret 'Password (not shown; Enter = cancel): ' || return 2
+    delivery_ask_secret 'Password (not shown; Esc = cancel): ' || return 2
     pass=$REPLY
     delivery_valid_secret "$pass" || { warn 'The password holds a character that cannot be saved.'; return 1; }
     if delivery_valid_address "$user"; then default=$user; fi
-    delivery_ask "Send from this address${default:+ (Enter = $default)}: " delivery_valid_address 'An address such as backups@example.com.' "$default" || return 2
+    delivery_ask "Send from this address (${default:+Enter = $default, }Esc = cancel): " delivery_valid_address 'An address such as backups@example.com.' "$default" || return 2
     from=$REPLY
-    delivery_ask "Send to this address (Enter = $from): " delivery_valid_address 'An address such as me@example.com.' "$from" || return 2
+    delivery_ask "Send to this address (Enter = $from, Esc = cancel): " delivery_valid_address 'An address such as me@example.com.' "$from" || return 2
     to=$REPLY
     act_delivery_save email "EMAIL_HOST=$host" "EMAIL_PORT=$port" "EMAIL_USER=$user" "EMAIL_PASS=$pass" "EMAIL_FROM=$from" "EMAIL_TO=$to" || return 1
 }
@@ -278,7 +274,7 @@ scr_delivery_rclone() {
     fi
     if [[ ! -f $conf ]]; then
         info 'rclone keeps its connections in a settings file, and this server has none in the usual place. Make one with: sudo rclone config'
-        delivery_ask 'The rclone settings file, a full path (Enter = cancel): ' delivery_valid_path 'A full path that starts with /.' || return 2
+        delivery_ask 'The rclone settings file, a full path (Esc = cancel): ' delivery_valid_path 'A full path that starts with /.' || return 2
         conf=$REPLY
         [[ -f $conf ]] || { warn "$conf is not a file."; return 2; }
     fi
@@ -291,7 +287,7 @@ scr_delivery_rclone() {
     fi
     choose_one 'Which connection gets the backups?' "${remotes[@]}" || { cancelled; return 2; }
     line=${remotes[CHOSEN - 1]}
-    delivery_ask 'Folder in it (Enter = darban): ' delivery_valid_folder 'Letters, digits, dots, dashes and slashes; no "..".' darban || return 2
+    delivery_ask 'Folder in it (Enter = darban, Esc = cancel): ' delivery_valid_folder 'Letters, digits, dots, dashes and slashes; no "..".' darban || return 2
     folder=$REPLY
     act_delivery_save rclone "RCLONE_REMOTE=$line$folder" "RCLONE_CONF=$conf" || return 1
 }
@@ -340,7 +336,7 @@ delivery_menu() {
     while :; do
         if (( redraw )); then draw_delivery || true; fi
         redraw=1
-        ask 'Choose [0-4, Enter = back]: ' || return 0
+        ask 'Choose [0-4, Esc = back]: ' || return 0
         case $REPLY in
             1) menu_action 'Telegram' scr_delivery_one telegram ;;
             2) menu_action 'Email' scr_delivery_one email ;;

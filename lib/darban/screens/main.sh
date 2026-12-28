@@ -54,7 +54,7 @@ recovery_menu() {
     while :; do
         if (( redraw )); then draw_recovery || true; fi
         redraw=1
-        ask 'Choose [0-4]: ' || program_exit
+        ask 'Choose [0-4, Esc = exit]: ' || program_exit
         case $REPLY in
             1) menu_action 'Diagnostics' act_health ;;
             2) menu_action 'Check for updates' scr_update_tool ;;
@@ -126,7 +126,7 @@ main_menu() {
     while :; do
         if (( redraw )); then draw_main || true; fi
         redraw=1
-        ask 'Choose [0-9]: ' || program_exit
+        ask 'Choose [0-9, Esc = exit]: ' || program_exit
         case $REPLY in
             1) menu_action 'Create client' scr_create_client ;;
             2) menu_action 'Users and profiles' scr_users ;;

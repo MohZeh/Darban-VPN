@@ -79,11 +79,11 @@ scr_create_client() {
     say
     while :; do
         if [[ -n $suggested ]]; then
-            ask "Client name [$suggested]: " || { cancelled; return 0; }
+            ask "Client name [$suggested] (Esc = cancel): " || { cancelled; return 0; }
             REPLY=${REPLY:-$suggested}
             if ! valid_client_name "$REPLY"; then warn "$hint"; continue; fi
         else
-            prompt_valid 'New client name (Enter = cancel): ' valid_client_name "$hint" || return 0
+            prompt_valid 'New client name (Esc = cancel): ' valid_client_name "$hint" || return 0
         fi
         name=$REPLY
         reused=0
@@ -223,7 +223,7 @@ scr_links_and_files() {
     done
     say
     while :; do
-        if ! ask 'Choose one to see what you can do (Enter = back): ' || [[ -z $REPLY ]]; then return 0; fi
+        if ! ask 'Choose one to see what you can do (Esc = back): ' || [[ -z $REPLY ]]; then return 0; fi
         if [[ $REPLY =~ ^[0-9]+$ ]] && (( 10#$REPLY >= 1 && 10#$REPLY <= ${#kinds[@]} )); then break; fi
         warn "\"$REPLY\" is not in the list above."
     done

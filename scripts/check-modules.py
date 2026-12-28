@@ -190,7 +190,7 @@ def base_functions(base):
     return names
 
 
-PROMPTS = ('ask', 'prompt_valid', 'confirm_line', 'confirm_choice', 'choose_one', 'pause')
+PROMPTS = ('ask', 'ask_line', 'prompt_valid', 'confirm_line', 'confirm_choice', 'choose_one', 'pause')
 ACTION_PREFIX = 'act_'
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 HEREDOC = re.compile(r'(?<!<)<<-?\s*([\'"]?)([A-Za-z_][A-Za-z0-9_]*)\1')
@@ -709,6 +709,7 @@ SELF_TEST = {
     read -r -p "$1" REPLY
 }
 prompt_valid() { ask "$1"; }
+ask_line() { :; }
 confirm_line() { ask "$1"; }
 confirm_choice() { ask "$1"; }
 choose_one() { ask "$1"; }

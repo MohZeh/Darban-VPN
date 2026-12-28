@@ -42,14 +42,18 @@ persons_core() {
     esac
     return "$rc"
 }
+persons_ask() {
+    # persons_ask <prompt> [hidden]: REPLY as it was typed. 1: cancelled. The end of a pipe is an empty answer, as before.
+    if ! ask_line "$@" && (( UI_TTY )); then cancelled; return 1; fi
+}
 persons_read_password() {
     # persons_read_password <variable>: a password typed twice, never shown.
     local first second
-    printf 'Password (at least 10 characters, not shown): ' >&2
-    IFS= read -rs first || first=''
-    printf '\nThe same password again: ' >&2
-    IFS= read -rs second || second=''
-    printf '\n' >&2
+    persons_ask 'Password (at least 10 characters, not shown; Esc = cancel): ' hidden || return 1
+    first=$REPLY
+    persons_ask 'The same password again: ' hidden || return 1
+    second=$REPLY
+    REPLY=''
     if [[ $first != "$second" ]]; then fail 'The two passwords differ. Nothing was changed.'; return 1; fi
     printf -v "$1" '%s' "$first"
 }
@@ -80,8 +84,8 @@ persons_command() {
             done <<<"$out" ;;
         add-owner:0|add-owner:1)
             if (( $# )) && [[ $1 != --setup-code ]]; then persons_usage >&2; return 1; fi
-            printf 'Name of the owner, shown wherever the persons are listed: ' >&2
-            IFS= read -r name || name=''
+            persons_ask 'Name of the owner, shown wherever the persons are listed (Esc = cancel): ' || return 1
+            name=$REPLY
             if (( $# )); then
                 out=$(persons_core add-owner --server-id "$SERVER_ID_FILE" --name "$name" --setup-code) || rc=1
                 id=$(awk -F '\t' '$1 == "person" {print $2}' <<<"$out")

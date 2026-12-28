@@ -178,7 +178,7 @@ ask_openvpn_port() {
         say '   Or type another port from 1024 to 65535'
     fi
     while :; do
-        ask "$name port [$suggested]: " || { cancelled; return 1; }
+        ask "$name port [$suggested] (Esc = cancel): " || { cancelled; return 1; }
         PICKED_PORT=${REPLY:-$suggested}
         if [[ $proto == tcp ]]; then
             problem=$(tcp_port_problem "$PICKED_PORT" "$current")
@@ -254,7 +254,7 @@ scr_set_protocol() {
     menu_item 4 'Change a port'
     if [[ -n $tcp ]]; then menu_item 5 "$(printf '%-24s %s' 'Share the TCP port' "$(on_off "$([[ $share == 1 ]] && echo yes || echo no)") (link page on TCP $tcp)")"; fi
     say
-    ask 'Choose (Enter = cancel): ' || { cancelled; return 0; }
+    ask 'Choose (Esc = cancel): ' || { cancelled; return 0; }
     case $REPLY in
         '') cancelled; return 0 ;;
         1) protocol_switch "$mode" udp "$udp" "$tcp" ;;
@@ -329,7 +329,7 @@ protocol_port() {
             say
             menu_item 1 "UDP $udp"
             menu_item 2 "TCP $tcp"
-            ask 'Which port? (Enter = cancel): ' || { cancelled; return 0; }
+            ask 'Which port? (Esc = cancel): ' || { cancelled; return 0; }
             case $REPLY in 1) which=udp ;; 2) which=tcp ;; '') cancelled; return 0 ;; *) warn "Unknown option \"$REPLY\"."; return 1 ;; esac ;;
     esac
     say
@@ -526,7 +526,7 @@ scr_set_dns() {
     show_presets 'Cloudflare' '1.1.1.1 1.0.0.1' "Google, tells each site's DNS part of this server's address" '8.8.8.8 8.8.4.4' \
         'Quad9, blocks known malicious sites' '9.9.9.9 149.112.112.112' 'AdGuard, blocks ads and trackers' '94.140.14.14 94.140.15.15'
     say
-    prompt_valid "Choose 1-${#PRESETS[@]}, or type one or two IPv4 addresses (Enter = cancel): " valid_dns_choice 'Enter a number from the list, or one or two IPv4 addresses, such as 1.1.1.1 9.9.9.9.' || return 0
+    prompt_valid "Choose 1-${#PRESETS[@]}, or type one or two IPv4 addresses (Esc = cancel): " valid_dns_choice 'Enter a number from the list, or one or two IPv4 addresses, such as 1.1.1.1 9.9.9.9.' || return 0
     if [[ $DNS_LIST == "$current" ]]; then info 'Same as the current DNS; nothing changed.'; return 0; fi
     say
     restart_notice
@@ -574,7 +574,7 @@ scr_set_vpn_network() {
     info 'The private addresses clients get inside the VPN. Change it only when it clashes with a network your clients use at home or at work.'
     if candidate=$(free_vpn_network "$current"); then info "A free one on this server: $candidate"; fi
     say
-    prompt_valid 'New VPN network, a private /24 ending in .0 (Enter = cancel): ' valid_subnet 'Enter a private network ending in .0, such as 10.9.0.0.' || return 0
+    prompt_valid 'New VPN network, a private /24 ending in .0 (Esc = cancel): ' valid_subnet 'Enter a private network ending in .0, such as 10.9.0.0.' || return 0
     candidate=$REPLY
     if [[ $candidate == "$current" ]]; then info 'Same as the current network; nothing changed.'; return 0; fi
     if clash=$(subnet_conflict "$candidate"); then warn "$candidate/24 overlaps the existing route $clash. Nothing changed."; return 1; fi
@@ -666,7 +666,7 @@ scr_set_ciphers() {
         'CHACHA20 first, faster on phones without AES hardware' 'CHACHA20-POLY1305:AES-256-GCM:AES-128-GCM' \
         'AES-256-GCM only' 'AES-256-GCM'
     say
-    prompt_valid "Choose 1-${#PRESETS[@]}, or type the names separated by colons (Enter = cancel): " valid_ciphers_choice 'Enter a number from the list, or only AES-256-GCM, AES-128-GCM and CHACHA20-POLY1305, separated by colons.' || return 0
+    prompt_valid "Choose 1-${#PRESETS[@]}, or type the names separated by colons (Esc = cancel): " valid_ciphers_choice 'Enter a number from the list, or only AES-256-GCM, AES-128-GCM and CHACHA20-POLY1305, separated by colons.' || return 0
     local value
     value=$(preset_value "$REPLY")
     if [[ $value == "$current" ]]; then info 'Same as the current list; nothing changed.'; return 0; fi
@@ -701,7 +701,7 @@ scr_set_keepalive() {
     info 'How often the server checks that a client is still there, and when it gives up: two numbers in seconds.'
     show_presets 'Normal' '10 60' 'Mobile networks: fewer checks, more patience' '20 120' 'Notice a lost client sooner' '5 30'
     say
-    prompt_valid "Choose 1-${#PRESETS[@]}, or type two numbers such as 10 60 (Enter = cancel): " valid_keepalive_choice 'Enter a number from the list, or two numbers such as 10 60; the second at least twice the first.' || return 0
+    prompt_valid "Choose 1-${#PRESETS[@]}, or type two numbers such as 10 60 (Esc = cancel): " valid_keepalive_choice 'Enter a number from the list, or two numbers such as 10 60; the second at least twice the first.' || return 0
     value=$(preset_value "$REPLY" | awk '{print $1, $2}')
     say
     restart_notice
@@ -727,7 +727,7 @@ scr_set_verb() {
     kv Current "$(conf_value verb)"
     info 'How much OpenVPN writes to its log: 0 to 2 quiet, 3 normal (the default), 4 to 6 for troubleshooting only, since they can log private details. Go back to 3 afterwards.'
     say
-    prompt_valid 'New log detail, 0 to 6 (Enter = cancel): ' valid_verb 'Enter a number from 0 to 6.' || return 0
+    prompt_valid 'New log detail, 0 to 6 (Esc = cancel): ' valid_verb 'Enter a number from 0 to 6.' || return 0
     value=$REPLY
     say
     restart_notice
@@ -790,7 +790,7 @@ scr_set_tcp_mss() {
     kv Current "$(mss_label)"
     info "The largest piece of data in one TCP packet through the VPN, so the packet fits the tunnel and is never split: many mobile and home networks drop split packets, and then websites do not open while apps still work. $DARBAN_MSS_DEFAULT suits most networks. Lower it, for example to 1280 or 1200, only when websites still do not open on some network. No restart is needed."
     say
-    prompt_valid "TCP MSS, $DARBAN_MSS_MIN to $DARBAN_MSS_MAX; 0 = the default, $DARBAN_MSS_DEFAULT (Enter = cancel): " valid_mss_answer \
+    prompt_valid "TCP MSS, $DARBAN_MSS_MIN to $DARBAN_MSS_MAX; 0 = the default, $DARBAN_MSS_DEFAULT (Esc = cancel): " valid_mss_answer \
         "Enter a whole number from $DARBAN_MSS_MIN to $DARBAN_MSS_MAX, or 0 for the default." || return 0
     value=''
     if [[ $REPLY != 0 ]]; then value=$((10#$REPLY)); fi

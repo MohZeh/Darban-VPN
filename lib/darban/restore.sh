@@ -1053,8 +1053,15 @@ scr_restore_from() {
                 restore_refuse 'this restore cannot know what was revoked or issued after the backup, and the job was not told to accept that: start it again with --accept-unverified.'
                 return 1
             fi
-        elif ! ask "To restore anyway, type the server name of the backup, ${host:-server} (Enter = cancel): " || [[ $REPLY != "${host:-server}" ]]; then
-            rm -rf -- "$stage"; cancelled; return 0
+        else
+            say
+            say '  To restore anyway, type the server name of the backup:'
+            say
+            say "  $C_BOLD${host:-server}$C_RESET"
+            say
+            if ! ask 'Server name (Esc = cancel): ' || [[ $REPLY != "${host:-server}" ]]; then
+                rm -rf -- "$stage"; cancelled; return 0
+            fi
         fi
     elif (( confirmed )); then
         :

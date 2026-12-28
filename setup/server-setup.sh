@@ -236,7 +236,7 @@ choose_host() {
         say ' so temporary links open without a browser warning.'
         say
         while :; do
-            ask "Server address${default:+ [$default]}: " || die 'Cancelled; nothing was changed.'
+            ask "Server address${default:+ [$default]} (Esc = cancel): " || die 'Cancelled; nothing was changed.'
             HOST=${REPLY:-$default}
             if [[ -n $HOST ]] && valid_endpoint "$HOST"; then break; fi
             warn 'Enter a hostname such as vpn.example.com, or an IPv4 address such as 203.0.113.10.'
@@ -280,7 +280,7 @@ choose_port() {
     say '   Or type another port from 1024 to 65535, then press Enter'
     say
     while :; do
-        ask "VPN port [$default]: " || die 'Cancelled; nothing was changed.'
+        ask "VPN port [$default] (Esc = cancel): " || die 'Cancelled; nothing was changed.'
         PORT=${REPLY:-$default}
         if ! valid_port "$PORT"; then warn "Enter a number from 1024 to 65535. Suggested: $default"; continue; fi
         PORT=$((10#$PORT))
@@ -307,7 +307,7 @@ choose_tcp_port() {
     say '   Or type another port from 1024 to 65535, or 443 where only web ports are open'
     say
     while :; do
-        ask "VPN port [$default]: " || die 'Cancelled; nothing was changed.'
+        ask "VPN port [$default] (Esc = cancel): " || die 'Cancelled; nothing was changed.'
         TCP_PORT=${REPLY:-$default}
         if ! { valid_port "$TCP_PORT" || [[ $TCP_PORT == 443 ]]; }; then warn "Enter a number from 1024 to 65535, or 443. Suggested: $default"; continue; fi
         TCP_PORT=$((10#$TCP_PORT))
