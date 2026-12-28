@@ -10689,6 +10689,8 @@ test_persons_from_ssh_and_in_the_backup() {
     printf '{"version": 1, "sessions": []}\n' >"$E/varlib/sessions.json"
     fp=$(ca_fp)
     out=$(printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'the restore succeeds' 0 "$?"
+    has 'it said first that the persons are those of the backup' 'The persons of the backup, who sign in through a console, replace those of this server, with the passwords' "$out"
+    has 'and how to look at them after' 'Look at them after the restore: sudo darban persons list' "$out"
     [[ $(cat "$E/varlib/identity.json") == "$before" ]]; rc_is 'and puts the identity directory of the backup back' 0 "$?"
     ok_if 'the one it replaced is kept' test -s "$(find "$E/pki-backups" -path '*pre-restore-*/darban/identity' | head -n1)"
     ok_if 'and every session ends (B4-04)' test ! -e "$E/varlib/sessions.json"
@@ -15523,10 +15525,16 @@ test_programs_in_the_backup_and_a_restore() {
     printf '{"version": 1, "sessions": []}\n' >"$E/varlib/sessions.json"
     out=$(printf '2\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'the restore succeeds' 0 "$?"
     has 'it said the programs are replaced' 'The programs of the backup replace those of this server' "$out"
+    has 'and that one changed since is as it was' 'or was disabled or removed, after the backup works again as it did then' "$out"
+    lacks 'and nothing of the access, which is open' 'Access for programs is off on this server' "$out"
     [[ $(cat "$E/varlib/programs.json") == "$before" ]]; rc_is 'the programs of the backup are back' 0 "$?"
     ok_if 'the sessions opened through a console end' test ! -e "$E/varlib/sessions.json"
     has 'authorized_keys holds the key of the program restored' 'AAAAC3NzaC1lZDI1NTE5AAAAIGtra' "$(cat "$keys")"
     ok_if 'and the programs it replaced are kept' test -s "$(find "$E/pki-backups" -path '*pre-restore-*/darban/programs' | head -n1)"
+    # With the access off, as on a new server, the restore says before it asks that no program connects.
+    mgr programs access off >/dev/null
+    out=$(printf '1\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1)
+    has 'with the access off, it says so' 'Access for programs is off on this server, and a restore leaves it so' "$out"
     # A backup of before, without the programs, leaves those of the server.
     rm -f "$E/varlib/programs.json"
     menu '1\ncarol\n0\n' >/dev/null
