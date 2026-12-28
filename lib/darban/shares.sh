@@ -99,7 +99,8 @@ choose_profile_password() {
     say
     info 'Press Enter to use it. Or type your own: a word or a short phrase of at least 9 characters, in English letters, digits, spaces or symbols.'
     while :; do
-        ask 'Password (Enter = the suggested one): ' || { PROFILE_PASSWORD=$suggested; return 0; }
+        # Esc goes back to the question before, where Enter means no password.
+        ask 'Password (Enter = the suggested one, Esc = back): ' || { say; choose_profile_password; return; }
         if [[ -z $REPLY ]]; then
             PROFILE_PASSWORD=$suggested
             ok 'The suggested password is used.'

@@ -19,6 +19,7 @@ C_RESET='' C_BOLD='' C_DIM='' C_RED='' C_GREEN='' C_YELLOW='' C_CYAN='' C_BLUE='
 #   so nothing depends on color alone, and NO_COLOR or a pipe loses nothing.
 C_TITLE='' C_GROUP='' C_KEY='' C_VALUE='' C_LABEL='' C_HINT='' C_INFO='' C_CMD='' C_LINK='' C_DANGER='' C_SECRET=''
 S_OK='+' S_BAD='x' S_WARN='!' S_URGENT='!!' S_INFO='-' S_LINE='-' S_DOT='*' S_SEP='|' S_ARROW='->' S_ELL='...' S_CRUMB='>' S_POINTER='>' S_UPDOWN='Up/Down'
+# 1 while a choice prompt has the terminal, 2 while ask_line reads a line from it.
 UI_CHOOSING=0
 UI_SAVED_STTY=''
 ui_init() {
@@ -113,6 +114,9 @@ normalize_reply() {
         REPLY=${REPLY//${FA_DIGITS[i]}/$i}
         REPLY=${REPLY//${AR_DIGITS[i]}/$i}
     done
+    trim_reply
+}
+trim_reply() {
     REPLY=${REPLY#"${REPLY%%[![:space:]]*}"}
     REPLY=${REPLY%"${REPLY##*[![:space:]]}"}
 }
@@ -122,12 +126,69 @@ idle_exit() {
     if (( BASH_SUBSHELL > 0 )); then exit "$RC_IDLE"; fi
     exit 0
 }
-ask() {
-    # Sets REPLY. Returns 1 on Ctrl+D/EOF or Ctrl+C (at a menu prompt); exits after IDLE_TIMEOUT.
-    local rc=0
+esc_alone() {
+    # After an Esc byte. 0: it was the key Esc. 1: it began another key, such as an arrow, which is read to its end here,
+    # so that nothing of it is left to be taken as typed.
+    local key
+    IFS= read -rsn1 -t 0.05 key || return 0
+    case $key in
+        ''|$'\e') return 0 ;;
+        '['|O) while IFS= read -rsn1 -t 0.05 key && [[ $key != [[:alpha:]~^@] ]]; do :; done ;;
+    esac
+    return 1
+}
+line_backspace() {
+    # line_backspace <hidden or ''>: takes the last letter off REPLY, and off the screen.
+    local letter='ی'
+    # Without a UTF-8 locale a letter comes as its bytes: the ones after the first go with it.
+    while (( ${#letter} > 1 )) && [[ $REPLY == *[$'\x80'-$'\xbf'] ]]; do REPLY=${REPLY%?}; done
+    REPLY=${REPLY%?}
+    if [[ -z $1 ]]; then printf '\b \b' >&2 || true; fi
+}
+ask_line() {
+    # ask_line <prompt> [hidden] [seconds]: one line into REPLY, as it was typed; hidden shows nothing of it. Returns 1 on
+    # Esc, Ctrl+D or EOF, and more than 128 when no key came for that long (IDLE_TIMEOUT). On a terminal the line is read
+    # key by key, since "read -r" gives Esc to nobody: with readline, Ctrl+C would not end a prompt of the menu. The
+    # terminal is changed before the prompt is seen, so no key is shown twice; ui_restore puts it back on every way out.
+    local prompt=$1 hidden=${2:-} seconds=${3:-$IDLE_TIMEOUT} key rc=0
     REPLY=''
+    if (( ! UI_TTY )) || [[ ! -t 2 ]] || ! UI_SAVED_STTY=$(stty -g 2>/dev/null); then
+        if [[ -z $hidden ]]; then IFS= read -r -t "$seconds" -p "$prompt" REPLY || rc=$?; return "$rc"; fi
+        IFS= read -rs -t "$seconds" -p "$prompt" REPLY || rc=$?
+        printf '\n' >&2 || true
+        return "$rc"
+    fi
+    UI_CHOOSING=2
+    stty -echo -icanon min 1 time 0 2>/dev/null || true
+    printf '%s' "$prompt" >&2 || true
+    while :; do
+        key=''
+        IFS= read -rsn1 -t "$seconds" key || { rc=$?; break; }
+        case $key in
+            ''|$'\r') break ;;
+            $'\x04') rc=1; break ;;
+            $'\e') if esc_alone; then rc=1; break; fi ;;
+            $'\x7f'|$'\b') if [[ -n $REPLY ]]; then line_backspace "$hidden"; fi ;;
+            # Ctrl+U takes the whole line away, and Ctrl+W the last word, as the terminal itself does.
+            $'\x15') while [[ -n $REPLY ]]; do line_backspace "$hidden"; done ;;
+            $'\x17')
+                while [[ $REPLY == *[[:space:]] ]]; do line_backspace "$hidden"; done
+                while [[ $REPLY == *[![:space:]] ]]; do line_backspace "$hidden"; done ;;
+            $'\t') REPLY+=$key; if [[ -z $hidden ]]; then printf ' ' >&2 || true; fi ;;
+            [[:cntrl:]]) ;;
+            *) REPLY+=$key; if [[ -z $hidden ]]; then printf '%s' "$key" >&2 || true; fi ;;
+        esac
+    done
+    ui_restore
+    if (( rc <= 128 )); then printf '\n' >&2 || true; fi
+    if (( rc )); then REPLY=''; fi
+    return "$rc"
+}
+ask() {
+    # Sets REPLY. Returns 1 on Esc, Ctrl+D/EOF or Ctrl+C (at a menu prompt); exits after IDLE_TIMEOUT.
+    local rc=0
     DARBAN_INT=0
-    read -r -t "$IDLE_TIMEOUT" -p "$C_BOLD$1$C_RESET" REPLY || rc=$?
+    ask_line "$C_BOLD$1$C_RESET" || rc=$?
     if (( DARBAN_INT )); then DARBAN_INT=0; printf '\n' || true; return 1; fi
     if (( rc > 128 )); then idle_exit; fi
     normalize_reply
@@ -135,7 +196,7 @@ ask() {
 }
 cancelled() { info 'Cancelled; nothing changed.'; }
 prompt_valid() {
-    # prompt_valid <prompt> <validator> <hint>: re-asks until valid; empty input or EOF cancels.
+    # prompt_valid <prompt> <validator> <hint>: re-asks until valid; empty input, Esc or EOF cancels.
     local prompt=$1 validator=$2 hint=$3
     while :; do
         if ! ask "$prompt" || [[ -z $REPLY ]]; then cancelled; return 1; fi
@@ -144,10 +205,10 @@ prompt_valid() {
     done
 }
 ui_restore() {
-    # Runs on every way out of a choice prompt, including Ctrl+C and the idle timeout.
+    # Runs on every way out of a prompt, including Ctrl+C and the idle timeout.
     if (( UI_CHOOSING )); then
+        if (( UI_CHOOSING == 1 )); then printf '\e[?7h\e[?25h' || true; fi
         UI_CHOOSING=0
-        printf '\e[?7h\e[?25h' || true
         if [[ -n $UI_SAVED_STTY ]]; then stty "$UI_SAVED_STTY" 2>/dev/null || true; fi
     fi
 }

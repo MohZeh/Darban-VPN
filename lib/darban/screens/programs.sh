@@ -54,7 +54,7 @@ programs_menu() {
         fi
         redraw=1
         last=$(( ${#PROGRAMS_IDS[@]} + 2 ))
-        ask "Choose [0-$last, Enter = back]: " || return 0
+        ask "Choose [0-$last, Esc = back]: " || return 0
         case $REPLY in
             1) menu_action 'Access for programs' scr_programs_access ;;
             2) menu_action 'Add a program' scr_program_add ;;
@@ -96,7 +96,7 @@ scr_program_add() {
     local name kind=service scopes=read,manage reach=own most=''
     info 'A program gets a name and what it may do. Its key is shown once, at the end.'
     say
-    if ! ask 'Name of the program, such as Shop or Bot (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if ! ask 'Name of the program, such as Shop or Bot (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     name=$REPLY
     say
     info 'The safe defaults: a service, which acts for itself; reach own, only the users it makes; scopes read and manage, to see and manage those users; and no cap on how many.'
@@ -108,13 +108,13 @@ scr_program_add() {
         if (( CHOSEN == 2 )); then kind=console reach=''; fi
         say
         program_scopes_help
-        ask "Scopes, separated by commas (Enter = $scopes): " || { cancelled; return 0; }
+        ask "Scopes, separated by commas (Enter = $scopes, Esc = cancel): " || { cancelled; return 0; }
         if [[ -n $REPLY ]]; then scopes=${REPLY// /}; fi
         if [[ $kind == service ]]; then
             say
             choose_one 'Which users may it reach?' 'Own: only the users it makes' 'All: every user of this server' || { cancelled; return 0; }
             if (( CHOSEN == 2 )); then reach=all; fi
-            ask 'The most active users it may have (Enter = no cap): ' || { cancelled; return 0; }
+            ask 'The most active users it may have (Enter = no cap, Esc = cancel): ' || { cancelled; return 0; }
             most=$REPLY
         fi
     fi
@@ -168,7 +168,7 @@ program_menu() {
             draw_program "$data" || true
         fi
         redraw=1
-        ask 'Choose [0-6, Enter = back]: ' || return 0
+        ask 'Choose [0-6, Esc = back]: ' || return 0
         case $REPLY in
             1) menu_action 'Scopes, reach and cap' scr_program_access "$id" ;;
             2) menu_action 'Disable or enable' scr_program_state "$id" ;;
@@ -194,13 +194,13 @@ scr_program_access() {
     scopes=$P_SCOPES reach=$P_REACH most=$P_MOST
     program_scopes_help
     say
-    ask "Scopes, separated by commas (Enter = keep $scopes): " || { cancelled; return 0; }
+    ask "Scopes, separated by commas (Enter = keep $scopes, Esc = cancel): " || { cancelled; return 0; }
     if [[ -n $REPLY ]]; then scopes=${REPLY// /}; fi
     if [[ $PROGRAM_KIND == service ]]; then
         say
         choose_one 'Which users may it reach?' "Keep it as it is ($reach)" 'Own: only the users it makes' 'All: every user of this server' || { cancelled; return 0; }
         case $CHOSEN in 2) reach=own ;; 3) reach=all ;; esac
-        ask "The most active users it may have (Enter = keep ${most:-no cap}, 0 = no cap): " || { cancelled; return 0; }
+        ask "The most active users it may have (Enter = keep ${most:-no cap}, 0 = no cap, Esc = cancel): " || { cancelled; return 0; }
         if [[ -n $REPLY ]]; then most=$REPLY; fi
         info 'A lower cap cuts nobody off: the program makes no new user until it is below it.'
     fi
@@ -231,7 +231,7 @@ scr_program_ssh_add() {
     say "    ssh-keygen -t ed25519 -N '' -f ~/.ssh/darban"
     info 'Then paste here the one line of ~/.ssh/darban.pub. Never the file without .pub: that is its private key.'
     say
-    if ! ask 'The line of the .pub file (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if ! ask 'The line of the .pub file (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     act_program_ssh_add "$1" "$REPLY" || return
     ok "$(safe_text "$PROGRAM_NAME") can connect with it: ssh darban-api@$(domain || true)"
     if [[ $(access_state) != remote ]]; then

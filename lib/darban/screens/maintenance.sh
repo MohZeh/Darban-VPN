@@ -19,7 +19,7 @@ maintenance_menu() {
     while :; do
         if (( redraw )); then draw_maintenance || true; fi
         redraw=1
-        ask 'Choose [0-5, Enter = back]: ' || return 0
+        ask 'Choose [0-5, Esc = back]: ' || return 0
         case $REPLY in
             1) menu_action 'Diagnostics' scr_health_view ;;
             2) menu_action 'Fix the blocklist' scr_repair_crl ;;
@@ -48,7 +48,7 @@ setup_menu() {
     while :; do
         if (( redraw )); then draw_setup || true; fi
         redraw=1
-        ask 'Choose [0-6, Enter = back]: ' || return 0
+        ask 'Choose [0-6, Esc = back]: ' || return 0
         case $REPLY in
             # Unlocked: the installer's own CRL check takes the same lock and would wait for this one.
             1) menu_action 'About' about_text ;;

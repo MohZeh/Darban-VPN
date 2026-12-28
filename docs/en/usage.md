@@ -12,9 +12,10 @@ The top of the menu shows the state of the server, the [blocklist](glossary.md#b
 
 ## How to answer
 
-- **In a list of options:** the line `Enter: ...` says what Enter does now. To choose another option, press `↑`/`↓` or its number, then Enter. `Esc` cancels. Moving alone does nothing.
+- **In a list of options:** the line `Enter: ...` says what Enter does now. To choose another option, press `↑`/`↓` or its number, then Enter. Moving alone does nothing.
 - **In a question with a suggestion:** Enter accepts what is in the brackets.
 - **In a question without a suggestion:** Enter alone cancels.
+- **To cancel or go back, anywhere:** press `Esc`. Nothing is changed. In the main menu it leaves the tool.
 
 Risky questions start on the safe answer. Persian digits work too.
 
@@ -49,7 +50,7 @@ Type `c` in the list to see the certificates. The table shows who is valid, when
 For example, 30 days that begin when the person first connects:
 
 1. Open the user in `2` **Users and profiles**, and press `7` **Change the days**.
-2. Type `30`. For a user who had no time limit, the days wait for the next connection: the list then says `waits for the first connection`. For a user whose days count from when they were made, or from a date, they do not wait: they count from that time, so 30 days for an old user can be over at once. Press `f` then.
+2. Type `30`. For a user who had no time limit, the days wait for the next connection: the list then says `waits for a connection`. For a user whose days count from when they were made, or from a date, they do not wait: they count from that time, so 30 days for an old user can be over at once. Press `f` then.
 3. At that connection the 30 days begin, and the list says until when, in UTC.
 
 In the same place, `+30` adds 30 days to what the user has, `0` is no time limit, and `f` counts the days anew from the next connection. If a device of the user is connected now, they begin with that connection, within five minutes.
@@ -58,6 +59,7 @@ When the days end:
 
 - The person's device is disconnected and cannot connect again. The app shows that the connection failed; it does not say why, so tell the person yourself.
 - It happens within five minutes after the time, not at the exact second.
+- In menu `2`, the state of the user is `stopped: time ended`, with the date, in red.
 - Their open links and the files kept for them go too. Nothing is revoked.
 
 To let the person in again, give more days: `+30`, or `f` to begin anew. The same profile on the same device connects at once; no new file is needed. If the days ended long ago, adding a few may not be enough: the tool says when the new end is. Suspending a user does not stop the days: they go on counting.
@@ -81,7 +83,7 @@ In the same place, `+10` adds 10 GB, `0` is no volume limit, and `n` never start
 - Revoking or removing a profile does not lower the usage.
 - **After an update from a version that did not count,** each user's usage begins at the update, from 0. A volume a user already had acts from then on.
 
-When the volume is used up, the user is refused and disconnected as when [the days end](#give-a-user-a-number-of-days), and nothing is revoked. With more volume the same profiles connect at once. After a reset they connect within five minutes.
+When the volume is used up, the user is refused and disconnected as when [the days end](#give-a-user-a-number-of-days), and nothing is revoked. In menu `2`, the state of the user is then `stopped: volume used up`. With more volume the same profiles connect at once. After a reset they connect within five minutes.
 
 **How exact it is:** the tool looks every ten seconds at what a connected user has moved, and disconnects them at most about 13 seconds after the volume is used up. What their devices move in that time passes the limit: up to about 160 MB at 100 Mbit/s without a pause, and more on a faster line. That is in the usage too. What a connection moves in its last minutes, after the last look, can be counted a little low, normally by about 5%. If the server stops suddenly, up to five minutes of usage can be lost.
 
@@ -96,7 +98,7 @@ When a person pays for another month, or their days or volume ran out:
 3. If days or volume are left, the tool asks what becomes of them: **start fresh**, and they are lost, or **add what is left**. With 5 days and 10 GB left, 30 days and 50 GB more become 35 days and 60 GB.
 4. The tool shows what the user will have and what is lost. Enter renews.
 
-The count of the volume starts again. The profiles stay as they are, so the person needs no new file and can connect at once, also after the days ended.
+The count of the volume starts again. The profiles stay as they are, so the person needs no new file and can connect at once, also after the days ended. When the new days wait for a connection, the page of the user says `from the next connection`: the first one after the renewal.
 
 - A user whose days are over has nothing left to add, not even volume.
 - With a volume that starts again every 30 days, the volume you add from before counts in the first 30 days only.

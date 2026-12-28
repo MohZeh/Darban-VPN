@@ -11,7 +11,7 @@ scr_set_domain() {
     info 'Only new or shared-again .ovpn files use this address.'
     info 'Use a DNS-only record (no Cloudflare orange-cloud proxy) for this VPN service.'
     say
-    prompt_valid 'New hostname or IP, e.g. vpn.example.com (Enter = cancel): ' valid_server_address \
+    prompt_valid 'New hostname or IP, e.g. vpn.example.com (Esc = cancel): ' valid_server_address \
         'Enter a hostname such as vpn.example.com, or an IPv4 address such as 203.0.113.10.' || return 0
     value=${REPLY,,}
     [[ $value != "$old" ]] || { info 'Same as the current address; nothing changed.'; return 0; }
@@ -55,19 +55,19 @@ scr_set_download_access() {
     info 'The SSH address, port and user that the download commands for a profile kept on the server use (scp, sftp). Set them when you reach this server by another name or port than the one shown. No restart is needed.'
     say
     while :; do
-        ask "SSH address${host:+ [$host]} (Enter = keep): " || { cancelled; return 0; }
+        ask "SSH address${host:+ [$host]} (Enter = keep, Esc = cancel): " || { cancelled; return 0; }
         if [[ -n $REPLY ]]; then host=$REPLY; fi
         if valid_ssh_host "$host"; then break; fi
         warn 'Enter a hostname or an IPv4 address.'; host=$DOWNLOAD_SSH_HOST
     done
     while :; do
-        ask "SSH port [$port] (Enter = keep): " || { cancelled; return 0; }
+        ask "SSH port [$port] (Enter = keep, Esc = cancel): " || { cancelled; return 0; }
         if [[ -n $REPLY ]]; then port=$REPLY; fi
         if valid_ssh_port "$port"; then break; fi
         warn 'Enter a number from 1 to 65535.'; port=$DOWNLOAD_SSH_PORT
     done
     while :; do
-        ask "SSH user [$user] (Enter = keep): " || { cancelled; return 0; }
+        ask "SSH user [$user] (Enter = keep, Esc = cancel): " || { cancelled; return 0; }
         if [[ -n $REPLY ]]; then user=$REPLY; fi
         if valid_ssh_user "$user"; then break; fi
         warn 'Enter a valid Linux user name.'; user=$DOWNLOAD_SSH_USER
@@ -91,7 +91,7 @@ scr_set_client_days() {
     kv Current "${CLIENT_CERT_DAYS:-Easy-RSA default}"
     info 'How long a new client profile works. Common values: 365 (one year), 730 (two years), 1825 (five years); 0 keeps the Easy-RSA default of 825 days. Certificates are not renewed automatically.'
     say
-    if ! ask 'Days a new client certificate lasts, 1 to 3650; 0 = Easy-RSA default (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
+    if ! ask 'Days a new client certificate lasts, 1 to 3650; 0 = Easy-RSA default (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 0; fi
     act_set_client_days "$REPLY"
 }
 act_set_client_days() {
@@ -114,7 +114,7 @@ scr_set_link_hours() {
     kv Current "$(hours_label "$(link_hours)")"
     info 'A link or a file kept on the server is removed after this time, or as soon as its client connects, whichever comes first. Common values: 1, 6, 24 (the default), 48 or 72.'
     say
-    prompt_valid 'Hours, 1 to 72 (Enter = cancel): ' valid_link_hours 'Enter a whole number of hours from 1 to 72.' || return 0
+    prompt_valid 'Hours, 1 to 72 (Esc = cancel): ' valid_link_hours 'Enter a whole number of hours from 1 to 72.' || return 0
     act_set_link_hours "$REPLY"
 }
 act_set_link_hours() {
@@ -130,7 +130,7 @@ scr_set_user_ending_days() {
     kv Current "$(days_label "$(user_ending_days)") before the end"
     info 'From this many days before their time ends, a user is on the "needs attention" list of the programs that manage this server. Common values: 1, 3 (the default), 7 or 30.'
     say
-    prompt_valid 'Days, 1 to 30 (Enter = cancel): ' valid_user_ending_days 'Enter a whole number of days from 1 to 30.' || return 0
+    prompt_valid 'Days, 1 to 30 (Esc = cancel): ' valid_user_ending_days 'Enter a whole number of days from 1 to 30.' || return 0
     act_set_user_ending_days "$REPLY"
 }
 act_set_user_ending_days() {
@@ -147,7 +147,7 @@ scr_set_user_volume_percent() {
     kv Current "from $(user_volume_percent)% used"
     info 'From this much of their volume used, a user is on the "needs attention" list of the programs that manage this server. Common values: 80, 90 (the default) or 95.'
     say
-    prompt_valid 'Percent, 50 to 99 (Enter = cancel): ' valid_user_volume_percent 'Enter a whole number of percent from 50 to 99.' || return 0
+    prompt_valid 'Percent, 50 to 99 (Esc = cancel): ' valid_user_volume_percent 'Enter a whole number of percent from 50 to 99.' || return 0
     act_set_user_volume_percent "$REPLY"
 }
 act_set_user_volume_percent() {
@@ -194,7 +194,7 @@ scr_set_link_port() {
     for candidate in $LINK_PORT_CHOICES; do tcp_port_taken "$candidate" || free+="${free:+, }$candidate"; done
     if [[ -n $free ]]; then info "Free now: $free"; fi
     say
-    prompt_valid 'New port, 1 to 65535 (Enter = cancel): ' valid_link_port 'Enter a number from 1 to 65535.' || return 0
+    prompt_valid 'New port, 1 to 65535 (Esc = cancel): ' valid_link_port 'Enter a number from 1 to 65535.' || return 0
     act_set_link_port "$REPLY"
 }
 act_set_link_port() {

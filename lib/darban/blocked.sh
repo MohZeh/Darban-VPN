@@ -233,7 +233,7 @@ scr_set_countries() {
         [[ " $COUNTRY_CHOICES " == *" $cc "* ]] || say "     [x] $(printf '%-14s' "$(country_name "$cc")") $(country_value "$cc" ranges) ranges"
     done
     say
-    prompt_valid 'Numbers or two-letter country codes to turn on or off, such as 2 3 or kz (Enter = cancel): ' valid_country_tokens \
+    prompt_valid 'Numbers or two-letter country codes to turn on or off, such as 2 3 or kz (Esc = cancel): ' valid_country_tokens \
         'Enter numbers from the list, or two-letter country codes such as kz, separated by spaces.' || return 0
     new=" $BLOCK_COUNTRIES "
     for token in $REPLY; do
@@ -315,7 +315,7 @@ scr_set_country_mode() {
     bullet 'OpenVPN 2, and OpenVPN Connect with an OpenVPN 3 core of 3.11.1 or newer, such as 3.7.3 on Android and 3.9.0 on Windows, take the whole list; an older app takes a shorter one, and the rest stays blocked for it'
     bullet 'Android 12 and older were not tested with so many routes; choose 3 if Android users cannot connect'
     say
-    prompt_valid 'Choose 1-3 (Enter = cancel): ' valid_direct_choice 'Enter 1, 2 or 3.' || return 0
+    prompt_valid 'Choose 1-3 (Esc = cancel): ' valid_direct_choice 'Enter 1, 2 or 3.' || return 0
     case $REPLY in 1) choice=no ;; 2) choice=yes ;; *) choice=no-android ;; esac
     if [[ $choice == "$COUNTRY_DIRECT" ]]; then info 'Same as now; nothing changed.'; return 0; fi
     if [[ $choice != no ]]; then
@@ -348,7 +348,7 @@ scr_block_address() {
     if (( count >= BLOCK_EXTRA_MAX )); then fail "At most $BLOCK_EXTRA_MAX addresses of your own can be blocked. Unblock one first."; return 1; fi
     info "The address of a site or service that should never see this server's address, or a range of them."
     say
-    prompt_valid 'Address or range to block, such as 203.0.114.10 or 203.0.114.0/24 (Enter = cancel): ' valid_block_entry \
+    prompt_valid 'Address or range to block, such as 203.0.114.10 or 203.0.114.0/24 (Esc = cancel): ' valid_block_entry \
         'Enter a public IPv4 address, or a range of them no larger than /8, such as 203.0.114.0/24.' || return 0
     act_block_address "$REPLY"
 }
@@ -374,7 +374,7 @@ scr_unblock_address() {
     for i in "${!words[@]}"; do say "  $C_KEY$((i + 1))$C_RESET  ${words[i]}"; done
     say
     UNBLOCK_COUNT=${#words[@]}
-    prompt_valid "Choose 1-${#words[@]} to unblock (Enter = cancel): " valid_unblock_choice "Enter a number from 1 to ${#words[@]}." || return 0
+    prompt_valid "Choose 1-${#words[@]} to unblock (Esc = cancel): " valid_unblock_choice "Enter a number from 1 to ${#words[@]}." || return 0
     act_unblock_address "${words[10#$REPLY - 1]}"
 }
 act_unblock_address() {

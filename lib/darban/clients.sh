@@ -223,7 +223,7 @@ pick_client() {
     show_blocked "${blocked[@]}"
     say
     while :; do
-        if ! ask 'Number or name (Enter = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 1; fi
+        if ! ask 'Number or name (Esc = cancel): ' || [[ -z $REPLY ]]; then cancelled; return 1; fi
         # The exact name or ID first: an older client may be called just "2".
         for i in "${!names[@]}"; do
             if [[ ${labels[i]} == "$REPLY" || ${names[i]} == "$REPLY" ]]; then PICKED=${names[i]}; return 0; fi
@@ -816,8 +816,9 @@ users_limits_act() {
 utc_minute() { date -u -d "@$1" '+%Y-%m-%d %H:%M UTC' 2>/dev/null || printf '%s' "$1"; }
 user_time_text() {
     # user_time_text <waiting|running|ended> <when they end>: the state of a user's days, in words that follow "active, ".
+    # A renewed user may have connected before, and a new one has not, so what the days wait for is "a connection".
     case $1 in
-        waiting) printf 'waits for the first connection\n' ;;
+        waiting) printf 'waits for a connection\n' ;;
         running) printf 'until %s\n' "$(utc_minute "$2")" ;;
         ended) printf 'time ended %s\n' "$(utc_minute "$2")" ;;
     esac

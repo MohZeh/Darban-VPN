@@ -230,7 +230,7 @@ Kept on the server
 Enter: Windows => \r
 Enter: Copy the command => {Do not copy}\r
 Waiting for accept1 to connect => \r
-Choose [0-9] => {Exit}\r
+Choose [0-9, Esc = exit] => {Exit}\r
 EOF
 in_terminal welcome 60 darban welcome
 cp "/root/openvpn-clients/$(cn_of accept1).ovpn" "$LOG/old.ovpn"
@@ -270,13 +270,13 @@ echo 'PASS: Connected now shows the real address, the protocol, the duration and
 
 # The tool waits for the connection after sharing, and another SSH user gets a copy it can read.
 cat > "$LOG/share.keys" <<'EOF'
-Choose [0-9] => {Share a profile}\r
+Choose [0-9, Esc = exit] => {Share a profile}\r
 Number or name => accept1\r
 Enter: Temporary link => {Keep it on the server}\r
 Enter: Windows => \r
 Enter: Copy the command => {Do not copy}\r
 accept1 is connected from => \r
-Choose [0-9] => {Exit}\r
+Choose [0-9, Esc = exit] => {Exit}\r
 EOF
 in_terminal share 60 darban
 if [[ -n ${SUDO_USER:-} && $SUDO_USER != root ]]; then

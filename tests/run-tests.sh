@@ -3658,7 +3658,7 @@ test_share_qr_code_in_a_real_terminal() {
     printf '#!/usr/bin/env bash\necho "qrencode $*" >> "$STUB_LOG"; echo QRCODE-DRAWN\n' > "$E/bin/qrencode"
     chmod +x "$E/bin/qrencode"
     cat > "$script" <<'EOF'
-Choose [0-9] => {Share a profile}\r
+Choose [0-9, Esc = exit] => {Share a profile}\r
 Number or name => alice\r
 Enter: Temporary link => \r
 Enter: No password => \r
@@ -3666,7 +3666,7 @@ Enter: Copy link and note => {Show a QR code}\r
 QRCODE-DRAWN
 Enter: Copy link and note => {Do not copy}\r
 Press Enter to return => \r
-Choose [0-9] => {Exit}\r
+Choose [0-9, Esc = exit] => {Exit}\r
 EOF
     out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$script" -- bash "$E/manager.sh" 2>&1); rc=$?
     rc_is 'the QR code comes from the copy question' 0 "$rc"
@@ -5374,7 +5374,7 @@ Enter: Temporary link => \r
 Enter: No password => \r
 Enter: Copy link and note => \r
 client1 is connected from 198.51.100.7 => \r
-Choose [0-9] => {Exit}\r
+Choose [0-9, Esc = exit] => {Exit}\r
 EOF
     out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$script" -- bash "$E/manager.sh" welcome 2>&1); rc=$?
     rc_is 'the whole path takes only Enter' 0 "$rc"
@@ -5407,7 +5407,7 @@ Enter: Yes, get a certificate => {No, use a self-signed certificate}\r
 Enter: No password => \r
 Enter: Copy link and note => \r
 client1 is connected from 198.51.100.7 => \r
-Choose [0-9] => {Exit}\r
+Choose [0-9, Esc = exit] => {Exit}\r
 EOF
     out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$script" -- bash "$E/manager.sh" welcome 2>&1); rc=$?
     rc_is 'a public IP also takes only Enter' 0 "$rc"
@@ -5423,16 +5423,16 @@ test_own_password_in_a_real_terminal() {
     local script=$E/script out rc
     start_links_stub
     cat > "$script" <<'EOF'
-Choose [0-9] => {Share a profile}\r
+Choose [0-9, Esc = exit] => {Share a profile}\r
 Number or name => alice\r
 Enter: Temporary link => \r
 Enter: No password => {Yes, make a password}\r
-Password (Enter = the suggested one) => short\r
+Password (Enter = the suggested one, Esc = back) => short\r
 Use at least 9 characters => سلام دنیای خوب\r
 Use only English letters => blue sky 42\r
 Enter: Copy link, password and note => {Copy without the password}\r
 Press Enter to return => \r
-Choose [0-9] => {Exit}\r
+Choose [0-9, Esc = exit] => {Exit}\r
 EOF
     out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$script" -- bash "$E/manager.sh" 2>&1); rc=$?
     rc_is 'a password of your own' 0 "$rc"
@@ -5447,13 +5447,13 @@ test_keep_on_server_copies_each_command_in_a_real_terminal() {
     # Keeping the file is for the admin: no password, and each command can be copied on its own.
     local script=$E/script out rc copied
     cat > "$script" <<'EOF'
-Choose [0-9] => {Share a profile}\r
+Choose [0-9, Esc = exit] => {Share a profile}\r
 Number or name => alice\r
 Enter: Temporary link => {Keep it on the server}\r
 Enter: Windows => {macOS or Linux}\r
 Enter: Copy the command => \r
 Press Enter to return => \r
-Choose [0-9] => {Exit}\r
+Choose [0-9, Esc = exit] => {Exit}\r
 EOF
     out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$script" -- bash "$E/manager.sh" 2>&1); rc=$?
     rc_is 'keeping the file in a real terminal' 0 "$rc"
@@ -5478,10 +5478,10 @@ Enter: Create a client => \r
 Client name [client1] => \r
 Enter: Temporary link => \r
 Enter: No password => {Yes, make a password}\r
-Password (Enter = the suggested one) => \r
+Password (Enter = the suggested one, Esc = back) => \r
 Enter: Copy link, password and note => {Copy without the password}\r
 client1 is connected from 198.51.100.7 => \r
-Choose [0-9] => {Exit}\r
+Choose [0-9, Esc = exit] => {Exit}\r
 EOF
     out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$script" -- bash "$E/manager.sh" welcome 2>&1); rc=$?
     rc_is 'a link with a password' 0 "$rc"
@@ -5505,7 +5505,7 @@ test_setup_in_a_real_terminal() {
     local script=$E/script out rc
     prepare_blank_server
     cat > "$script" <<'EOF'
-Server address [203.0.113.50]:  => \r
+Server address [203.0.113.50] (Esc = cancel):  => \r
 VPN port [ => 1194\r
 Enter: Install now => \r
 [5/6] Starting OpenVPN
@@ -8638,7 +8638,11 @@ test_backup_now_makes_an_encrypted_archive_and_its_manifest() {
     has 'it makes one' 'Backup made:' "$out"
     has 'it shows the CA fingerprint' "$(ca_fp)" "$out"
     has 'and says the copy is on this server' 'This copy is on this server. To recover from a lost server you need a copy elsewhere and your private key.' "$out"
-    has 'with how to restore it' 'sudo darban restore darban-pki.tar --ca-fingerprint' "$out"
+    out=${out//$'\r'/}
+    has 'the name of the file and the fingerprint stand together, each alone on its line' \
+        $'\nFile name:\n'"$(basename "$(readlink "$E/pki-backups/latest.tar.age")")"$'\nCA fingerprint:\n'"$(ca_fp)"$'\n' "$out"
+    has 'the command that opens it is a line of its own' $'\nage -d -i darban-backup.key '"$(basename "$(readlink "$E/pki-backups/latest.tar.age")")"$' > darban-pki.tar\n' "$out"
+    has 'and so is the one that restores it, whole' $'\nsudo darban restore darban-pki.tar --ca-fingerprint '"$(ca_fp)"$'\n' "$out"
     grep -q "^BACKUP_RECIPIENT=$AGE_KEY$" "$E/cfg/backup.conf"; rc_is 'the public key is kept' 0 "$?"
     grep -q -- "age -r $AGE_KEY -o " "$STUB_LOG"; rc_is 'the archive is encrypted for that key' 0 "$?"
     [[ $(backups) == 1 ]]; rc_is 'one backup is there' 0 "$?"
@@ -8707,6 +8711,8 @@ send_fakes() {
 mode=\$(cat "$E/send-mode")
 printf 'curl %s\n' "\$*" >> "$E/send.log"
 cat >> "$E/send-stdin"
+mail=\$(sed -n 's/^upload-file = "\(.*\)"\$/\1/p' "$E/send-stdin" | tail -n 1)
+if [[ -f \$mail ]]; then cp -- "\$mail" "$E/send-mail"; fi
 printf '\n---\n' >> "$E/send-stdin"
 if [[ \$mode != down ]] && tail -n 3 "$E/send-stdin" | grep -q getUpdates; then
     printf '%s' '{"ok":true,"result":[{"update_id":1,"message":{"message_id":2,"chat":{"id":4242,"first_name":"Ann","type":"private"}}},{"update_id":2,"channel_post":{"chat":{"id":-1007,"title":"Backups","type":"channel"}}},{"update_id":3,"message":{"chat":{"id":5001,"title":"\\u0639\\u0644\\u06cc","type":"group"}}},{"update_id":4,"message":{"chat":{"id":5002,"title":"Fun \\ud83d\\ude00 \\ud83d","type":"group"}}},{"update_id":5,"message":{"chat":{"id":5003,"title":"Say \\"hi\\" {x}","type":"group"}}},{"update_id":6,"message":{"chat":{"id":5004,"title":"A\\u000aB\\u202eC\\n","type":"group"}}}]}'
@@ -8744,7 +8750,17 @@ test_the_sender_sends_only_an_age_file_and_keeps_secrets_out_of_view() {
     lacks 'the token is no argument of curl' "$SEND_TOKEN" "$(cat "$E/send.log")"
     has 'it came on the standard input, in the configuration' "api.telegram.org/bot$SEND_TOKEN/sendDocument" "$(cat "$E/send-stdin")"
     lacks 'the answer says nothing of the token' "$SEND_TOKEN" "$out"
-    has 'the message holds its SHA-256' "SHA-256 $(sha256sum "$f" | cut -d' ' -f1)" "$(cat "$E/send-stdin")"
+    # The message: short lines, which reach curl as one line of its configuration, for Telegram's HTML.
+    out=$(grep '^form-string = "caption=' "$E/send-stdin")
+    has 'the message has a title' 'caption=🔐 <b>Darban backup</b>\n' "$out"
+    has 'it names the server' "Server: <b>$(hostname -s | tr -cd 'A-Za-z0-9._-')</b>\\n" "$out"
+    has 'it says when the backup was made, in UTC' "Made: $(date -u -d "@$(stat -c %Y "$f")" '+%Y-%m-%d %H:%M') UTC\\n" "$out"
+    has 'and its size' "Size: $(stat -c %s "$f") B\\n" "$out"
+    has 'its SHA-256 can be copied with a tap' "<code>$(sha256sum "$f" | cut -d' ' -f1)</code>" "$out"
+    has 'and it says who can open it' 'Encrypted: only your private key opens it."' "$out"
+    lacks 'no path is in it' "$E" "$out"
+    ok_if 'it is within the 1024 characters of Telegram' test "${#out}" -lt 1024
+    has 'Telegram is told that it is HTML' 'form-string = "parse_mode=HTML"' "$(cat "$E/send-stdin")"
     : > "$E/send.log"; : > "$E/send-stdin"
     out=$(send_run telegram "$plain"); rc_is 'a file that is not an age file is refused' 2 "$?"
     has 'and the refusal says so' 'does not begin as an age file' "$out"
@@ -8775,7 +8791,7 @@ test_the_sender_sends_only_an_age_file_and_keeps_secrets_out_of_view() {
     send_run telegram "$f" >/dev/null; rc_is 'a channel works' 0 "$?"
     has 'its name is text, not a file to send' 'form-string = "chat_id=@backupschannel"' "$(cat "$E/send-stdin")"
     lacks 'and not a form field of the other kind' 'form = "chat_id' "$(cat "$E/send-stdin")"
-    has 'the message says when the file was made, not when it was sent' 'made 2020-01-02 03:04 UTC' "$(cat "$E/send-stdin")"
+    has 'the message says when the file was made, not when it was sent' 'Made: 2020-01-02 03:04 UTC' "$(cat "$E/send-stdin")"
     an_age_file "$f"; truncate -s 51M "$f"
     out=$(send_run telegram "$f"); rc_is 'a file over the 50 MB of Telegram is refused' 2 "$?"
     has 'with its size and the way out' 'more than the 50 MB' "$out"
@@ -8792,6 +8808,8 @@ test_the_email_and_rclone_senders_send_what_they_should() {
     has 'it came on the standard input' "$SEND_PASS" "$(cat "$E/send-stdin")"
     has 'STARTTLS is required' 'ssl-reqd' "$(cat "$E/send-stdin")"
     lacks 'a certificate is never skipped' 'insecure' "$(cat "$E/send.log")$(cat "$E/send-stdin")"
+    has 'the email says what it holds' "SHA-256 $(sha256sum "$f" | cut -d' ' -f1)" "$(cat "$E/send-mail")"
+    if LC_ALL=C grep -q $'[^\t\r -~]' "$E/send-mail"; then result 0 'and is plain ASCII, as it says'; else result 1 'and is plain ASCII, as it says'; fi
     has 'the mail server is the one named' 'smtp://smtp.example.com:587' "$(cat "$E/send-stdin")"
     send_conf 'EMAIL_ON=yes' 'EMAIL_HOST=smtp.example.com' 'EMAIL_PORT=465' 'EMAIL_USER=u' "EMAIL_PASS=$SEND_PASS" 'EMAIL_FROM=a@example.com' 'EMAIL_TO=b@example.com'
     : > "$E/send-stdin"
@@ -9119,6 +9137,8 @@ time_here() {
 started_of() { users_of get --id "$user" | awk -F '\t' '$1 == "user" {print $9}'; }
 time_of() { users_of get --id "$user" | awk -F '\t' '$1 == "time" {print $3}'; }
 user_back() { users_of set-start --id "$user" --start "$(( $(date -u +%s) - $1 * 86400 ))" >/dev/null; }
+# The screen of $user in menu 2, found by the ID; then back to the users, all of them again, and out.
+user_screen() { menu "2\n$user\n1\n1\n\n\n0\n"; }
 connects() { event connect "$1" >/dev/null && echo yes || echo no; }
 sessions_open() {
     # sessions_open <profile>...: the management interface says these are connected, and confirms the end of any session.
@@ -9137,7 +9157,8 @@ test_the_first_connection_begins_the_days() {
     file=$E/varlib/users/$user.json
     rc_is 'a new user has no start' 0 "$(started_of)"
     rc_is 'their days wait' waiting "$(time_of)"
-    has 'the menu says so' 'active, waits for the first connection' "$(menu '2\n\n0\n')"
+    has 'the menu says so' 'active, waits for a connection' "$(menu '2\n\n0\n')"
+    has 'and what the days of a new user count from' '30 days from the first connection' "$(user_screen)"
     event connect "$id"; event connect "$second"
     mgr events >/dev/null
     began=$(started_of)
@@ -9226,7 +9247,8 @@ test_a_user_whose_time_is_up_is_refused() {
     if grep -q "session disconnected: $second" "$STUB_LOG"; then result 0 'and only a session that is open'; else result 1 'and only a session that is open'; fi
     ok_if 'their link is gone in the same check' test ! -e "$E/links/$key.meta"
     rc_is 'nothing is revoked' V "$(state_row "$id")"
-    has 'the menu says it' 'active, time ended ' "$(menu '2\n\n0\n')"
+    has 'the menu says it' 'stopped: time ended ' "$(menu '2\n\n0\n')"
+    has 'and so does the screen of the user, in the state' 'State     stopped: time ended ' "$(user_screen)"
 
     # A quiet server: nobody is connected, no link and no file. The same list is not written, and nothing is said again.
     sessions_open
@@ -9535,7 +9557,9 @@ test_a_user_whose_volume_is_used_up_is_refused() {
     grep -q "session disconnected: $id" "$STUB_LOG" && grep -q "session disconnected: $second" "$STUB_LOG"; rc_is 'the open sessions of both are ended' 0 "$?"
     ok_if 'their link is gone' test ! -e "$E/links/$key.meta"
     rc_is 'nothing is revoked' V "$(state_row "$id")"
-    has 'the menu says it' ', volume used up' "$(menu '2\n\n0\n')"
+    has 'the menu says it' 'stopped: volume used up' "$(menu '2\n\n0\n')"
+    has 'and so does the screen of the user, in the state' 'State     stopped: volume used up' "$(user_screen)"
+    rc_is 'the state in the output for programs is as before' active "$(users_of get --id "$user" | awk -F '\t' '$1 == "user" {print $3}')"
     has 'and status names whoever is still connected' 'Connected although their volume is used up' "$(mgr status)"
     mgr sweep >/dev/null 2>&1
     [[ $(grep -c "user's volume used up: $user, all 1.0 KB of it" "$STUB_LOG") == 1 ]]; rc_is 'the audit log says it once' 0 "$?"
@@ -9710,6 +9734,7 @@ test_a_renewal_of_a_user() {
     rc_is 'the days are over' no "$(connects "$id")"
     out=$(mgr user renew "$user" --volume 2000 --days 10 --start first --remaining add); rc_is 'the user is renewed' 0 "$?"
     has 'nothing is left of them' 'Nothing was left to add.' "$out"
+    has 'the days of a renewed user wait for the next connection, not the first' '10 days from the next connection' "$(user_screen)"
     rc_is 'and connects at once' yes "$(connects "$id")"
 
     # A suspended user stays suspended; and a certificate that ends before the days is named.
@@ -10992,6 +11017,7 @@ test_a_restore_never_brings_back_a_revoked_client() {
     out=$(printf 'wrong\n' | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1)
     has 'with neither, it cannot know' 'Revocations and certificates issued after' "$out"
     has 'and says why' 'its index cannot be read' "$out"
+    has 'the name to type is alone on its line' $'\n  '"$host"$'\n' "$out"
     ok_if 'a wrong name restores nothing' test ! -e "$E/varlib/restore-unverified"
     out=$(printf '%s\n' "$host" | bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$fp" 2>&1); rc_is 'the server name restores it' 0 "$?"
     ok_if 'and leaves the warning' test -s "$E/varlib/restore-unverified"

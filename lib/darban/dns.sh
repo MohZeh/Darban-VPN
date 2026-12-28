@@ -333,7 +333,7 @@ scr_set_dns_upstream() {
     show_presets 'Cloudflare' '1.1.1.1 1.0.0.1' "Google, tells each site's DNS part of this server's address" '8.8.8.8 8.8.4.4' \
         'Quad9, blocks known malicious sites' '9.9.9.9 149.112.112.112' 'AdGuard, blocks ads and trackers' '94.140.14.14 94.140.15.15'
     say
-    prompt_valid "Choose 1-${#PRESETS[@]}, or type one or two IPv4 addresses (Enter = cancel): " valid_dns_choice 'Enter a number from the list, or one or two IPv4 addresses, such as 1.1.1.1 9.9.9.9.' || return 0
+    prompt_valid "Choose 1-${#PRESETS[@]}, or type one or two IPv4 addresses (Esc = cancel): " valid_dns_choice 'Enter a number from the list, or one or two IPv4 addresses, such as 1.1.1.1 9.9.9.9.' || return 0
     if [[ $DNS_LIST == "$(dns_upstream)" ]]; then info 'Same as now; nothing changed.'; return 0; fi
     act_set_dns_upstream "$DNS_LIST"
 }

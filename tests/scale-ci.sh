@@ -178,7 +178,7 @@ ledger_after() {
 menu_open() {
     # The menu in a real terminal: from starting darban until it asks "Choose [0-9]", then 0 to leave.
     local took
-    took=$(SCREEN_LOG=$WORK/menu.screen python3 tests/time-to-text.py "$LIMIT" 'Choose [0-9]' '0\r' -- darban) || return 1
+    took=$(SCREEN_LOG=$WORK/menu.screen python3 tests/time-to-text.py "$LIMIT" 'Choose [0-9' '0\r' -- darban) || return 1
     printf '%s\n' "$took" >"$WORK/menu.seconds"
 }
 
@@ -770,7 +770,7 @@ if want menu; then
     record menu "open the menu, until it asks \"Choose [0-9]\"" "$(median "${runs[@]}")" "${#runs[@]}"
     # One more opening, traced with timestamps, to show where its time goes. The trace goes to a file of its own:
     # the prompt is on standard error (read -p), which must stay on the terminal. At most 60 s: a trace only shows.
-    python3 tests/time-to-text.py 60 'Choose [0-9]' '0\r' -- bash -c 'exec 9>"$0"; BASH_XTRACEFD=9; PS4="+ \${EPOCHREALTIME} \${FUNCNAME[0]:-main} "; set -x; . /usr/local/sbin/darban' "$WORK/menu.trace" >/dev/null || true
+    python3 tests/time-to-text.py 60 'Choose [0-9' '0\r' -- bash -c 'exec 9>"$0"; BASH_XTRACEFD=9; PS4="+ \${EPOCHREALTIME} \${FUNCNAME[0]:-main} "; set -x; . /usr/local/sbin/darban' "$WORK/menu.trace" >/dev/null || true
     profile menu 'opening the menu, traced' "$WORK/menu.trace"
     # From a script, as tests/vm-reboot.sh creates one: the menu opens, takes the name, and closes.
     measure create 'create one client, from opening the menu to leaving it' 1 "printf '1\\nscale-new\\n0\\n' | darban"
@@ -782,8 +782,8 @@ if want menu; then
     [[ $valid == "$CLIENTS 1" ]] || { echo "FAIL: index.txt has valid clients of the setup and rows of scale-new: $valid, not $CLIENTS 1."; exit 1; }
     # The same, with the base: the time to the menu's question, then leaving it; and a client of its own name each run.
     compare menu 'open the menu until it asks "Choose [0-9]", then leave it' '' \
-        "python3 tests/time-to-text.py $LIMIT 'Choose [0-9]' '0\r' -- darban" \
-        "python3 tests/time-to-text.py $LIMIT 'Choose [0-9]' '0\r' -- bash $BASE_DIR/darban"
+        "python3 tests/time-to-text.py $LIMIT 'Choose [0-9' '0\r' -- darban" \
+        "python3 tests/time-to-text.py $LIMIT 'Choose [0-9' '0\r' -- bash $BASE_DIR/darban"
     # Each run starts with the same files kept on the server: every menu draw reads each kept profile against the
     # index, so a run that finds one more than the run before it, as each new run does after the base's, is slower for
     # that alone. The profiles of the runs before are put aside, and counted from there. The menu also reads every user

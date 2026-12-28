@@ -144,7 +144,7 @@ scr_set_name_lists() {
     bullet 'Iranian sites hosted abroad: about one Iranian site in five; the server asks for every name of Iran once a week, which takes a few minutes'
     bullet 'the lists come from github.com/Chocolate4U/Iran-v2ray-rules and are updated every day; about 92,000 names of ads, 17,000 of malware'
     say
-    prompt_valid 'Numbers to turn on or off, such as 1 3 (Enter = cancel): ' valid_name_list_tokens 'Enter numbers from 1 to 3, separated by spaces.' || return 0
+    prompt_valid 'Numbers to turn on or off, such as 1 3 (Esc = cancel): ' valid_name_list_tokens 'Enter numbers from 1 to 3, separated by spaces.' || return 0
     new=" $NAME_LISTS "
     for token in $REPLY; do
         list=${lists[token - 1]}
@@ -209,7 +209,7 @@ set_own_names() {
     for i in "${!words[@]}"; do say "  $C_KEY$((i + 1))$C_RESET  ${words[i]}"; done
     say
     OWN_COUNT=${#words[@]}
-    prompt_valid "A name to add$( (( OWN_COUNT )) && printf ', or the number of one to remove') (Enter = cancel): " valid_own_name_choice \
+    prompt_valid "A name to add$( (( OWN_COUNT )) && printf ', or the number of one to remove') (Esc = cancel): " valid_own_name_choice \
         'Enter a name such as example.com, or a number from the list.' || return 0
     if [[ $REPLY =~ ^[0-9]{1,3}$ ]]; then
         act_own_name "$kind" remove "${words[10#$REPLY - 1]}"

@@ -43,14 +43,14 @@ human_bytes() {
 wait_for_connection() {
     # The only proof of the whole path, including the provider's firewall, which nothing here can see.
     # Returns 1 when it cannot help, so the caller pauses instead.
-    local name=$1 attempt rows row address key ports label
+    local name=$1 attempt rows row address ports label rc
     (( UI_TTY )) && mgmt_available || return 1
     label=$(client_label "$name")
     # Each listener with its own protocol: "UDP 1194 is", or "UDP 1194 and TCP 443 are".
     ports=$(server_listeners 2>/dev/null | awk '{printf "%s%s %s", (NR > 1 ? " and " : ""), toupper($1), $2} END {print (NR > 1 ? " are" : (NR ? " is" : ""))}') || ports=''
     [[ -n $ports ]] || ports='the OpenVPN port is'
     say
-    info "Waiting for $label to connect. Press Enter to stop waiting."
+    info "Waiting for $label to connect. Press Enter or Esc to stop waiting."
     for (( attempt = 0; attempt < 200; attempt++ )); do
         rows=$(connected_rows 2>/dev/null) || rows=''
         row=$(awk -F '\t' -v n="$name" '$1==n {print; exit}' <<<"$rows")
@@ -62,7 +62,9 @@ wait_for_connection() {
             pause
             return 0
         fi
-        if IFS= read -r -t 3 key; then
+        rc=0
+        ask_line '' '' 3 || rc=$?
+        if (( rc <= 128 )); then
             info 'Stopped waiting. Later, check: menu 3, Connected now.'
             return 0
         fi
