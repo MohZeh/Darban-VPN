@@ -13053,8 +13053,14 @@ test_g15_the_commands_of_a_job_are_checked_before_anything_is_made() {
 
 # ---------- G16: plan, apply, and confirm or roll back ----------
 g16_plan() {
-    # g16_plan <key=value>...: makes a plan and prints its ID.
-    mgr settings plan "$@" | sed -n 's/.*Plan \([0-9a-f]\{32\}\), good for.*/\1/p'
+    # g16_plan <key=value>...: makes a plan and prints its ID. Without one, the log gets the exit status and what was said.
+    local out rc=0 id
+    out=$(mgr settings plan "$@") || rc=$?
+    id=$(sed -n 's/.*Plan \([0-9a-f]\{32\}\), good for.*/\1/p' <<<"$out")
+    if [[ -n $id ]]; then printf '%s\n' "$id"; return 0; fi
+    printf '  NOTE settings plan %s gave no ID (rc %s):\n' "$*" "$rc" >&2
+    printf '%s\n' "$out" | scrub | sed 's/^/    | /' >&2
+    keep_output "settings plan $* (rc $rc)" "$out"
 }
 g16_outcomes_of() { awk -F '\t' -v p="$1" '$1 == p {print $2}' "$E/varlib/settings/outcomes" 2>/dev/null; }
 g16_late() {
