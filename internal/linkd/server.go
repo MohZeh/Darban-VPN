@@ -5,6 +5,7 @@ package linkd
 import (
 	"bufio"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +36,9 @@ const (
 	sharedPause = 20 * time.Millisecond
 )
 
-var pathRE = regexp.MustCompile(`^/l/([0-9a-f]{64})(/file)?$`)
+// OpenVPN Connect adds a query to the address of a profile it imports (tls-cryptv2, deviceID, action), so /file takes one.
+// It changes nothing, and is never logged: deviceID names a device.
+var pathRE = regexp.MustCompile(`^/l/([0-9a-f]{64})(/file(?:\?.*)?)?$`)
 
 type options struct {
 	dir, cert, key, host string
@@ -46,6 +49,7 @@ type options struct {
 	interval             time.Duration
 	certCheck            time.Duration
 	deadline             time.Duration
+	roots                *x509.CertPool // what a certificate must lead to; nil: the roots of this system. For the tests.
 }
 
 type refusal struct {
@@ -350,5 +354,20 @@ func (s *server) answer(req *request, address string) []byte {
 	if r == nil {
 		return gone()
 	}
-	return s.send(req, 200, linkPage(lang, req.header("User-Agent"), r.offered(), token), htmlType)
+	browser := req.header("User-Agent")
+	return s.send(req, 200, linkPage(lang, browser, r.offered(), token, s.importFrom(browser, req.header("Host"))), htmlType)
+}
+
+// importFrom is the host, with its port, that OpenVPN Connect can import the profile from, as the page was opened with
+// it; "" when it cannot, or when that is in doubt. Only Android is known to import from an address, and the app
+// refuses a certificate it does not trust, with no way past it.
+func (s *server) importFrom(browser, header string) string {
+	if device(browser) != "android" {
+		return ""
+	}
+	host, ok := hostName(header)
+	if !ok || !s.certs.trustedFor(host, s.opts.roots) {
+		return ""
+	}
+	return header
 }

@@ -21,7 +21,7 @@ The goal for Darban was a tool that one person can use safely on a small VPS, wi
 
 **The design now.** Neither the page nor a download uses the link up. It ends when the server sees the first connection with that profile after the link was made, or when its time is up. The first connection is the only sign that the profile arrived where it should, so a preview, a second try or a wrong browser costs nothing. The page has a plain download and no form, and a `POST` is refused.
 
-The page also has no button that opens the app: in tests on Android, OpenVPN Connect opened from such a button but did not import the profile. Opening the downloaded file works.
+**The button that opens the app.** An early version had one and lost it: OpenVPN Connect opened, but did not import the profile. The app adds a query of its own to the address, and the link service most likely answered that address as an unknown link. The service now ignores a query on the file, and the button is back, on Android and with a trusted certificate only. The download stays beside it, for when the button does nothing.
 
 **The supporting choices.**
 - The link service finds a link by a hash of its token and never keeps the token. The tool keeps the whole address, readable by root only, so it can show it again. Tokens are kept out of logs.

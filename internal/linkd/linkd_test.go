@@ -147,14 +147,19 @@ func clientTLS(conn net.Conn) *tls.Conn {
 
 // ask sends a whole request on a connection and returns the status code and the body; 0 when there was no answer.
 func ask(conn net.Conn, method, target string, headers ...string) (int, string) {
-	tc := clientTLS(conn)
-	defer tc.Close()
-	tc.SetDeadline(time.Now().Add(10 * time.Second))
 	req := method + " " + target + " HTTP/1.0\r\nHost: 127.0.0.1\r\n"
 	for _, h := range headers {
 		req += h + "\r\n"
 	}
-	if _, err := tc.Write([]byte(req + "\r\n")); err != nil {
+	return askWhole(conn, req+"\r\n")
+}
+
+// askWhole sends a request as it is written.
+func askWhole(conn net.Conn, req string) (int, string) {
+	tc := clientTLS(conn)
+	defer tc.Close()
+	tc.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := tc.Write([]byte(req)); err != nil {
 		return 0, ""
 	}
 	answer, _ := io.ReadAll(tc)
@@ -201,6 +206,225 @@ func TestLinkPageAndProfile(t *testing.T) {
 	}
 	if strings.Contains(s.journal.String(), token) {
 		t.Error("a token reached the journal")
+	}
+}
+
+// OpenVPN Connect asks for a profile with a query of its own.
+func TestTheQueryOfTheAppIsIgnored(t *testing.T) {
+	s := startService(t, nil)
+	token := addLink(t, s.opts.dir, "alice", "")
+	const query = "?tls-cryptv2=1&deviceID=0badc0de-device&action=import"
+	for _, q := range []string{query, "?", "?a?b/../c", "?%0a%zz"} {
+		if code, body := get(t, "127.0.0.1", s.addr, "/l/"+token+"/file"+q); code != 200 || body != "profile of alice\n" {
+			t.Errorf("%s: %d %q", q, code, body)
+		}
+	}
+	// Each one is a download, as without the query.
+	record, _ := os.ReadFile(filepath.Join(s.opts.dir, tokenHash(token)+".meta"))
+	if !strings.Contains(string(record), "\ndownloads=4\n") {
+		t.Errorf("record: %s", record)
+	}
+	for _, c := range []struct {
+		method, target string
+		code           int
+	}{
+		{"GET", "/l/" + token + query, 410},
+		{"GET", "/l/" + token + "/file/" + query, 410},
+		{"GET", "/l/" + token + "/file&x", 410},
+		{"GET", "/l/" + strings.Repeat("a", 64) + "/file" + query, 410},
+		{"POST", "/l/" + token + "/file" + query, 410},
+		{"HEAD", "/l/" + token + "/file" + query, 501},
+		{"GET", "/l/" + token + "/file?" + strings.Repeat("a", maxRequest), 414},
+	} {
+		if code, _ := ask(dialFrom(t, "127.0.0.1", s.addr), c.method, c.target); code != c.code {
+			t.Errorf("%s %.100s: %d, not %d", c.method, c.target, code, c.code)
+		}
+	}
+	journal := s.journal.String()
+	if got := strings.Count(journal, "profile downloaded: alice from 127.0.0.1\n"); got != 4 {
+		t.Errorf("%d downloads in the journal, not 4: %s", got, journal)
+	}
+	for _, secret := range []string{"deviceID", "0badc0de", "tls-cryptv2", token} {
+		if strings.Contains(journal, secret) {
+			t.Errorf("%s reached the journal: %s", secret, journal)
+		}
+	}
+}
+
+// writeSigned writes a certificate for names, signed by a CA of its own through an intermediate, and returns that CA.
+func writeSigned(t *testing.T, cert, key string, ends time.Time, names ...string) *x509.CertPool {
+	t.Helper()
+	var parent *x509.Certificate
+	var parentKey *ecdsa.PrivateKey
+	var chain []byte
+	roots := x509.NewCertPool()
+	for i, name := range []string{"Test Root", "Test Intermediate", "leaf"} {
+		priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(int64(i + 1)),
+			Subject:      pkix.Name{CommonName: name},
+			NotBefore:    time.Now().Add(-48 * time.Hour),
+			NotAfter:     time.Now().Add(48 * time.Hour),
+		}
+		if name == "leaf" {
+			tmpl.NotAfter = ends
+			tmpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+			for _, n := range names {
+				if ip := net.ParseIP(n); ip != nil {
+					tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+				} else {
+					tmpl.DNSNames = append(tmpl.DNSNames, n)
+				}
+			}
+		} else {
+			tmpl.IsCA, tmpl.BasicConstraintsValid, tmpl.KeyUsage = true, true, x509.KeyUsageCertSign
+		}
+		signer, signerKey := parent, parentKey
+		if signer == nil {
+			signer, signerKey = tmpl, priv
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, signer, &priv.PublicKey, signerKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parent, err = x509.ParseCertificate(der); err != nil {
+			t.Fatal(err)
+		}
+		parentKey = priv
+		if i == 0 {
+			roots.AddCert(parent)
+			continue
+		}
+		chain = append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), chain...)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cert, chain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return roots
+}
+
+const (
+	androidBrowser = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36"
+	iosBrowser     = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"
+	desktopBrowser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+)
+
+// openPage opens the page of a link as a device does, with the Host lines given, and checks that the download is on it.
+func openPage(t *testing.T, s *testService, token, browser, lang, hosts string) string {
+	t.Helper()
+	code, body := askWhole(dialFrom(t, "127.0.0.1", s.addr),
+		"GET /l/"+token+" HTTP/1.1\r\n"+hosts+"User-Agent: "+browser+"\r\nAccept-Language: "+lang+"\r\n\r\n")
+	if code != 200 || !strings.Contains(body, `href="/l/`+token+`/file">`) {
+		t.Fatalf("the page, or its download: %d %q", code, body)
+	}
+	return body
+}
+
+func TestTheButtonThatOpensTheApp(t *testing.T) {
+	var roots *x509.CertPool
+	s := startService(t, func(o *options) {
+		roots = writeSigned(t, o.cert, o.key, time.Now().Add(24*time.Hour), "vpn.example.com", "203.0.113.5")
+		o.roots = roots
+	})
+	token := addLink(t, s.opts.dir, "alice", "")
+	const good = "Host: vpn.example.com:9347\r\n"
+
+	for host, want := range map[string]string{
+		"vpn.example.com:9347": "vpn.example.com:9347",
+		"vpn.example.com":      "vpn.example.com",
+		"203.0.113.5:8443":     "203.0.113.5:8443",
+	} {
+		body := openPage(t, s, token, androidBrowser, "en", "Host: "+host+"\r\n")
+		if !strings.Contains(body, `<a class="button" href="openvpn://import-profile/https://`+want+`/l/`+token+`/file">Open in OpenVPN Connect</a>`) {
+			t.Errorf("%s: no button: %s", host, body)
+		}
+		if !strings.Contains(body, ">Download profile</a>") || strings.Contains(body, "<script") {
+			t.Errorf("%s: %s", host, body)
+		}
+	}
+	if body := openPage(t, s, token, androidBrowser, "fa", good); !strings.Contains(body, ">باز کردن در OpenVPN Connect</a>") ||
+		!strings.Contains(body, ">دانلود پروفایل</a>") || !strings.Contains(body, `dir="rtl"`) {
+		t.Errorf("in Persian: %s", body)
+	}
+
+	for _, c := range []struct{ what, browser, hosts string }{
+		{"an iPhone", iosBrowser, good},
+		{"a computer", desktopBrowser, good},
+		{"no device named", "", good},
+		{"another host", androidBrowser, "Host: other.example.com:9347\r\n"},
+		{"another address", androidBrowser, "Host: 203.0.113.6:9347\r\n"},
+		{"no Host", androidBrowser, ""},
+		{"an empty Host", androidBrowser, "Host:\r\n"},
+		{"port 0", androidBrowser, "Host: vpn.example.com:0\r\n"},
+		{"a port too high", androidBrowser, "Host: vpn.example.com:65536\r\n"},
+		{"a port that is no number", androidBrowser, "Host: vpn.example.com:9347x\r\n"},
+		{"a port left out", androidBrowser, "Host: vpn.example.com:\r\n"},
+		{"a path", androidBrowser, "Host: vpn.example.com/x\r\n"},
+		{"a user", androidBrowser, "Host: vpn.example.com@evil.example\r\n"},
+		{"a tag", androidBrowser, "Host: vpn.example.com\"><script>alert(1)</script>\r\n"},
+		{"a dot at the end", androidBrowser, "Host: vpn.example.com.\r\n"},
+		{"two names", androidBrowser, "Host: vpn.example.com, vpn.example.com\r\n"},
+	} {
+		body := openPage(t, s, token, c.browser, "en", c.hosts)
+		if strings.Contains(body, "openvpn://") || strings.Contains(body, "Open in OpenVPN Connect") || strings.Contains(body, "<script") {
+			t.Errorf("%s: %s", c.what, body)
+		}
+	}
+
+	// The certificate in use now decides: a self-signed one takes the button away, though its own root is trusted here.
+	writePair(t, s.opts.cert, s.opts.key)
+	pemBytes, err := os.ReadFile(s.opts.cert)
+	if err != nil || !roots.AppendCertsFromPEM(pemBytes) {
+		t.Fatalf("the self-signed certificate: %v", err)
+	}
+	if err := s.certs.reload(); err != nil {
+		t.Fatal(err)
+	}
+	if body := openPage(t, s, token, androidBrowser, "en", "Host: 127.0.0.1:9347\r\n"); strings.Contains(body, "openvpn://") {
+		t.Errorf("a self-signed certificate: %s", body)
+	}
+}
+
+func TestACertificateIsTrustedForItsHost(t *testing.T) {
+	cert, key := filepath.Join(t.TempDir(), "cert.pem"), filepath.Join(t.TempDir(), "key.pem")
+	source := func() *certSource {
+		c, err := newCertSource(cert, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	roots := writeSigned(t, cert, key, time.Now().Add(time.Hour), "vpn.example.com")
+	if !source().trustedFor("vpn.example.com", roots) {
+		t.Error("a good certificate is refused")
+	}
+	if source().trustedFor("other.example.com", roots) {
+		t.Error("it is taken for another host")
+	}
+	// The roots of this system do not know that CA, as they do not know the one of a staging server.
+	if source().trustedFor("vpn.example.com", nil) {
+		t.Error("an unknown CA is trusted")
+	}
+	// The app gets the chain that is served, so a chain without its intermediate is refused.
+	data, _ := os.ReadFile(cert)
+	block, _ := pem.Decode(data)
+	os.WriteFile(cert, pem.EncodeToMemory(block), 0o600)
+	if source().trustedFor("vpn.example.com", roots) {
+		t.Error("a chain that is not whole is trusted")
+	}
+	roots = writeSigned(t, cert, key, time.Now().Add(-time.Hour), "vpn.example.com")
+	if source().trustedFor("vpn.example.com", roots) {
+		t.Error("a certificate whose time is up is trusted")
 	}
 }
 
