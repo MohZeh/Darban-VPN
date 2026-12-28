@@ -322,8 +322,10 @@ systemctl restart darban-events-setup.service darban-events.path
 runs_as nobody nogroup
 a1_id=$(cn_of a1)
 own_backup() {
-    # own_backup <file>: Backup now, opened with the owner's key.
-    printf '8\n4\n%s\n0\n0\n' "$recipient" | darban >"$1.log"
+    # own_backup <file>: Backup now, opened with the owner's key. A server that has the key asks only whether to use it.
+    local answer=$recipient
+    if grep -qx "BACKUP_RECIPIENT=$recipient" /etc/darban/backup.conf 2>/dev/null; then answer=1; fi
+    printf '8\n4\n%s\n0\n0\n' "$answer" | darban >"$1.log"
     grep 'Backup made:' "$1.log" >/dev/null
     rm -f "$1"
     age -d -i "$LOG/owner.key" -o "$1" "$(readlink -f "$BACKUPS/latest.tar.age")"
