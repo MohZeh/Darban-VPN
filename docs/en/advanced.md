@@ -413,7 +413,9 @@ Whether programs may connect at all is not in the backup. It stays as it is on t
 
 **What the end of a restore checks:** that OpenVPN is really running, each of its ports is open, and the blocklist and **Diagnostics** are healthy. It does not connect a client.
 
-**If a restore stops half way,** for example at a power cut, OpenVPN stays off, even after a reboot, until it is done. The next run of this tool, or of the installer, finishes it. OpenVPN is started with the restored files only once they are all in place and checked, and it is enabled at boot again only once the restore is done, so a power cut even then leaves it off after a reboot.
+<a id="a-restore-that-stopped"></a>
+
+**If a restore stops half way,** for example at a power cut, OpenVPN stays off, even after a reboot, until it is done. The next run of this tool, or of the installer, finishes it. `sudo darban persons` and `sudo darban programs` do not: they show their lists, and refuse a change until the restore is finished or undone, because the restore would replace it. A console and other programs get the same refusal, and people can still sign in. OpenVPN is started with the restored files only once they are all in place and checked, and it is enabled at boot again only once the restore is done, so a power cut even then leaves it off after a reboot.
 
 Until the restore is done, `--rollback` undoes it: the CA, the server files, the settings, the client records it added and OpenVPN are as they were. It says so only once each of them is back. What it could not put back is named, and the next `--rollback` goes on from there; nothing finishes that restore forward any more, the installer included, which then stops and says so. Once the restore is done, it is not undone; only its cleanup can be left, and `--resume` finishes it. A `--resume` or `--rollback` that waited for another one decides only once it holds the lock, and only on the restore it was asked for: it never acts on a restore that was finished, or undone, meanwhile, nor on another restore begun since. To finish it or undo it yourself:
 

@@ -167,6 +167,16 @@ func (s *Sessions) change(fn func(f *sessionFile, now time.Time) error) error {
 	return ledger.Write(s.Path, append(out, '\n'))
 }
 
+// placed is the error of a change of the sessions that need not outlive a power cut: a session that begins, or the last use
+// of one. A write the disk did not confirm is in place for every reader, so it is no error. The worst a power cut does is
+// to end a session that had begun, or to bring back one that use refuses again.
+func placed(err error) error {
+	if errors.Is(err, ledger.ErrUnsynced) {
+		return nil
+	}
+	return err
+}
+
 func alive(x session, now time.Time) bool {
 	t := now.Unix()
 	return t < x.Seen+int64(IdleLife/time.Second) && t < x.Created+int64(TotalLife/time.Second)
@@ -239,7 +249,7 @@ func (s *Sessions) open(person, program string, ch Channel, addr netip.Addr, see
 		out = Granted{Session: id, Token: token, Person: person, Expires: t + int64(TotalLife/time.Second)}
 		return nil
 	})
-	return out, err
+	return out, placed(err)
 }
 
 // use finds the session of token on ch, opened through the console program, and makes now its last use. Its person must
@@ -275,7 +285,7 @@ func (s *Sessions) use(token, program string, ch Channel, addr netip.Addr, creds
 		cur = Current{Session: x.ID, Person: x.Person, Request: byPerson(x.Person, program)}
 		return nil
 	})
-	if err == nil && cur.Person == "" {
+	if err = placed(err); err == nil && cur.Person == "" {
 		err = ErrSession
 	}
 	return cur, err
@@ -323,7 +333,7 @@ func (s *Service) List(in Use) (out []SessionView, err error) {
 		sort.Slice(out, func(i, j int) bool { return out[i].Seen > out[j].Seen })
 		return nil
 	})
-	return out, err
+	return out, placed(err)
 }
 
 // End is the verb account.sessions_end for one session of the caller's own, named by its ID. Another person's
@@ -368,7 +378,12 @@ func (s *Service) EndOthers(in Use) (ended int, err error) {
 // keepOnly ends every session of the caller's but the one asking, which now keeps seen, the stamp of the credentials
 // the caller has just changed: their own change ends their other sessions, never the one that made it. The change is saved
 // already, so a failure is identity.ErrSessions: the sessions then keep the old stamp, and each is refused at its next use.
-func (s *Service) keepOnly(cur Current, seen string) error {
+// saved is what the save of that change ended with: when nothing was changed no session ends (identity.Then).
+func (s *Service) keepOnly(cur Current, seen string, saved error) error {
+	return identity.Then(saved, func() error { return s.keep(cur, seen) })
+}
+
+func (s *Service) keep(cur Current, seen string) error {
 	err := s.sessions().change(func(f *sessionFile, _ time.Time) error {
 		kept := f.Sessions[:0]
 		for _, x := range f.Sessions {
@@ -382,8 +397,8 @@ func (s *Service) keepOnly(cur Current, seen string) error {
 		f.Sessions = kept
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, ledger.ErrUnsynced) {
 		return fmt.Errorf("%w: %w", identity.ErrSessions, err)
 	}
-	return nil
+	return identity.Unconfirmed(err)
 }

@@ -356,8 +356,8 @@ var (
 	rootOnly  = map[string]bool{"persons.add_owner": true, "persons.reset_password": true, "persons.reset_2fa": true}
 	// recheck are identity.NeedsRecheck's verbs; a test of api/v1 holds the examples to it.
 	recheck = map[string]bool{"account.password": true, "account.totp_enroll": true, "account.totp_disable": true,
-		"persons.add": true, "persons.enable": true, "persons.remove": true, "backup.set_key": true, "programs.add": true, "programs.set_access": true,
-		"programs.new_key": true, "programs.remove": true}
+		"persons.add": true, "persons.set_role": true, "persons.enable": true, "persons.remove": true, "backup.set_key": true,
+		"restore.run": true, "programs.add": true, "programs.set_access": true, "programs.new_key": true, "programs.remove": true}
 )
 
 func raw(v any) json.RawMessage {

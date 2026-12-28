@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 	"github.com/MohZeh/Darban-VPN/v2/internal/programs"
 )
 
@@ -245,6 +246,11 @@ func (s *Service) verify(ch Channel, addr netip.Addr, person, program, password,
 			now.TOTP.LastStep = step
 			return true, nil
 		})
+		// The code is taken for every reader from now on, though the disk did not confirm it, so the sign-in goes on. Were a
+		// power cut to undo it, the same code would be good again only while it is a current one, and only with the password.
+		if errors.Is(err, ledger.ErrUnsynced) {
+			err = nil
+		}
 		if errors.Is(err, identity.ErrForbidden) {
 			return ErrSignIn
 		}
@@ -298,7 +304,8 @@ type Setup struct {
 // may turn TOTP on next, from that session. A wrong or used code counts against the address. The new password is
 // hashed only once the request is admitted (the address is not banned) and the code is found (B4-10): a stranger
 // cannot make the core hash. An error with a Person means that their password is set and the code used, and only the
-// session did not open; any other error changed nothing of them.
+// session did not open; one that wraps ledger.ErrUnsynced says that the disk did not confirm the password, and comes with the
+// session when it opened. Any other error changed nothing of them.
 func (s *Service) Setup(in Setup) (out Granted, err error) {
 	defer func() { s.note("auth.setup", in.Channel, in.Address, out.Person, out.Session, err) }()
 	addr, err := where(in.Channel, in.Address)
@@ -306,6 +313,7 @@ func (s *Service) Setup(in Setup) (out Granted, err error) {
 		return out, err
 	}
 	var person, seen string
+	var unsynced error
 	set := false
 	err = s.attempts(in.Channel).guard(addr, "", func() error {
 		id, err := s.Identity.BySetup(in.Code)
@@ -330,19 +338,22 @@ func (s *Service) Setup(in Setup) (out Granted, err error) {
 		if errors.Is(err, identity.ErrForbidden) {
 			return ErrSetup
 		}
+		if errors.Is(err, ledger.ErrUnsynced) {
+			unsynced, err = err, nil
+		}
 		person, set = id, err == nil
 		return err
 	})
 	if err != nil && set {
-		return Granted{Person: person}, err
+		return Granted{Person: person}, errors.Join(unsynced, err)
 	}
 	if err != nil {
 		return out, err
 	}
 	if out, err = s.sessions().open(person, in.Program, in.Channel, addr, seen, s.credentials, s.console); err != nil {
-		return Granted{Person: person}, err
+		return Granted{Person: person}, errors.Join(unsynced, err)
 	}
-	return out, nil
+	return out, unsynced
 }
 
 // Use is a request made with a session: its token, where it came from, and the console it came through, as in Login.
@@ -410,8 +421,8 @@ type Recheck struct {
 }
 
 // Recheck checks the password again, with the current code when the person's TOTP is on, for a verb that needs it
-// (identity.NeedsRecheck): changing the password, turning TOTP on or off or enrolling it again, adding or removing a
-// person, changing the backup key (G18). A wrong try counts as a wrong sign-in. The request it returns is the one
+// (identity.NeedsRecheck): changing the password, turning TOTP on or off or enrolling it again, adding, enabling or
+// removing a person or changing their role, a program and its access or key, the backup key, and a restore (G18). A wrong try counts as a wrong sign-in. The request it returns is the one
 // to check that verb with, and passes its recheck. It is called once for a request: a code is taken once, so a second
 // check of the same code would refuse it. The verbs of the person's own account take what it returns (PasswordRechecked,
 // TOTPEnrollRechecked, TOTPDisableRechecked).

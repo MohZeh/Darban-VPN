@@ -22,13 +22,14 @@ programs_lines() {
 }
 programs_said() {
     # programs_said <output of darban-core> <its status>: why it refused or failed, in a sentence; the act_ status for it.
-    # ACT_NOT_FOUND: no such program, or no such SSH key; ACT_INVALID: a refusal of the rules; 1: the store could not be read
-    # or written.
+    # ACT_NOT_FOUND: no such program, or no such SSH key; ACT_INVALID: a refusal of the rules; ACT_UNAVAILABLE: a restore is
+    # unfinished, with a record why; 1: the store could not be read or written.
     local said
     said=$(printf '%s\n' "$1" | grep -m1 -E '^(REFUSED|ERROR): ') || said=${1%%$'\n'*}
     case $said in
         'REFUSED: not_found'*) warn 'No such program, or no such SSH key: it may have been removed. sudo darban programs list shows them.'; return "$ACT_NOT_FOUND" ;;
         'REFUSED: invalid: '*) warn "Not changed: $(safe_text "${said#REFUSED: invalid: }")."; return "$ACT_INVALID" ;;
+        'REFUSED: unavailable: '*) restore_change_refused; record why restore_unfinished; return "$ACT_UNAVAILABLE" ;;
         'REFUSED: '*) warn "Not changed: $(safe_text "${said#REFUSED: }")."; return "$ACT_INVALID" ;;
         'ERROR: damaged: '*) fail "The programs cannot be read, and are left as they were: $(safe_text "${said#ERROR: damaged: }")"; return 1 ;;
         *) fail "The programs could not be read or changed: $(safe_text "${said#ERROR: }")"; return 1 ;;

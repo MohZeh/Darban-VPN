@@ -2,10 +2,13 @@ package identity
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 func TestCommandLine(t *testing.T) {
@@ -51,6 +54,14 @@ func TestCommandLine(t *testing.T) {
 			t.Errorf("%v: %d, want 2", args, rc)
 		}
 	}
+	// A change the disk did not confirm is made: the code is given, and one line says so, never that nothing was changed.
+	restore := ledger.SyncForTests(func(string) error { return errors.New("input/output error") })
+	defer restore()
+	rc, out, errOut := call("", "add-owner", "--file", file, "--server-id", idFile, "--name", "Neda", "--setup-code")
+	if rc != 1 || !strings.Contains(out, "\nsetup\t") || !strings.HasPrefix(errOut, "ERROR: the change is saved, but") || strings.Count(errOut, "\n") != 1 {
+		t.Errorf("a change the disk did not confirm: %d %q %q", rc, out, errOut)
+	}
+	restore()
 	if err := os.WriteFile(file, []byte("{\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

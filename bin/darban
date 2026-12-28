@@ -246,8 +246,9 @@ main() {
     ui_init
     # darban list checks the CA key with the darban-core call that lays out its table (scr_list), which its JSON does not.
     if [[ $cmd == list ]] && (( ! LIST_JSON )); then setup later; else setup; fi
-    # A restore that stopped half way is finished first; Diagnostics only report it.
-    if [[ -f $DARBAN_RESTORE_JOURNAL && $cmd != restore && $cmd != status && $cmd != update-list ]]; then
+    # A restore that stopped half way is finished first; Diagnostics only report it. darban programs, as darban persons, does
+    # not finish it: it shows what is there, and a change is refused until the owner finished the restore or undid it.
+    if [[ -f $DARBAN_RESTORE_JOURNAL && $cmd != restore && $cmd != status && $cmd != update-list && $cmd != programs ]]; then
         # A request of the machine interface never finishes it: it may stop OpenVPN for minutes, and the owner decides
         # between finishing and undoing it. It is refused, and changes nothing.
         if [[ ${DARBAN_CALLER:-} == api ]]; then

@@ -70,6 +70,7 @@ var names = []struct {
 	{ErrConflict, "conflict"},
 	{identity.ErrConflict, "conflict"},
 	{ErrUnavailable, "unavailable"},
+	{identity.ErrRestore, "unavailable"},
 	{ErrPlanStale, "plan_stale"},
 	{ErrConfirmExpired, "confirm_expired"},
 	{ErrPortInUse, "port_in_use"},

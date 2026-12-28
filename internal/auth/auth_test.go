@@ -869,3 +869,76 @@ func TestNoSignInThroughAnyOtherProgram(t *testing.T) {
 		t.Errorf("a session was opened: %v, %s", err, data)
 	}
 }
+
+// On a disk that does not confirm its writes a person still signs in, with a code taken once, and uses the session. A
+// change of their credentials is made, ends their other sessions, and says that it was not confirmed.
+func TestOnADiskThatDoesNotConfirm(t *testing.T) {
+	f := newFixture(t)
+	g := f.owner(t)
+	u := use(g, Local, home)
+	secret, err := f.TOTPEnroll(Recheck{Use: u, Password: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.TOTPConfirm(Confirm{Use: u, Code: codeNow(t, secret.Secret, f.now)}); err != nil {
+		t.Fatal(err)
+	}
+	_, link, err := f.Identity.AddOwner(root, "New", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.wait(time.Minute)
+	defer ledger.SyncForTests(func(string) error { return errors.New("input/output error") })()
+
+	login := Login{Person: g.Person, Password: password, Code: codeNow(t, secret.Secret, f.now), Channel: Internet, Address: far}
+	other, err := f.Login(login)
+	if err != nil || other.Token == "" {
+		t.Fatalf("login: %+v, %v", other, err)
+	}
+	if _, err := f.Login(login); !errors.Is(err, ErrSignIn) {
+		t.Errorf("the same code twice: %v", err)
+	}
+	if _, err := f.Session(use(other, Internet, far)); err != nil {
+		t.Errorf("the session: %v", err)
+	}
+	if list, err := f.List(u); err != nil || len(list) != 2 {
+		t.Errorf("the sessions: %+v, %v", list, err)
+	}
+	f.wait(time.Minute)
+	cur, err := f.Recheck(Recheck{Use: u, Password: password, Code: codeNow(t, secret.Secret, f.now)})
+	if err != nil {
+		t.Fatalf("recheck: %v", err)
+	}
+	const next = "amber lantern 7 field"
+	if err := f.PasswordRechecked(cur, next); !errors.Is(err, ledger.ErrUnsynced) || errors.Is(err, identity.ErrSessions) {
+		t.Errorf("a new password: %v", err)
+	}
+	if _, err := f.Session(use(other, Internet, far)); !errors.Is(err, ErrSession) {
+		t.Errorf("another session lives on after the password changed: %v", err)
+	}
+	if _, err := f.Session(u); err != nil {
+		t.Errorf("the session that made the change: %v", err)
+	}
+	f.wait(time.Minute)
+	if cur, err = f.Recheck(Recheck{Use: u, Password: next, Code: codeNow(t, secret.Secret, f.now)}); err != nil {
+		t.Fatalf("recheck with the new password: %v", err)
+	}
+	if e, err := f.TOTPEnrollRechecked(cur); !errors.Is(err, ledger.ErrUnsynced) || e.Secret == "" {
+		t.Errorf("enrol: %+v, %v", e, err)
+	}
+	if err := f.TOTPDisableRechecked(cur); !errors.Is(err, ledger.ErrUnsynced) {
+		t.Errorf("TOTP off: %v", err)
+	}
+	if _, err := f.Session(u); err != nil {
+		t.Errorf("the session after TOTP went off: %v", err)
+	}
+
+	// The first sign-in: the password is set and the session is given, with the doubt.
+	first, err := f.Setup(Setup{Code: link.Code, Password: password, Channel: Local, Address: home})
+	if !errors.Is(err, ledger.ErrUnsynced) || first.Token == "" {
+		t.Fatalf("setup: %+v, %v", first, err)
+	}
+	if _, err := f.Session(use(first, Local, home)); err != nil {
+		t.Errorf("its session: %v", err)
+	}
+}

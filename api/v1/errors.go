@@ -132,7 +132,7 @@ var Errors = []ErrorDef{
 	{"conflict", "DRB-CORE-202", "the object is not at the version the caller named in if_version, or a name matches more than one object; nothing was changed",
 		[]string{"ACT_CONFLICT (41), reason conflict", "internal/api.ErrConflict", "internal/identity.ErrConflict"}},
 	{"unavailable", "DRB-CORE-203", "this server cannot do it now, or cannot say; nothing was changed",
-		[]string{"ACT_UNAVAILABLE (44), reason unavailable", "internal/api.ErrUnavailable", "internal/users.ErrUnread"}},
+		[]string{"ACT_UNAVAILABLE (44), reason unavailable", "internal/api.ErrUnavailable", "internal/identity.ErrRestore", "internal/users.ErrUnread"}},
 	{NotFound, "DRB-CORE-204", "no such job or audit entry", []string{"internal/identity.ErrNotFound"}},
 	{"not_available", "DRB-CORE-205", "the verb is in the table, but the group that builds it has not landed",
 		[]string{"internal/identity.ErrNotBuilt"}},

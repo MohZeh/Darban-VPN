@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 // ChangePassword is what account.password is given: the password again, the current code when TOTP is on, and the
@@ -39,10 +41,7 @@ func (s *Service) PasswordRechecked(cur Current, password string) (err error) {
 		p.Password = hash
 		seen = stamp(p)
 	})
-	if err != nil {
-		return err
-	}
-	return s.keepOnly(cur, seen)
+	return s.keepOnly(cur, seen, err)
 }
 
 // recheckFor is Recheck for verb, which records a refusal itself; once it passes, the verb records how it ended.
@@ -106,10 +105,11 @@ func (s *Service) TOTPEnrollRechecked(cur Current) (out Enrolment, err error) {
 		}
 		out = Enrolment{Secret: secret, URI: totpURI(secret, p.Name)}
 	})
-	if err != nil {
+	// With ledger.ErrUnsynced the secret is kept, so it is given.
+	if err != nil && !errors.Is(err, ledger.ErrUnsynced) {
 		return Enrolment{}, err
 	}
-	return out, nil
+	return out, err
 }
 
 // Confirm is what account.totp_confirm is given: a code of the secret just enrolled.
@@ -146,10 +146,7 @@ func (s *Service) TOTPConfirm(in Confirm) (err error) {
 		seen = stamp(p)
 		return true, nil
 	})
-	if err != nil {
-		return err
-	}
-	return s.keepOnly(cur, seen)
+	return s.keepOnly(cur, seen, err)
 }
 
 // TOTPDisable is the verb account.totp_disable, with the password again: Recheck, then TOTPDisableRechecked.
@@ -170,8 +167,5 @@ func (s *Service) TOTPDisableRechecked(cur Current) (err error) {
 		p.TOTP = nil
 		seen = stamp(p)
 	})
-	if err != nil {
-		return err
-	}
-	return s.keepOnly(cur, seen)
+	return s.keepOnly(cur, seen, err)
 }

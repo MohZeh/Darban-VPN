@@ -57,8 +57,8 @@ sudo darban programs add Panel --kind console --scopes read,manage,settings
 sudo darban programs add Bot --scopes read --reach all --max-users 100
 ```
 
-The scopes are `read` (see users and the state of the server), `manage` (make and change users), `settings`,
-`network` and `admin`. Give only what the program needs.
+The scopes are `read` (see users and the state of the server), `manage` (make and change users, and get their profiles and links),
+`settings`, `network` and `admin`. Give only what the program needs.
 
 ### 3a. A program on this server
 
@@ -121,6 +121,9 @@ sudo darban persons reset-2fa ID         # removes the two-step sign-in, for a l
 
 Both resets sign the person out everywhere.
 
+In the console, some actions ask for the password again, and for the current code when the two-step sign-in is on: adding,
+enabling or removing a person, changing their role, adding, changing or removing a program, changing the backup key, and starting a restore.
+
 ### The cap on users
 
 A service with a cap may have at most that many active users. Past it, the program gets the answer `user_limit_reached`,
@@ -166,6 +169,8 @@ restore puts them back, signs out everyone signed in through a console, and writ
 
 After a restore, each program connects with the key it had at the time of the backup, also when you gave it a new key, disabled
 it or removed it since: [look at the list](advanced.md#persons-and-programs-after-a-restore).
+
+While a restore is unfinished, persons and programs cannot be changed: [finish it or undo it first](advanced.md#a-restore-that-stopped).
 
 ## For the writer of a program
 

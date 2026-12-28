@@ -119,19 +119,21 @@ func authLogin(s *Service, c *Call) (Outcome, error) {
 }
 
 // authSetup is the verb auth.setup, before any session. A password that was set and a session that did not open is
-// partial: the code is used, so the same request would only fail.
+// partial: the code is used, so the same request would only fail. One the disk did not confirm is partial too, with the
+// session when it opened.
 func authSetup(s *Service, c *Call) (Outcome, error) {
 	p := c.Params.(*v1.AuthSetupParams)
 	g, err := s.Auth.Setup(auth.Setup{Code: p.Code, Password: p.Password, Channel: auth.Channel(p.Channel), Address: p.Address,
 		Program: c.Program.ID})
-	if err != nil && g.Person != "" {
-		return Outcome{Result: granted(g), Target: g.Person, Partial: []v1.Partial{{What: partSession, ID: g.Person,
-			Detail: "the password is set, but no session was opened: sign in with it"}}}, nil
-	}
-	if err != nil {
+	if err != nil && g.Person == "" {
 		return Outcome{}, err
 	}
-	return Outcome{Result: granted(g), Target: g.Person}, nil
+	out := Outcome{Result: granted(g), Target: g.Person, Partial: unconfirmed(err)}
+	if g.Token == "" {
+		out.Partial = append(out.Partial, v1.Partial{What: partSession, ID: g.Person,
+			Detail: "the password is set, but no session was opened: sign in with it"})
+	}
+	return out, nil
 }
 
 // authLogout is the verb auth.logout: the session of the request ends.

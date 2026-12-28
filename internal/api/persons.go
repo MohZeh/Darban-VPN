@@ -5,6 +5,7 @@ import (
 
 	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 // The persons of the directory (G19a, #129): each verb is the store's own of internal/identity, which is the whole action,
@@ -30,15 +31,27 @@ func apiPerson(p identity.View) v1.Person {
 }
 
 // afterPerson is the rule of a change of a person: one that is saved, and after which their sessions could not be ended,
-// is partial with why, never failed. Any other error means nothing was changed.
+// is partial with why, never failed; so is one the disk did not confirm (unconfirmed). Any other error means nothing was
+// changed.
 func afterPerson(id string, result any, err error, why string) (Outcome, error) {
+	out := Outcome{Result: result, Target: id, Partial: unconfirmed(err)}
 	if errors.Is(err, identity.ErrSessions) {
-		return Outcome{Result: result, Target: id, Partial: []v1.Partial{{What: partSession, ID: id, Detail: why}}}, nil
+		out.Partial = append(out.Partial, v1.Partial{What: partSession, ID: id, Detail: why})
 	}
-	if err != nil {
+	if err != nil && len(out.Partial) == 0 {
 		return Outcome{Target: id}, err
 	}
-	return Outcome{Result: result, Target: id}, nil
+	return out, nil
+}
+
+// unconfirmed is the part of a change that was written, and that the disk did not confirm (ledger.ErrUnsynced): its effect is
+// not known. It is nil for any other error. A handler that has the result gives it all the same: what is shown once, as a
+// key or a code, would be lost.
+func unconfirmed(err error) []v1.Partial {
+	if !errors.Is(err, ledger.ErrUnsynced) {
+		return nil
+	}
+	return unknownEffect("the change was written, but the disk did not confirm it")
 }
 
 const personSessions = "the change is made, and every request checks the person again, but their sessions could not be ended"
@@ -64,14 +77,15 @@ func personsGet(s *Service, c *Call) (Outcome, error) {
 
 // added is the result of persons.add and persons.add_owner. The code is in this result only (shownOnce).
 func added(p identity.View, code *identity.SetupCode, err error) (Outcome, error) {
-	if err != nil {
+	partial := unconfirmed(err)
+	if err != nil && partial == nil {
 		return Outcome{}, err
 	}
 	out := v1.PersonAdded{Person: apiPerson(p)}
 	if code != nil {
 		out.Setup = &v1.SetupCode{Code: code.Code, Expires: code.Expires}
 	}
-	return Outcome{Result: &out, Target: p.ID}, nil
+	return Outcome{Result: &out, Target: p.ID, Partial: partial}, nil
 }
 
 func personsAdd(s *Service, c *Call) (Outcome, error) {
