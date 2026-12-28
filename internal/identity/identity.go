@@ -327,7 +327,8 @@ func (s *Store) read(req Request, verb string, fn func(*directory, Decision) err
 }
 
 // write is read, under the directory's lock, then the directory saved when fn changed it and returned no error. The
-// check runs on the directory as it is under the lock, so nothing decided before can be stale.
+// check runs on the directory as it is under the lock, so nothing decided before can be stale. While a restore is
+// unfinished nothing is written (Settled).
 func (s *Store) write(req Request, verb string, fn func(*directory, Decision) error) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
@@ -343,6 +344,9 @@ func (s *Store) write(req Request, verb string, fn func(*directory, Decision) er
 	}
 	decision, err := s.check(d, req, verb)
 	if err != nil {
+		return err
+	}
+	if err := s.Settled(); err != nil {
 		return err
 	}
 	if err := fn(d, decision); err != nil {

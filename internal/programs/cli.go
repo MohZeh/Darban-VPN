@@ -71,7 +71,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, open func(ide
 	case errors.Is(err, ledger.ErrDamaged):
 		fmt.Fprintf(stderr, "ERROR: %s\n", err)
 		return 3
-	case errors.Is(err, identity.ErrNotFound), errors.Is(err, identity.ErrInvalid), errors.Is(err, identity.ErrForbidden):
+	case errors.Is(err, identity.ErrNotFound), errors.Is(err, identity.ErrInvalid), errors.Is(err, identity.ErrForbidden),
+		errors.Is(err, identity.ErrRestore):
 		fmt.Fprintf(stderr, "REFUSED: %s\n", err)
 		return 4
 	}

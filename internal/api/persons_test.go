@@ -100,14 +100,14 @@ func TestTheVerbsOfPersons(t *testing.T) {
 	}
 	old := now.Version
 	refused(t, "persons.get at a version that is not now", f.as(f.owner, "persons.get", ref(reza.ID, old+1, "")), "conflict")
-	refused(t, "persons.set_role to no role", f.as(f.owner, "persons.set_role", ref(reza.ID, 0, `,"role":"king"`)), "invalid")
-	shaped(t, "persons.set_role", f.as(f.owner, "persons.set_role", ref(reza.ID, old, `,"role":"viewer"`)), &next)
+	refused(t, "persons.set_role to no role", f.again(f.owner, "persons.set_role", "", ref(reza.ID, 0, `,"role":"king"`)), "invalid")
+	shaped(t, "persons.set_role", f.again(f.owner, "persons.set_role", "", ref(reza.ID, old, `,"role":"viewer"`)), &next)
 	if next.Role != v1.RoleViewer || next.Version != old+1 {
 		t.Errorf("persons.set_role: %+v", next)
 	}
 	refused(t, "a session from before the role", f.as(signed, "whoami", `{}`), "session_expired")
 	refused(t, "persons.set_role by the second who saw the version",
-		f.as(f.owner, "persons.set_role", ref(reza.ID, old, `,"role":"operator"`)), "conflict")
+		f.again(f.owner, "persons.set_role", "", ref(reza.ID, old, `,"role":"operator"`)), "conflict")
 	refused(t, "persons.disable at an old version", f.as(f.owner, "persons.disable", ref(reza.ID, old, "")), "conflict")
 	refused(t, "persons.remove at an old version", f.again(f.owner, "persons.remove", "", ref(reza.ID, old, "")), "conflict")
 	shaped(t, "persons.disable", f.as(f.owner, "persons.disable", ref(reza.ID, old+1, "")), &next)
@@ -120,7 +120,7 @@ func TestTheVerbsOfPersons(t *testing.T) {
 		t.Errorf("persons.enable: %+v", next)
 	}
 
-	refused(t, "the owner's own role", f.as(f.owner, "persons.set_role", ref(f.owner.id, 0, `,"role":"viewer"`)), "own_role")
+	refused(t, "the owner's own role", f.again(f.owner, "persons.set_role", "", ref(f.owner.id, 0, `,"role":"viewer"`)), "own_role")
 	refused(t, "disabling the last owner", f.as(f.owner, "persons.disable", ref(f.owner.id, 0, "")), "last_owner")
 	refused(t, "removing the last owner", f.again(f.owner, "persons.remove", "", ref(f.owner.id, 0, "")), "last_owner")
 

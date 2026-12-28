@@ -221,6 +221,10 @@ func (s *Store) Enable(req Request, id string) (View, error) {
 		}
 		return err
 	})
+	if err == nil {
+		// Before any session ends; the write below looks again, under the lock.
+		err = s.Settled()
+	}
 	if err != nil {
 		return View{}, err
 	}

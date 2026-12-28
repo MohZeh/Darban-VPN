@@ -15552,6 +15552,83 @@ test_programs_in_the_backup_and_a_restore() {
     [[ $(cat "$E/varlib/programs.json") == "$before" ]]; rc_is 'the programs of the server stay' 0 "$?"
 }
 
+unfinished_restore() {
+    # unfinished_restore <point>: a restore of $E/backup.tar that stops there.
+    printf '2\n' | DARBAN_TEST_RESTORE_STOP=after:$1 bash "$E/manager.sh" restore "$E/backup.tar" --ca-fingerprint "$(ca_fp)" >/dev/null 2>&1
+    rc_is "a restore stops after $1" 99 "$?"
+}
+programs_and_persons_are_held() {
+    # programs_and_persons_are_held <when> <person ID> <what the refusal says>: no change of either is made, both are
+    # listed, and the restore is where it was.
+    local when=$1 id=$2 says=$3 out journal
+    local programs persons
+    programs=$(cat "$E/varlib/programs.json") persons=$(cat "$E/varlib/identity.json") journal=$(cat "$E/varlib/restore.journal")
+    out=$(mgr programs disable Shop); rc_is "$when: a program is not disabled" 1 "$?"
+    has "$when: it says why" 'Nothing was changed: the restore replaces the managers and the programs' "$out"
+    has "$when: and what ends it" "$says" "$out"
+    [[ $(g18_why "$(programs_doc disable Shop)") == 'unavailable restore_unfinished' ]]; rc_is "$when: the JSON has the word" 0 "$?"
+    out=$(printf 'Neda\n' | bash "$E/manager.sh" persons add-owner --setup-code 2>&1); rc_is "$when: no owner is added" 1 "$?"
+    has "$when: for the same reason" 'Nothing was changed: the restore replaces the managers and the programs' "$out"
+    lacks "$when: and no name is asked for" 'Name of the owner' "$out"
+    out=$(mgr persons reset-2fa "$id"); rc_is "$when: no TOTP is reset" 1 "$?"
+    has "$when: the programs are listed" 'Shop' "$(mgr programs list)"
+    has "$when: and the persons" "$id" "$(mgr persons list)"
+    [[ $(cat "$E/varlib/programs.json") == "$programs" && $(cat "$E/varlib/identity.json") == "$persons" ]]; rc_is "$when: neither file changed" 0 "$?"
+    [[ $(cat "$E/varlib/restore.journal") == "$journal" ]]; rc_is "$when: the restore is where it stopped" 0 "$?"
+}
+test_managers_and_programs_wait_for_an_unfinished_restore() {
+    # A resume and a rollback both replace the managers and the programs, so until the restore is past its commit a change
+    # of them is refused, by darban programs and darban persons alike, and neither finishes the restore. After it is
+    # finished or undone, and once it is committed, a change is made and stays.
+    local id how
+    template_server
+    backup_key_set
+    id=$(printf 'Ali\n' | bash "$E/manager.sh" persons add-owner --setup-code 2>&1 | sed -n 's/.*with the ID \([0-9a-f]\{32\}\).*/\1/p')
+    mgr programs add Shop >/dev/null
+    menu '1\nbob\n0\n' >/dev/null
+    (cd "$E" && opened_backup "$E/backup.tar")
+    for how in --resume --rollback; do
+        unfinished_restore started
+        programs_and_persons_are_held "$how" "$id" 'Finish it: sudo darban restore --resume, or undo it'
+        if [[ $how == --rollback ]]; then
+            DARBAN_TEST_RESTORE_STOP=after:undo-pki restore_run --rollback >/dev/null; rc_is 'a rollback stops' 99 "$?"
+            programs_and_persons_are_held 'undoing' "$id" 'Finish it: sudo darban restore --rollback'
+        fi
+        restore_run "$how" >/dev/null; rc_is "$how: it ends" 0 "$?"
+        mgr programs disable Shop >/dev/null; rc_is "$how: then the program is disabled" 0 "$?"
+        [[ $(json_at 'd["records"][0]["fields"]["state"]' <<<"$(programs_doc show Shop)") == disabled ]]; rc_is "$how: and stays so" 0 "$?"
+        mgr persons reset-2fa "$id" >/dev/null; rc_is "$how: and a person changes" 0 "$?"
+        mgr programs enable Shop >/dev/null
+    done
+    unfinished_restore committed
+    mgr programs disable Shop >/dev/null; rc_is 'after the commit a program is disabled' 0 "$?"
+    ok_if 'which leaves the cleanup to do' test -e "$E/varlib/restore.journal"
+    printf 'Neda\n' | bash "$E/manager.sh" persons add-owner --setup-code >/dev/null 2>&1; rc_is 'and an owner is added' 0 "$?"
+    restore_run --resume >/dev/null; rc_is 'the cleanup ends' 0 "$?"
+    [[ $(json_at 'd["records"][0]["fields"]["state"]' <<<"$(programs_doc show Shop)") == disabled ]]; rc_is 'the program is still disabled' 0 "$?"
+    has 'and the owner is there' 'Neda' "$(mgr persons list)"
+}
+test_a_restore_keeps_and_replaces_a_file_under_one_lock() {
+    # Between the copy of the file that is kept and its replacement, no other process gets the lock of that file.
+    local file
+    template_server
+    backup_key_set
+    printf 'Ali\n' | bash "$E/manager.sh" persons add-owner --setup-code >/dev/null 2>&1
+    mgr programs add Shop >/dev/null
+    menu '1\nbob\n0\n' >/dev/null
+    (cd "$E" && opened_backup "$E/backup.tar")
+    real_flock
+    for file in identity programs; do
+        paused_restore "kept-before-$file" "$E/first.out"; rc_is "$file: the restore waits once the file is kept" 0 "$?"
+        ok_if "$file: the copy is there" test -s "$E/varlib/$file.json.pre-restore"
+        /usr/bin/flock -n "$E/varlib/$file.json.lock" true; rc_is "$file: its lock is held" 1 "$?"
+        rm -f "$E/paused"
+        wait
+        rc_is "$file: the restore finishes" 0 "$(cat "$E/first.out.rc")"
+        /usr/bin/flock -n "$E/varlib/$file.json.lock" true; rc_is "$file: and the lock is free" 0 "$?"
+    done
+}
+
 # RUN_TESTS_EXTRA=<file>: more tests, for Lint's checks of this runner itself.
 # shellcheck source=/dev/null  # The file is named only at run time.
 if [[ -n ${RUN_TESTS_EXTRA:-} ]]; then source "$RUN_TESTS_EXTRA"; fi

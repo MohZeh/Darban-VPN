@@ -264,6 +264,34 @@ func TestWhoManagesPrograms(t *testing.T) {
 	}
 }
 
+// While a restore is unfinished no program changes, root's SSH keys among them, and enabling one ends no session.
+func TestNoChangeWhileARestoreIsUnfinished(t *testing.T) {
+	s, e := newStore(t)
+	p, _ := add(t, s, service("Shop"))
+	if _, err := s.Disable(root, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ids = nil
+	if err := os.WriteFile(filepath.Join(filepath.Dir(s.Path), "restore.journal"), []byte("state=starting\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Enable(root, p.ID)
+	is(t, "enable", err, identity.ErrRestore)
+	_, err = s.RemoveSSHKey(root, p.ID, "SHA256:x")
+	is(t, "an SSH key", err, identity.ErrRestore)
+	is(t, "remove", s.Remove(root, p.ID), identity.ErrRestore)
+	if after, err := os.ReadFile(s.Path); err != nil || string(after) != string(before) || len(e.ids) != 0 {
+		t.Errorf("a refused change was made: %v, %s, sessions ended through %v", err, after, e.ids)
+	}
+	if list, err := s.List(root); err != nil || len(list) != 1 {
+		t.Errorf("reading: %+v, %v", list, err)
+	}
+}
+
 // H6 and H2: a file that cannot be read stops every read and every change, and is left as it was.
 func TestADamagedFileIsLeftAsItWas(t *testing.T) {
 	s, _ := newStore(t)

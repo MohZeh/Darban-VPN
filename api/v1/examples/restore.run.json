@@ -10,6 +10,10 @@
       "channel": "vpn",
       "address": "10.8.0.2"
     },
+    "recheck": {
+      "password": "a long new passphrase",
+      "code": "492817"
+    },
     "params": {
       "restore": "5e7a9c1b3d54f6a8c0e2b4d6f8a0c2e1",
       "ca_fingerprint": "4A:9C:1E:77:0B:D2:5F:83:C6:21:9A:E0:3B:58:F4:12:6D:A7:B9:0E:45:C3:8F:72:1D:E6:94:2B:5A:C8:07:F1",

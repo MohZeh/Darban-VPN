@@ -29,6 +29,7 @@ func init() {
 
 // toChange is the server for a verb that changes the users' store itself. While a restore is unfinished it is refused, with
 // the word darban refuses its own commands with: the restore replaces that store, and the change would be lost.
+// The persons and the programs have the same rule in their own stores (identity.Store.Settled).
 func (s *Service) toChange() (*Host, error) {
 	h, err := s.host()
 	if err != nil || h.Journal == "" {

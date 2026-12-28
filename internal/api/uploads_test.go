@@ -285,7 +285,7 @@ func TestARestoreIsPreviewedAndRunByItsID(t *testing.T) {
 	}
 	var ref v1.JobRef
 	srv.asked = nil
-	result(t, srv.as(srv.owner, "restore.run", params), &ref)
+	result(t, srv.again(srv.owner, "restore.run", "", params), &ref)
 	run := []string{"job", "start", "--json", "--actor", "person:" + srv.owner.id, "--", "restore.run", "--upload", id, "--ca-fingerprint", caHex}
 	if ref.Job != job || len(srv.asked) != 2 || !slices.Equal(srv.asked[0], ask) || !slices.Equal(srv.asked[1], run) {
 		t.Errorf("%+v; darban was asked %v, want %v and %v", ref, srv.asked, ask, run)
@@ -298,13 +298,13 @@ func TestARestoreIsPreviewedAndRunByItsID(t *testing.T) {
 		t.Errorf("an unverified restore: %+v", p)
 	}
 	srv.asked = nil
-	resp := srv.as(srv.owner, "restore.run", params)
+	resp := srv.again(srv.owner, "restore.run", "", params)
 	if want(t, "without accept_unverified", "conflict", resp); !strings.HasSuffix(resp.Detail, ": unverified") || len(srv.asked) != 1 {
 		t.Errorf("%+v; darban was asked %v", resp, srv.asked)
 	}
 	accepted := strings.TrimSuffix(params, "}") + `,"accept_unverified":true}`
 	srv.asked = nil
-	result(t, srv.as(srv.owner, "restore.run", accepted), &ref)
+	result(t, srv.again(srv.owner, "restore.run", "", accepted), &ref)
 	if len(srv.asked) != 2 || !slices.Equal(srv.asked[1], append(slices.Clone(run), "--accept-unverified")) {
 		t.Errorf("darban was asked %v", srv.asked)
 	}
@@ -315,7 +315,7 @@ func TestARestoreIsPreviewedAndRunByItsID(t *testing.T) {
 		t.Errorf("a clash: %+v", p)
 	}
 	srv.asked = nil
-	want(t, "a restore with a clash", "profile_clash", srv.as(srv.owner, "restore.run", accepted))
+	want(t, "a restore with a clash", "profile_clash", srv.again(srv.owner, "restore.run", "", accepted))
 	if len(srv.asked) != 1 {
 		t.Errorf("darban was asked %v", srv.asked)
 	}
@@ -325,7 +325,7 @@ func TestARestoreIsPreviewedAndRunByItsID(t *testing.T) {
 		srv.restoring("", c[1], c[2])
 		for _, verb := range []string{"restore.preview", "restore.run"} {
 			srv.asked = nil
-			resp := srv.as(srv.owner, verb, params)
+			resp := srv.again(srv.owner, verb, "", params)
 			if want(t, verb+" "+c[2], c[0], resp); !strings.HasSuffix(resp.Detail, ": "+c[2]) || len(srv.asked) != 1 {
 				t.Errorf("%s: %+v; darban was asked %v", verb, resp, srv.asked)
 			}
@@ -333,7 +333,7 @@ func TestARestoreIsPreviewedAndRunByItsID(t *testing.T) {
 	}
 	srv.restoring("")
 	want(t, "a preview without its record", "internal", srv.as(srv.owner, "restore.preview", params))
-	want(t, "and no restore on it", "internal", srv.as(srv.owner, "restore.run", params))
+	want(t, "and no restore on it", "internal", srv.again(srv.owner, "restore.run", "", params))
 }
 
 // No path, URL or option is taken in the place of an ID or a fingerprint, and none reaches darban (H1).
@@ -342,15 +342,15 @@ func TestARestoreTakesNoPath(t *testing.T) {
 	id := srv.uploadWhole(srv.owner, []byte("data"))
 	other := srv.add(identity.Owner)
 	srv.restoring(previewRecord("no"))
-	want(t, "another owner's upload", "not_found", srv.as(other, "restore.run", fmt.Sprintf(`{"restore":%q,"ca_fingerprint":%q}`, id, caHex)))
-	want(t, "no fingerprint", "invalid", srv.as(srv.owner, "restore.run", fmt.Sprintf(`{"restore":%q}`, id)))
+	want(t, "another owner's upload", "not_found", srv.again(other, "restore.run", "", fmt.Sprintf(`{"restore":%q,"ca_fingerprint":%q}`, id, caHex)))
+	want(t, "no fingerprint", "invalid", srv.again(srv.owner, "restore.run", "", fmt.Sprintf(`{"restore":%q}`, id)))
 	for _, text := range []string{"/root/darban-pki.tar", "../" + id, "https://example.com/b.tar", "--accept-unverified", "a b", ""} {
 		for _, verb := range []string{"restore.preview", "restore.run"} {
-			resp := srv.as(srv.owner, verb, fmt.Sprintf(`{"restore":%q,"ca_fingerprint":%q}`, text, caHex))
+			resp := srv.again(srv.owner, verb, "", fmt.Sprintf(`{"restore":%q,"ca_fingerprint":%q}`, text, caHex))
 			if want(t, verb+" of "+text, "not_found", resp); text != "" && strings.Contains(resp.Detail, text) {
 				t.Errorf("%q is repeated: %q", text, resp.Detail)
 			}
-			want(t, verb+" with the fingerprint "+text, "invalid", srv.as(srv.owner, verb, fmt.Sprintf(`{"restore":%q,"ca_fingerprint":%q}`, id, text)))
+			want(t, verb+" with the fingerprint "+text, "invalid", srv.again(srv.owner, verb, "", fmt.Sprintf(`{"restore":%q,"ca_fingerprint":%q}`, id, text)))
 		}
 		for _, verb := range []string{"restore.resume", "restore.rollback"} {
 			want(t, verb+" of "+text, "not_found", srv.as(srv.owner, verb, fmt.Sprintf(`{"restore":%q}`, text)))

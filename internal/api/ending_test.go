@@ -14,6 +14,7 @@ import (
 
 	v1 "github.com/MohZeh/Darban-VPN/api/v1"
 	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/internal/programs"
 	"github.com/MohZeh/Darban-VPN/internal/users"
 )
 
@@ -158,6 +159,32 @@ func holds(t *testing.T, dir string) {
 		}
 		return nil
 	})
+}
+
+// The file of a profile holds its private key, so it is for who may change users: a program with the scope read alone does
+// not get it, whatever its reach or the role of the person.
+func TestADownloadNeedsTheScopeManage(t *testing.T) {
+	srv := newServer(t)
+	srv.answer = downloadAnswer()
+	params := fmt.Sprintf(`{"user":%q,"profile":%q}`, srv.sara, saraProfile)
+	small := srv.program(programs.New{Name: "Small", Kind: identity.Console, Scopes: []identity.Scope{identity.ScopeRead}})
+	for who, m := range map[string]member{"a service that only reads": srv.service("Reader", identity.ReachAll, identity.ScopeRead),
+		"the owner through a console that only reads": srv.signIn(srv.owner, small)} {
+		if resp := srv.as(m, "users.get", fmt.Sprintf(`{"user":%q}`, srv.sara)); resp.Status != v1.StatusOK {
+			t.Errorf("%s reads the user: %+v", who, resp)
+		}
+		if resp := srv.as(m, "profiles.download", params); resp.Code != code(t, "program_not_allowed") {
+			t.Errorf("%s: %+v", who, resp)
+		}
+	}
+	if len(srv.asked) != 0 {
+		t.Errorf("darban was asked %q", srv.asked)
+	}
+	var got v1.ProfileFile
+	result(t, srv.as(srv.service("Shop", identity.ReachAll, identity.ScopeManage), "profiles.download", params), &got)
+	if got.File != profileText {
+		t.Errorf("a service with manage: %+v", got)
+	}
 }
 
 // profiles.download returns the whole file through darban profile download, and keeps it nowhere: no share, not in

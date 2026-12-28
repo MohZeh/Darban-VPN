@@ -25,6 +25,7 @@ persons_core() {
             out=${out#REFUSED: }
             case $out in
                 not_found*) fail 'No person has this ID. sudo darban persons list shows them.' ;;
+                unavailable:*) restore_change_refused ;;
                 weak_password:*) fail "This password is refused: ${out#weak_password: }. Nothing was changed." ;;
                 invalid:*) fail "${out#invalid: }. Nothing was changed." ;;
                 *) fail "$out" ;;
@@ -53,6 +54,11 @@ persons_command() {
     # persons_command <command> [options]: darban persons.
     local sub=${1:-} out name password id code expires role state
     if (( $# )); then shift; fi
+    # The list goes on while a restore is unfinished. A change is refused, as over the machine interface.
+    if [[ $sub == add-owner || $sub == reset-password || $sub == reset-2fa ]] && restore_replaces_stores; then
+        restore_change_refused
+        return 1
+    fi
     case $sub:$# in
         list:0)
             out=$(persons_core list) || return 1

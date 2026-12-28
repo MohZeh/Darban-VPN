@@ -26,7 +26,7 @@ darban-core persons COMMAND [options]: the identity directory, for root on this 
   reset-2fa --file FILE --id ID
            removes a person's TOTP; their sessions end
 A directory that cannot be read is "ERROR: damaged: PATH: REASON" with exit status 3, and is left as it was. A refusal
-by the rules (no such person, a weak password, ...) is "REFUSED: REASON" with exit status 4. Other errors exit 1.
+by the rules (no such person, a weak password, a restore that is unfinished, ...) is "REFUSED: REASON" with exit status 4. Other errors exit 1.
 `
 
 var errUsage = errors.New("usage")
@@ -55,7 +55,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, serverID func
 
 func refusal(err error) bool {
 	for _, e := range []error{ErrForbidden, ErrNotFound, ErrInvalid, ErrPassword, ErrLastOwner, ErrSelfRole,
-		ErrNotBuilt, ErrUnknownVerb, ErrRecheck} {
+		ErrNotBuilt, ErrUnknownVerb, ErrRecheck, ErrRestore} {
 		if errors.Is(err, e) {
 			return true
 		}

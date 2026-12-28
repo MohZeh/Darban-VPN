@@ -443,3 +443,11 @@ the contract only grows (README.md).
     they are as old as the backup. After that the same request acts again.
   - `request_id` is kept for 24 hours, but at most 20,000 are kept for all programs together. When they are full, the oldest that
     ended go first. One that is pending is never dropped to make room.
+- `profiles.download` needs the scope `manage`; it was `read`. The file holds the private key of the profile. A program with `read`
+  alone gets `program_not_allowed`, and `hello` does not list the verb for it. The roles are the same: owners and operators.
+- `restore.run` and `persons.set_role` need `recheck` through a console, as `persons.add` does: without it they are
+  `reauth_required`, and nothing is done. No service may use either, as before.
+- While a restore is unfinished, the verbs that change `persons.*` or `programs.*`, `account.password`, `account.totp_enroll`,
+  `account.totp_confirm`, `account.totp_disable` and `auth.setup` are `unavailable`, and `detail` ends with
+  `restore_unfinished`. They were `ok`, and the end of the restore replaced what they had changed. They are taken again once the
+  restore is committed, finished or undone. `auth.login`, `auth.logout`, `account.sessions_end` and reading go on. No code is added.

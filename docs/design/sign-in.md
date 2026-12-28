@@ -64,13 +64,14 @@ There is no default account and no default password. A server without persons re
 
 ## Asking again
 
-Changing the password, turning TOTP on or off or enrolling it again, adding or removing a person, adding or removing a
-program, changing its access or its key, and changing the backup key need the password again, plus the current code when TOTP is on. Every other verb needs only the
-session.
+These need the password again, plus the current code when TOTP is on: changing the password; turning TOTP on or off or
+enrolling it again; adding, enabling or removing a person, or changing their role; adding or removing a program, or changing its
+access or its key; changing the backup key; and starting a restore (`restore.run`), which replaces every person and program.
+Every other verb needs only the session.
 
 The table of verbs (`internal/identity/policy.go`) marks these verbs `recheck`, and the core's one check refuses them
 through a console with `recheck_required` unless the request went through `auth.Recheck` in that same request. G18 calls
-it for the backup key. A wrong password there counts as a wrong sign-in.
+it for the backup key and for a restore. A wrong password there counts as a wrong sign-in.
 
 It is called once for a request, and returns what it checked. The change of a password and of TOTP takes that value, and
 never checks the password or the code a second time: a code is taken once, and a wrong password is one wrong attempt.

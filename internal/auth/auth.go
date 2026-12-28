@@ -410,8 +410,8 @@ type Recheck struct {
 }
 
 // Recheck checks the password again, with the current code when the person's TOTP is on, for a verb that needs it
-// (identity.NeedsRecheck): changing the password, turning TOTP on or off or enrolling it again, adding or removing a
-// person, changing the backup key (G18). A wrong try counts as a wrong sign-in. The request it returns is the one
+// (identity.NeedsRecheck): changing the password, turning TOTP on or off or enrolling it again, adding, enabling or
+// removing a person or changing their role, a program and its access or key, the backup key, and a restore (G18). A wrong try counts as a wrong sign-in. The request it returns is the one
 // to check that verb with, and passes its recheck. It is called once for a request: a code is taken once, so a second
 // check of the same code would refuse it. The verbs of the person's own account take what it returns (PasswordRechecked,
 // TOTPEnrollRechecked, TOTPDisableRechecked).

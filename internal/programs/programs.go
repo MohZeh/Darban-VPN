@@ -314,7 +314,8 @@ func saved(err error) bool { return err == nil || errors.Is(err, ErrSSHKeys) }
 // write runs fn on the programs under their lock, after the check of verb for req, and saves them when it returns no
 // error. A verb of "" is root's only: the SSH keys, which no verb of the interface reaches. After the save
 // authorized_keys is written again, so a key of a program that was disabled or removed signs in no more; when that
-// fails the change holds, and the error is ErrSSHKeys.
+// fails the change holds, and the error is ErrSSHKeys. While a restore is unfinished nothing is written
+// (identity.Store.Settled).
 func (s *Store) write(req identity.Request, verb string, fn func(*programsFile) error) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
@@ -329,6 +330,9 @@ func (s *Store) write(req identity.Request, verb string, fn func(*programsFile) 
 			return fmt.Errorf("%w: only root on the server manages SSH keys", identity.ErrForbidden)
 		}
 	} else if _, err := s.Identity.Check(req, verb); err != nil {
+		return err
+	}
+	if err := s.Identity.Settled(); err != nil {
 		return err
 	}
 	f, err := s.load()
@@ -515,6 +519,10 @@ func (s *Store) Enable(req identity.Request, id string) (identity.Program, error
 	}
 	if now.Disabled {
 		if _, err := s.Identity.Check(req, "programs.enable"); err != nil {
+			return identity.Program{}, err
+		}
+		// Before any session ends; the write below looks again, under the lock.
+		if err := s.Identity.Settled(); err != nil {
 			return identity.Program{}, err
 		}
 		if s.Sessions != nil {
