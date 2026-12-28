@@ -73,7 +73,7 @@ func TestSafeNameAndTheOfferedName(t *testing.T) {
 	}
 	const id = "k7m2qx9tpr4vw8nz"
 	for _, c := range []struct{ name, want string }{
-		{"", id},                            // a client made before v1.1: its ID is its name
+		{"", id},                            // a client made before v2.0: its ID is its name
 		{"ali-phone", "ali-phone"},          // a name in Latin letters
 		{"علی", "darban-k7m2qx"},            // nothing left
 		{"Bob", "darban-k7m2qx"},            // the name of an older client, in another letter case

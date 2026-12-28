@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strconv"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // users.create (G20) and users.addon (G23, docs/design/users-and-profiles.md): darban user create and darban user addon,

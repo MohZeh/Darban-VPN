@@ -7,8 +7,8 @@ import (
 	"errors"
 	"io/fs"
 
-	"github.com/MohZeh/Darban-VPN/internal/cafile"
-	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/cafile"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
 )
 
 // The file crl-verify names may hold several CRLs, as the file ca of server.conf may hold several CAs: OpenVPN reads

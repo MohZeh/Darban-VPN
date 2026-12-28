@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
 )
 
 // The volume of a user, counted and enforced (G21, docs/design/users-and-profiles.md). What each profile moved is kept in

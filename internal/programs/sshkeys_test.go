@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // wireOf is the SSH wire format of each part: a 32-bit length, then the bytes.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The ID of a client by its name, for the test suites (#110). A client made before v1.1, as the fixtures are, has its
+# The ID of a client by its name, for the test suites (#110). A client made before v2.0, as the fixtures are, has its
 # name as its ID. A new one has a random ID, and its name only in its record. A suite sources this file and sets:
 #   CN_OF_CORE    darban-core
 #   CN_OF_LEDGER  the folder of the client records (/var/lib/darban/clients on a server)
@@ -8,7 +8,7 @@
 
 cn_of() {
     # cn_of <name>: the ID of the client called <name>. Without a record of that name, the name itself, the ID of a
-    # client made before v1.1. With several, made again under one name, the one whose certificate is still issued.
+    # client made before v2.0. With several, made again under one name, the one whose certificate is still issued.
     # Fails, saying so, when that is not one.
     local name=$1 id found='' count=0
     local -a ids=()

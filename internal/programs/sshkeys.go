@@ -16,7 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // The SSH keys of the programs (#134, part 3). A program on another server comes in over SSH as the account darban-api,

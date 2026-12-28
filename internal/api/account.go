@@ -3,9 +3,9 @@ package api
 import (
 	"fmt"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/auth"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/auth"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // The person's own account (G19b, #126): each verb is the one of internal/auth, on the person of the session. The three

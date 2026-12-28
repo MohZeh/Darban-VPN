@@ -9,8 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
 )
 
 // Options are what the manager knows and the CA does not.
@@ -79,7 +79,7 @@ type listedRow struct {
 }
 
 // shown is how the list names a client: the name in its record, or its ID, which is the name of a client made before
-// v1.1.
+// v2.0.
 func (r listedRow) shown() string {
 	if r.named != "" {
 		return r.named

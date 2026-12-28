@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/clijson"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/settings"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/clijson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/settings"
 )
 
 // The verbs of G17 (#124): every setting through the machine interface. settings.get reads the files through the

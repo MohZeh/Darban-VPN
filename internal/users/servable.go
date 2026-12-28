@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // The refusals of Servable (H4): ErrNotServable for a suspended user or a profile that is not active, ErrEnded for a

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // users.renew runs darban user renew for the caller, who may be a service, on a user they reach. What is refused by its params

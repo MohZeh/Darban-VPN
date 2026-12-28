@@ -28,7 +28,7 @@ import (
 	"strings"
 	"time"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 )
 
 // Format is the version of the file. A later darban-core reads every format up to its own, so an update that

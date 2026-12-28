@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/eventlog"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/eventlog"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 const boot = "0b5f3c2e-7a41-4d7c-9a51-6f0e2d8c1b3a"

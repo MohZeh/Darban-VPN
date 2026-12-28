@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // format3 is a backup as a build of data format 3 made it: the one given, with the member darban/credit, named in the

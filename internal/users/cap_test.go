@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // ended is a user of the service who does not count, because their time has ended.

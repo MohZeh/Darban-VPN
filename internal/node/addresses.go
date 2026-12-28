@@ -4,7 +4,7 @@ import (
 	"net/netip"
 	"slices"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 )
 
 // Net is a VPN network of an engine: Server is the engine's own address in it, which no client gets, and nor does a client

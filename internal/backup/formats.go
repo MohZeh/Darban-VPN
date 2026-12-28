@@ -1,10 +1,10 @@
 package backup
 
 import (
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/programs"
-	"github.com/MohZeh/Darban-VPN/internal/usage"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/programs"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // DataFormat is the format of what this version keeps in /var/lib/darban: DARBAN_DATA_FORMAT of lib/common.sh, which
@@ -26,7 +26,7 @@ const DataFormat = 7
 //
 // Format 7 came with the usage of the users (/var/lib/darban/usage, G21): a version before it does not know the store.
 //
-// The endpoints (/etc/darban/endpoints) are the member darban/endpoints since v1.1, by the same reasoning: a file of the
+// The endpoints (/etc/darban/endpoints) are the member darban/endpoints since v2.0, by the same reasoning: a file of the
 // settings, not of a store, that only a server with such a list has. An older version refuses the whole backup of one.
 var formats = map[int]map[string]int{
 	2: {"identity": 1, "users": 1},

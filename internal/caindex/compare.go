@@ -4,8 +4,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/MohZeh/Darban-VPN/internal/certcheck"
-	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/certcheck"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
 )
 
 // Dropped compares a new CRL (o.CRL) with the published one (o.Published), for darban_crl_dropped_serials in

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // limited is a migrated fixture with a user of 30 days that wait for the first connection, and two profiles. The clock

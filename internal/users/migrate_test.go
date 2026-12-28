@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
-// A CA of a server upgraded from v1.0: its own certificate, renewed once; alice, made in v1.1 with a name and a CA in
-// her record; bob, made before v1.1, without a record; carol, revoked; dave, whose record cannot be read; and eve,
+// A CA of a server upgraded from v1.0: its own certificate, renewed once; alice, made in v2.0 with a name and a CA in
+// her record; bob, made before v2.0, without a record; carol, revoked; dave, whose record cannot be read; and eve,
 // revoked once and issued again under the same name.
 const upgradedIndex = "R\t300101000000Z\t250101000000Z\t0FFF\tunknown\t/CN=darban-server\n" +
 	"V\t300101000000Z\t\t1000\tunknown\t/CN=darban-server\n" +
@@ -97,7 +97,7 @@ func TestMigration(t *testing.T) {
 		t.Errorf("alice's profile: %+v", p)
 	}
 	if b := byProfile(t, s, "bob"); b.Name != "bob" || b.Started != 0 || b.Profiles[0].OpenVPN != nil || b.Profiles[0].Status != ProfileActive {
-		t.Errorf("bob, made before v1.1: %+v", b)
+		t.Errorf("bob, made before v2.0: %+v", b)
 	}
 	if c := byProfile(t, s, "carol"); c.Profiles[0].Status != ProfileRevoked || c.Profiles[0].Revoked == 0 {
 		t.Errorf("carol, revoked: %+v", c)

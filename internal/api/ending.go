@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"strconv"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/clijson"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/clijson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // The last verbs of users and profiles (G7, G20): users.add_days and users.add_volume, darban user add-days and

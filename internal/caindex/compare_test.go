@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
 )
 
 // compared runs a comparison and gives its records in one line each, sorted: the order of a CRL is not a test's to say.

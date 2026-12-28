@@ -8,8 +8,8 @@ import (
 	"os"
 	"slices"
 
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
 )
 
 // With DCO, the kernel moves the bytes and OpenVPN asks it for them only now and then, so the event of a disconnect says what

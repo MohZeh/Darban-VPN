@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"slices"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/clijson"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/jobs"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/clijson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/jobs"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // The result rule (N30-13), which every verb of G8c follows when it runs a command of darban:

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 )
 
 // The name lists of DNS on this server: the three that are downloaded, by their names in NAME_LISTS, and the

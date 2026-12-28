@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"regexp"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/programs"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/programs"
 )
 
 // The programs (G24, docs/design/program-access.md): which program a request comes from, and the verbs the owner manages

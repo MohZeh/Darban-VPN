@@ -16,12 +16,12 @@
     "request_id": "r-update.list",
     "status": "ok",
     "result": {
-      "current": "1.1.0",
+      "current": "2.0.0",
       "state": "new",
       "checked": 1796082600,
       "offered": [
         {
-          "version": "1.1.1",
+          "version": "2.0.1",
           "published": 1796076000,
           "raises_data_format": false
         }

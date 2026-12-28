@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/MohZeh/Darban-VPN/internal/eventlog"
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/eventlog"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // Rerun is the mark the job leaves in new/ when it stopped with work left.

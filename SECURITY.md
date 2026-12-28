@@ -52,7 +52,7 @@ Only the latest stable release receives security fixes. Pre-releases are for tes
 | The link service | `darban-link`. It may open a port under 1024, and OpenVPN's keys, the CA and the users are hidden from it |
 | The watcher of volumes, which runs while a user with a volume limit is connected | root, with one capability only, `CAP_NET_ADMIN`, which the network counters of the kernel need. It has no network, and the CA, the users and the keys of the server are hidden from it. It refuses nobody itself: it asks for the check that does |
 | The SSH account for programs | `darban-api`. Its home and its key file are root's, and a key of that file can only pass a request on |
-| OpenVPN | `darban-openvpn` once it has started, on a server set up by `v1.1.0` or later. A server set up before keeps the user in its `server.conf`, `nobody` as a rule |
+| OpenVPN | `darban-openvpn` once it has started, on a server set up by `v2.0.0` or later. A server set up before keeps the user in its `server.conf`, `nobody` as a rule |
 
 ## Advice for operators
 

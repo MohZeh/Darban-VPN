@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // uploadServer is a server with a folder of uploads that is not made yet, and room in it.

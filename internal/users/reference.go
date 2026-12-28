@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/programs"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/programs"
 )
 
 // References (#134, docs/design/program-access.md): a request of users.create, users.add_days, users.add_volume,

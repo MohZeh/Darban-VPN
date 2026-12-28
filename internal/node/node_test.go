@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 )
 
 // fake is an engine in memory: the shared parts of a node are tested against it.

@@ -28,7 +28,7 @@ var Areas = []Area{AreaAuth, AreaUser, AreaNet, AreaVPN, AreaCore, AreaBak, Area
 // answer for an object the caller does not own (H5).
 //
 // The table is append-only: a row is never removed, a code never changes once assigned, and a number is never
-// used again, before or after v1.1.0.
+// used again, before or after v2.0.0.
 type ErrorDef struct {
 	Name    string
 	Code    string

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"regexp"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/clijson"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/clijson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
 )
 
 // The restore (G18, part 2): the owner opens a backup on their computer, uploads the tar in parts, sees what it would put

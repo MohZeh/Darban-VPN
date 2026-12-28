@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/ledger"
+	"github.com/MohZeh/Darban-VPN/v2/internal/ledger"
 )
 
 const serverRow = "V\t300101000000Z\t\t1000\tunknown\t/CN=darban-server\n"

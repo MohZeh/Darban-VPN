@@ -97,7 +97,7 @@ restore puts the backup's directory in place, keeps the one it replaced with the
 it back if the restore is rolled back. A backup without a directory leaves this server's as it is. The restore
 swaps the file, and puts it back, holding the same lock as the writers, so a write running meanwhile never undoes it.
 
-There is no signed export or import of the directory in v1.1.
+There is no signed export or import of the directory in v2.0.
 
 ## Merging the directories of several servers
 

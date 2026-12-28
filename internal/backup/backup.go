@@ -14,10 +14,10 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/programs"
-	"github.com/MohZeh/Darban-VPN/internal/usage"
-	"github.com/MohZeh/Darban-VPN/internal/users"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/programs"
+	"github.com/MohZeh/Darban-VPN/v2/internal/usage"
+	"github.com/MohZeh/Darban-VPN/v2/internal/users"
 )
 
 // Usage is the part of darban-core's usage about backups.

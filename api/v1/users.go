@@ -111,7 +111,7 @@ type Profile struct {
 }
 
 // OpenVPNProfile is what only a profile of OpenVPN has. CAID is the CA that issued its certificate. A client made before
-// v1.1 has none, and so no such part.
+// v2.0 has none, and so no such part.
 type OpenVPNProfile struct {
 	CAID string `json:"ca_id"`
 }

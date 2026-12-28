@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A fixture tool of the tests, never installed: lib/backup.py as v1.0 and v1.1 before darban-core backup had it, so
+"""A fixture tool of the tests, never installed: lib/backup.py as v1.0 and v2.0 before darban-core backup had it, so
 the tests make a backup the way that version did and check that this version restores it. Keep it as it is.
 
 Darban OVPN backup archives of the CA: what goes in, how it is checked before anything is restored, and how

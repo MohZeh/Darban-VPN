@@ -54,7 +54,7 @@ func TestJudge(t *testing.T) {
 	}
 	// As go test -c -overlay writes it: the path is that of the file put in place, not of the file it stands for.
 	const changed = "/tmp/darban-mutation.2073903786/go.1132973123/changed.go"
-	const header = "# github.com/MohZeh/Darban-VPN/internal/certcheck [github.com/MohZeh/Darban-VPN/internal/certcheck.test]\n"
+	const header = "# github.com/MohZeh/Darban-VPN/v2/internal/certcheck [github.com/MohZeh/Darban-VPN/v2/internal/certcheck.test]\n"
 	for _, line := range []string{":402:2: declared and not used: rest", ":8:2: \"strings\" imported and not used"} {
 		if got := judgeBuild(changed, header+changed+line+"\n"); got.outcome != uncompiled || got.detail != changed+line {
 			t.Errorf("a refusal of the compiler: %+v", got)

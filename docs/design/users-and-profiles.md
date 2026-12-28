@@ -63,7 +63,7 @@ the start are enforced ([below](#the-time-of-a-user-g21)), and so are the volume
 | `engine` | `openvpn`. The store refuses any other: [what a second engine must provide](core-boundary.md#what-a-second-engine-must-provide). |
 | `status` | `active`, `revoked` or `removed`. |
 | `created`, `revoked` | Seconds since the epoch; `revoked` is when it was revoked or removed. |
-| `openvpn` | What only OpenVPN has: `ca_id`, the CA that issued the certificate, as the client's record says. Absent for a client made before v1.1, which has none. |
+| `openvpn` | What only OpenVPN has: `ca_id`, the CA that issued the certificate, as the client's record says. Absent for a client made before v2.0, which has none. |
 
 A part such as `openvpn` goes only with its own engine: a file where the two do not match is refused when it is read.
 
@@ -615,7 +615,7 @@ The job that reads the queue of the connection events (`darban events`) records 
 client was seen, ends links and kept files, and writes the log of `events.since`. After a restart of OpenVPN up to 253
 events wait at once, and whoever connects meanwhile waits behind them.
 
-Until version 1.1 the job started `darban-core` for each event, to write one line to the log, and each of them read the whole log. In CI,
+Until version 2.0 the job started `darban-core` for each event, to write one line to the log, and each of them read the whole log. In CI,
 253 events took 4 to 7 seconds with an empty log, and 37 to 54 seconds with one of 3.6 MB, just before it turns. Now each
 turn of the job is two calls to `internal/queue`, with the rest between them:
 

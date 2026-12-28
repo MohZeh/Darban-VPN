@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
-	"github.com/MohZeh/Darban-VPN/internal/identity"
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
+	"github.com/MohZeh/Darban-VPN/v2/internal/identity"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
 )
 
 // shaped checks a response that is ok: its result is of the verb's type, read strictly, and has the keys of the example in

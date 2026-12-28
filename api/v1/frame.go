@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
 )
 
 // Decode fills v, a pointer to a struct of this package, from data, as the core reads every document (H2): one

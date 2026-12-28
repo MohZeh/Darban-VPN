@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 )
 
 const (
@@ -130,7 +130,7 @@ var examples = map[string]ex{
 	"users.add_days":   {v1.UsersAddDaysParams{UserRef: v1.UserRef{User: userID, IfVersion: 7}, Days: 10, Reference: "request-1028"}, userWith(func(u *v1.User) { u.Version, u.Duration = 8, 40 })},
 	"users.add_volume": {v1.UsersAddVolumeParams{UserRef: v1.UserRef{User: userID}, Volume: 10 * gib}, userWith(func(u *v1.User) { u.Version, u.Volume = 8, 60*gib })},
 
-	"hello": {v1.NoParams{}, v1.Hello{API: "v1", Version: "1.1.0", Verbs: []string{"hello", "users.create", "users.list", "whoami"},
+	"hello": {v1.NoParams{}, v1.Hello{API: "v1", Version: "2.0.0", Verbs: []string{"hello", "users.create", "users.list", "whoami"},
 		Program: &service}},
 	"audit.list": {v1.AuditListParams{Verb: "users.create", Page: 1}, v1.Audit{Total: 1, Page: 1, Pages: 1,
 		Entries: []v1.AuditEntry{{ID: "4d6f8a0c2e1b43d5a7c9e1f3b5d7a9c0", Time: now, Caller: "socket", Channel: "person",
@@ -216,13 +216,13 @@ var examples = map[string]ex{
 		v1.UploadPart{Upload: uploadID, Received: 2097158, Expires: now + 900}},
 	"restore.upload": {v1.RestoreUploadParams{Upload: uploadID, Size: 2097158, SHA256: sha}, v1.RestoreRef{Restore: restoreID}},
 	"restore.preview": {restoreConfirm, v1.RestorePreview{Restore: restoreID, Created: now - 86400,
-		Version: "1.1.0", CAFingerprint: caFingerprint, Clients: 41, Users: 38, Persons: 3, Programs: 2, Clashes: []string{}, Unverified: true}},
+		Version: "2.0.0", CAFingerprint: caFingerprint, Clients: 41, Users: 38, Persons: 3, Programs: 2, Clashes: []string{}, Unverified: true}},
 	"restore.run":      {v1.RestoreRunParams{RestoreConfirmParams: restoreConfirm, AcceptUnverified: true}, job},
 	"restore.resume":   {v1.RestoreRef{Restore: unfinished}, job},
 	"restore.rollback": {v1.RestoreRef{Restore: unfinished}, job},
-	"update.list": {v1.NoParams{}, v1.Updates{Current: "1.1.0", State: v1.UpdatesNew, Checked: now - 600, Offered: []v1.Release{{Version: "1.1.1", Published: now - 7200}},
+	"update.list": {v1.NoParams{}, v1.Updates{Current: "2.0.0", State: v1.UpdatesNew, Checked: now - 600, Offered: []v1.Release{{Version: "2.0.1", Published: now - 7200}},
 		Previous: &v1.Previous{Version: "1.0.1", Possible: false, Code: "DRB-UPD-201"}}},
-	"update.run":      {v1.VersionParams{Version: "1.1.1"}, job},
+	"update.run":      {v1.VersionParams{Version: "2.0.1"}, job},
 	"update.rollback": {v1.NoParams{}, job},
 	"crl.fix":         {v1.NoParams{}, v1.CRLFixed{Revoked: 6, NextUpdate: now + 86400*30}},
 

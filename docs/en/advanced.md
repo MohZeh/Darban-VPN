@@ -22,7 +22,7 @@ The one-line command runs `curl` inside `sudo` on purpose. In the form `curl ...
 
 If you doubt a release, GitHub can check it with its own attestation: `gh release verify v1.0.1 --repo MohZeh/Darban-VPN`, and for a file you downloaded, `gh release verify-asset v1.0.1 get.sh --repo MohZeh/Darban-VPN`. The installer does not run these checks.
 
-From v1.1, a release also has signed build provenance for each file, which says that this repository's release workflow built it from the tagged commit. For a file you downloaded: `gh attestation verify darban-ovpn-amd64.tar.gz --repo MohZeh/Darban-VPN`.
+From v2.0, a release also has signed build provenance for each file, which says that this repository's release workflow built it from the tagged commit. For a file you downloaded: `gh attestation verify darban-ovpn-amd64.tar.gz --repo MohZeh/Darban-VPN`.
 
 ## Install a specific version
 
@@ -32,14 +32,14 @@ Use the address of that release. It installs its own version:
 sudo bash -c 'curl -fsSL https://github.com/MohZeh/Darban-VPN/releases/download/v1.0.1/get.sh | bash'
 ```
 
-A server never goes back to an older version by itself. You have to name the version, with `--version` and its number. From v1.1, the installer first looks at how this server keeps its data. When the version you named cannot read that data, it says so, installs nothing and changes nothing.
+A server never goes back to an older version by itself. You have to name the version, with `--version` and its number. From v2.0, the installer first looks at how this server keeps its data. When the version you named cannot read that data, it says so, installs nothing and changes nothing.
 
-### Going back from v1.1 to v1.0
+### Going back from v2.0 to v1.0
 
-**This is not possible.** v1.0 cannot read the data of v1.1. The names of clients, and the users and their profiles, would be lost.
+**This is not possible.** v1.0 cannot read the data of v2.0. The names of clients, and the users and their profiles, would be lost.
 
-- **v1.0 does not warn you.** Its installer is older than this rule, so it does not know that it must stop. Do not run an install command of v1.0 on a server that has v1.1. This also holds when you uninstalled only the tool, because its data is still on the server.
-- **Take a snapshot before the update.** Before you update from v1.0 to v1.1, take a snapshot of the whole server in your provider's panel. To go back, restore that snapshot.
+- **v1.0 does not warn you.** Its installer is older than this rule, so it does not know that it must stop. Do not run an install command of v1.0 on a server that has v2.0. This also holds when you uninstalled only the tool, because its data is still on the server.
+- **Take a snapshot before the update.** Before you update from v1.0 to v2.0, take a snapshot of the whole server in your provider's panel. To go back, restore that snapshot.
 - **After the snapshot is restored, check your clients.** The server is again as it was that day. A client you made after it is gone, and one you revoked after it works again: revoke it again.
 
 ## Install without questions
@@ -127,7 +127,7 @@ sudo darban enable-events
 
 **Trust boundary.** The queue takes what the user OpenVPN runs as writes. `server.conf` names that user, and `sudo darban status` says which it is:
 
-- **`darban-openvpn`**, on a server set up by v1.1 or later. Only root, and OpenVPN with its script, can write there. What is left is OpenVPN itself: if it were taken over, it could report what did not happen.
+- **`darban-openvpn`**, on a server set up by v2.0 or later. Only root, and OpenVPN with its script, can write there. What is left is OpenVPN itself: if it were taken over, it could report what did not happen.
 - **`nobody`**, on a server set up before that. An update does not change it. Any other program that runs as `nobody` on this server can write there too, so run no other service as `nobody` on such a server. A new install gives OpenVPN a user of its own.
 
 Whoever can write there can end a client's temporary link early, make the table of certificates show a wrong `LAST SEEN`, or fill the queue, so that links end only when their time is up. It can also report the end of a session that moved more than it did, and so use up a user's volume. Darban does not count what cannot be true: a session that began after now or before its profile was made, or more bytes than a connection can move in that time. Below that it cannot tell. It cannot open a link, let a client in, or touch a file outside the queue. Run nothing else as the user of OpenVPN, whichever it is.
@@ -381,7 +381,7 @@ It runs the same checks as a restore, in a temporary folder that is removed afte
 
 **The server address.** A backup holds the settings of the server it was made on, its address among them. When that address is not one of this server's own, the restore says so before it asks, and **Diagnostics** warn until you change it under **Settings › Server address**. Then send each profile again: one made with the old address connects to the old server. Behind NAT, where the public address of this server is on none of its interfaces, the tool cannot tell, and says nothing.
 
-Nothing changes until every check has passed: the archive must have the manifest of a backup of this tool, and may hold only the files above, as regular files of a limited size; each must match its checksum, and each is read as data of its kind, such as a certificate, a key, a setting or a record, and never run; the CA must be the one you named, with its private key; the server certificate must come from that CA. `server.conf` is written again from the template of this tool, with only its listeners (UDP, TCP or both), network, routing, DNS, ciphers, keepalive and log detail taken from the backup; any other line, such as `up`, refuses the whole restore. A shared TCP port is not restored: turn it on again in **Settings › OpenVPN protocol**. A Darban older than `v1.1.0` refuses a backup of a server with TCP, which is right: it cannot run one. A CRL that is missing, cannot be read or has expired is said so, and a new one is made with the restored CA.
+Nothing changes until every check has passed: the archive must have the manifest of a backup of this tool, and may hold only the files above, as regular files of a limited size; each must match its checksum, and each is read as data of its kind, such as a certificate, a key, a setting or a record, and never run; the CA must be the one you named, with its private key; the server certificate must come from that CA. `server.conf` is written again from the template of this tool, with only its listeners (UDP, TCP or both), network, routing, DNS, ciphers, keepalive and log detail taken from the backup; any other line, such as `up`, refuses the whole restore. A shared TCP port is not restored: turn it on again in **Settings › OpenVPN protocol**. A Darban older than `v2.0.0` refuses a backup of a server with TCP, which is right: it cannot run one. A CRL that is missing, cannot be read or has expired is said so, and a new one is made with the restored CA.
 
 **Changes after the backup.** When the server still has the same CA, the tool compares the backup with that CA's index and blocklist. A backup that does not know a certificate issued, or a revocation made, after it was made is older than the CA in use: the restore is refused, nothing changes, and the tool names each such client with its serial. Use a newer backup, or keep the CA in use. A certificate that only expired since, or one the backup has revoked, is fine.
 

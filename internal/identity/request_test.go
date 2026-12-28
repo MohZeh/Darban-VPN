@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MohZeh/Darban-VPN/internal/strictjson"
+	"github.com/MohZeh/Darban-VPN/v2/internal/strictjson"
 )
 
 // TestNoJSONSetsRechecked: only internal/auth sets Request.Rechecked, after the password again (B4-09). A document

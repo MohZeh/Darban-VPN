@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"testing"
 
-	v1 "github.com/MohZeh/Darban-VPN/api/v1"
+	v1 "github.com/MohZeh/Darban-VPN/v2/api/v1"
 )
 
 // holdRun takes the run file of a job, as the process of a job does, and returns what gives it back.

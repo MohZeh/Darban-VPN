@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/MohZeh/Darban-VPN/internal/records"
+	"github.com/MohZeh/Darban-VPN/v2/internal/records"
 )
 
 // TableOptions are what the table of "darban list" needs besides Options: what the manager in Bash knows of the
