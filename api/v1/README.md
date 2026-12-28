@@ -31,7 +31,8 @@ One request is one JSON document (`Request`), and it gets one answer (`Response`
 
 - `verb` names the verb and `params` holds its parameters, of the type `Lookup(verb).Params` gives (`{}` when it
   has none).
-- `request_id` makes a retried request act once. It is kept for 24 hours, but at most 20,000 are kept for all programs
+- `request_id` makes a retried request act once. One of a verb that only reads is not kept: such a request runs again each
+  time, and answers with what is there now. Any other is kept for 24 hours, but at most 20,000 are kept for all programs
   together. When they are full, the oldest that ended go first. One that is pending is never dropped to make room.
 - `reference`, in the params of `users.create`, `users.renew`, `users.addon`, `users.add_days` and `users.add_volume`, does the same
   for longer. It is kept in the record of the user: the last 1,000 of each user. It goes with a deleted user, and after a
@@ -48,7 +49,7 @@ One request is one JSON document (`Request`), and it gets one answer (`Response`
   `if_version` is only a precondition: the change is refused with `conflict` when the object changed.
 
 Every document is read with `Decode`. A key the type does not have, a key twice, or two keys that differ only in
-letter case are refused before anything is decoded (H2).
+letter case are refused before anything is decoded (H2). So is a document nested deeper than 64 levels.
 
 That is how the core reads a request. A program reads an answer the other way: it ignores a key it does not know, since the
 contract grows by new keys, and it skips a profile, a share or a session whose `engine` it does not know. So it decodes an

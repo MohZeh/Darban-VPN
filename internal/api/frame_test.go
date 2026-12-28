@@ -30,50 +30,78 @@ func TestARetryActsOnce(t *testing.T) {
 	calls := map[string]int{}
 	fail := true
 	f.Handlers = map[string]Handler{
-		"hello": stub(calls),
-		"jobs.list": func(s *Service, c *Call) (Outcome, error) {
-			calls["jobs.list"]++
+		"crl.fix": stub(calls),
+		"plans.remove": func(s *Service, c *Call) (Outcome, error) {
+			calls["plans.remove"]++
 			if fail {
 				fail = false
 				return Outcome{}, jobs.ErrBusy
 			}
-			return Outcome{Result: &v1.Jobs{Jobs: []v1.Job{}}}, nil
+			return Outcome{Result: &v1.Removed{ID: c.Params.(*v1.PlanRef).Plan}}, nil
 		},
 	}
 	ask := func(m member, verb, id, params string) v1.Response {
 		return f.by(m, v1.Request{Verb: verb, RequestID: id, Params: json.RawMessage(params)})
 	}
-	first := ask(f.owner, "hello", "order-1", `{}`)
-	again := ask(f.owner, "hello", "order-1", `{}`)
+	first := ask(f.owner, "crl.fix", "order-1", `{}`)
+	again := ask(f.owner, "crl.fix", "order-1", `{}`)
 	if first.Status != v1.StatusOK || again.Status != v1.StatusOK || !bytes.Equal(first.Result, again.Result) ||
-		again.RequestID != "order-1" || calls["hello"] != 1 {
-		t.Errorf("a retry: %+v, %+v, ran %d times", first, again, calls["hello"])
+		again.RequestID != "order-1" || calls["crl.fix"] != 1 {
+		t.Errorf("a retry: %+v, %+v, ran %d times", first, again, calls["crl.fix"])
 	}
-	other := f.add(identity.Viewer)
-	if resp := ask(other, "hello", "order-1", `{}`); resp.Status != v1.StatusOK || calls["hello"] != 2 {
-		t.Errorf("the same ID of another caller is theirs: %+v, ran %d times", resp, calls["hello"])
+	other := f.add(identity.Operator)
+	if resp := ask(other, "crl.fix", "order-1", `{}`); resp.Status != v1.StatusOK || calls["crl.fix"] != 2 {
+		t.Errorf("the same ID of another caller is theirs: %+v, ran %d times", resp, calls["crl.fix"])
 	}
 	// The same ID with another request.
-	if resp := ask(f.owner, "jobs.list", "order-1", `{}`); resp.Code != code(t, "request_id_used") || calls["jobs.list"] != 0 {
+	if resp := ask(f.owner, "plans.remove", "order-1", `{"plan":"a"}`); resp.Code != code(t, "request_id_used") || calls["plans.remove"] != 0 {
 		t.Errorf("the ID with another verb: %+v", resp)
 	}
 	// A failure changed nothing: the ID is given back, and the retry runs.
-	if resp := ask(f.owner, "jobs.list", "order-2", `{"state":"done"}`); resp.Code != code(t, "busy") {
+	if resp := ask(f.owner, "plans.remove", "order-2", `{"plan":"a"}`); resp.Code != code(t, "busy") {
 		t.Errorf("the first try: %+v", resp)
 	}
-	if resp := ask(f.owner, "jobs.list", "order-2", `{"state":"done"}`); resp.Status != v1.StatusOK || calls["jobs.list"] != 2 {
-		t.Errorf("the retry after a failure: %+v, ran %d times", resp, calls["jobs.list"])
+	if resp := ask(f.owner, "plans.remove", "order-2", `{"plan":"a"}`); resp.Status != v1.StatusOK || calls["plans.remove"] != 2 {
+		t.Errorf("the retry after a failure: %+v, ran %d times", resp, calls["plans.remove"])
 	}
-	if resp := ask(f.owner, "jobs.list", "order-2", `{"state":"failed"}`); resp.Code != code(t, "request_id_used") || calls["jobs.list"] != 2 {
+	if resp := ask(f.owner, "plans.remove", "order-2", `{"plan":"b"}`); resp.Code != code(t, "request_id_used") || calls["plans.remove"] != 2 {
 		t.Errorf("the ID with other params: %+v", resp)
 	}
 	// Root's IDs are root's.
-	f.Handlers["persons.list"] = stub(calls)
 	for range 2 {
-		f.send(Sudo, v1.Request{Verb: "persons.list", RequestID: "order-1"})
+		f.send(Sudo, v1.Request{Verb: "plans.remove", RequestID: "order-1", Params: json.RawMessage(`{"plan":"a"}`)})
 	}
-	if calls["persons.list"] != 1 {
-		t.Errorf("root's retry ran %d times", calls["persons.list"])
+	if calls["plans.remove"] != 3 {
+		t.Errorf("root's retry ran %d times", calls["plans.remove"]-2)
+	}
+}
+
+// A verb that only reads keeps no request_id: asked again with the same one it runs again, whatever it is asked, and
+// answers with what is there now. So a user taken from a service is not_found to it at once, also under the ID of a request
+// that showed them.
+func TestAReadIsAnsweredAnewEachTime(t *testing.T) {
+	srv := newServer(t)
+	params := fmt.Sprintf(`{"user":%q}`, srv.sara)
+	var u v1.User
+	if result(t, srv.withID(srv.mine, "users.get", "look", params), &u); u.Name != "Sara" {
+		t.Fatalf("the user: %+v", u)
+	}
+	result(t, srv.as(srv.owner, "users.rename", fmt.Sprintf(`{"user":%q,"name":"Sara B"}`, srv.sara)), &u)
+	if result(t, srv.withID(srv.mine, "users.get", "look", params), &u); u.Name != "Sara B" {
+		t.Errorf("the same request after a change: %+v", u)
+	}
+	result(t, srv.as(srv.owner, "users.assign", params), &u)
+	notFound(t, "the same request after the user was taken", srv.withID(srv.mine, "users.get", "look", params))
+	if resp := srv.withID(srv.mine, "users.list", "look", `{}`); resp.Status != v1.StatusOK || resp.RequestID != "look" {
+		t.Errorf("the same ID for another read: %+v", resp)
+	}
+	if _, err := os.Stat(filepath.Join(srv.Dir, RequestsFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a read is in the store of request IDs: %v", err)
+	}
+	for name := range readOnly {
+		if shownOnce[name] {
+			t.Errorf("%s only reads, and its response is said to be withheld", name)
+		}
 	}
 }
 
@@ -82,10 +110,10 @@ func TestARetryActsOnce(t *testing.T) {
 func TestARetryOfARequestStillRunning(t *testing.T) {
 	f := newFixture(t)
 	calls := map[string]int{}
-	f.Handlers = map[string]Handler{"hello": stub(calls)}
-	req := v1.Request{Verb: "hello", RequestID: "slow", Session: session(f.owner), Params: json.RawMessage(`{}`)}
+	f.Handlers = map[string]Handler{"crl.fix": stub(calls)}
+	req := v1.Request{Verb: "crl.fix", RequestID: "slow", Session: session(f.owner), Params: json.RawMessage(`{}`)}
 	c := &Call{Way: Socket, Request: identity.Request{Channel: identity.ByPerson, Actor: identity.Actor{Person: f.owner.id}}}
-	c.Verb, _ = v1.Lookup("hello")
+	c.Verb, _ = v1.Lookup("crl.fix")
 	if b, stored, err := f.begin(c, &req); err != nil || b == nil || stored != nil {
 		t.Fatalf("begin: %v, %v, %v", b, stored, err)
 	}
@@ -100,8 +128,8 @@ func TestARetryOfARequestStillRunning(t *testing.T) {
 			t.Errorf("after PendingLife: %+v", resp)
 		}
 	}
-	if calls["hello"] != 0 {
-		t.Errorf("an interrupted request ran again %d times", calls["hello"])
+	if calls["crl.fix"] != 0 {
+		t.Errorf("an interrupted request ran again %d times", calls["crl.fix"])
 	}
 }
 
@@ -146,7 +174,8 @@ func TestTheRequestIDsKeepNoSecret(t *testing.T) {
 // H6: a store of the frame that lacks a key is damaged, not empty: the request is refused, and the file is left as it was.
 func TestAStoreThatLacksAKeyIsNotEmpty(t *testing.T) {
 	f := newFixture(t)
-	if resp := f.withID(f.owner, "hello", "before", `{}`); resp.Status != v1.StatusOK {
+	f.Handlers = map[string]Handler{"crl.fix": stub(map[string]int{})}
+	if resp := f.withID(f.owner, "crl.fix", "before", `{}`); resp.Status != v1.StatusOK {
 		t.Fatalf("with whole stores: %+v", resp)
 	}
 	for file, list := range map[string]string{RateFile: "buckets", RequestsFile: "requests"} {
@@ -159,7 +188,7 @@ func TestAStoreThatLacksAKeyIsNotEmpty(t *testing.T) {
 			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if resp := f.withID(f.owner, "hello", "after", `{}`); resp.Error != "internal" {
+			if resp := f.withID(f.owner, "crl.fix", "after", `{}`); resp.Error != "internal" {
 				t.Errorf("%s of %s: %+v", file, text, resp)
 			}
 			if now, _ := os.ReadFile(path); string(now) != text {
@@ -170,7 +199,7 @@ func TestAStoreThatLacksAKeyIsNotEmpty(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if resp := f.withID(f.owner, "hello", "after", `{}`); resp.Status != v1.StatusOK {
+	if resp := f.withID(f.owner, "crl.fix", "after", `{}`); resp.Status != v1.StatusOK {
 		t.Errorf("with the whole stores back: %+v", resp)
 	}
 }
@@ -336,6 +365,25 @@ func TestTheAuditTurnsOver(t *testing.T) {
 	all, err := f.auditEntries()
 	if err != nil || all[len(all)-1].Verb != "hello" {
 		t.Errorf("after turning over: %v", err)
+	}
+	// Both files are read under the lock an entry is written under, so none turns over between them.
+	unlock, err := lock(filepath.Join(f.Dir, AuditFile+".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan int)
+	go func() {
+		again, _ := f.auditEntries()
+		read <- len(again)
+	}()
+	select {
+	case <-read:
+		t.Error("the audit was read while an entry was being written")
+	case <-time.After(100 * time.Millisecond):
+		unlock()
+		if n := <-read; n != len(all) {
+			t.Errorf("%d entries, want %d", n, len(all))
+		}
 	}
 }
 

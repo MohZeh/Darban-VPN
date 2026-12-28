@@ -176,6 +176,31 @@ func TestARecordThatIsNotAFileIsDamaged(t *testing.T) {
 	}
 }
 
+// A write whose folder cannot be synced is in place, and says so with an error of its own. Any other error of a write
+// leaves the old file.
+func TestAWriteTheDiskDoesNotConfirm(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record")
+	if err := Write(path, []byte("a=1\n")); err != nil {
+		t.Fatal(err)
+	}
+	restore := SyncForTests(func(string) error { return errors.New("the disk is broken") })
+	defer restore()
+	if err := Write(path, []byte("a=2\n")); !errors.Is(err, ErrUnsynced) {
+		t.Errorf("a write without the sync of its folder: %v", err)
+	}
+	if got := readText(t, path); got != "a=2\n" {
+		t.Errorf("the file holds %q", got)
+	}
+	// A folder in the place of the file: the rename fails.
+	taken := filepath.Join(t.TempDir(), "taken")
+	if err := os.MkdirAll(filepath.Join(taken, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(taken, []byte("a=1\n")); err == nil || errors.Is(err, ErrUnsynced) {
+		t.Errorf("a write that put nothing in place: %v", err)
+	}
+}
+
 func TestClientGet(t *testing.T) {
 	dir := t.TempDir()
 	if rc, out, _ := call(t, "", "client", "get", "--dir", dir, "--id", newID); rc != 0 || out != "none\n" {

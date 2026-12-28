@@ -267,7 +267,8 @@ Networks break. The program cannot always know if a request arrived. Two things 
 - **`request_id`** is your ID of one request, up to 64 letters, digits and `. _ : -`. Send it again with the very same
   request after a timeout, and the server answers what it did the first time, without doing it twice. Use a new one for
   each new request. The server keeps an ID for 24 hours, but at most 20,000 for all programs together. When they are full, the
-  oldest finished ones go first. A request that is not finished keeps its ID.
+  oldest finished ones go first. A request that is not finished keeps its ID. A request that only reads, such as `users.get`,
+  needs none: it always answers with what is there now, also with an ID that was used before.
 - **`reference`** is your ID of the thing you sell, such as an order number, on `users.create`. A second `users.create`
   with the same `reference` answers with the user the first one made, even days later and with another `request_id`. So a
   customer who pays once gets one user. `users.renew`, `users.add_days`, `users.add_volume` and `users.addon` take one too:

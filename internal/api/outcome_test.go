@@ -80,22 +80,22 @@ func TestAFullLedgerDropsNoPendingRequest(t *testing.T) {
 	generous(t)
 	caps(t, 3, 1<<20)
 	calls := map[string]int{}
-	f.Handlers = map[string]Handler{"hello": stub(calls)}
-	f.interrupted("hello", "oldest")
+	f.Handlers = map[string]Handler{"crl.fix": stub(calls)}
+	f.interrupted("crl.fix", "oldest")
 	for _, id := range []string{"a", "b", "c"} {
 		f.now = f.now.Add(time.Second)
-		if resp := f.withID(f.owner, "hello", id, `{}`); resp.Status != v1.StatusOK {
+		if resp := f.withID(f.owner, "crl.fix", id, `{}`); resp.Status != v1.StatusOK {
 			t.Fatalf("%s: %+v", id, resp)
 		}
 	}
 	if got := states(f.kept()); got[statePending] != 1 || got[stateDone] != 2 {
 		t.Errorf("the full ledger holds %v", got)
 	}
-	if resp := f.withID(f.owner, "hello", "oldest", `{}`); resp.Error != "request_pending" || calls["hello"] != 3 {
-		t.Errorf("the pending one again: %+v, ran %d times", resp, calls["hello"])
+	if resp := f.withID(f.owner, "crl.fix", "oldest", `{}`); resp.Error != "request_pending" || calls["crl.fix"] != 3 {
+		t.Errorf("the pending one again: %+v, ran %d times", resp, calls["crl.fix"])
 	}
-	if resp := f.withID(f.owner, "hello", "c", `{}`); resp.Status != v1.StatusOK || calls["hello"] != 3 {
-		t.Errorf("the latest again: %+v, ran %d times", resp, calls["hello"])
+	if resp := f.withID(f.owner, "crl.fix", "c", `{}`); resp.Status != v1.StatusOK || calls["crl.fix"] != 3 {
+		t.Errorf("the latest again: %+v, ran %d times", resp, calls["crl.fix"])
 	}
 }
 
@@ -105,20 +105,20 @@ func TestALedgerOfPendingRequestsRefusesANewOne(t *testing.T) {
 	generous(t)
 	caps(t, 2, 1<<20)
 	calls := map[string]int{}
-	f.Handlers = map[string]Handler{"hello": stub(calls)}
-	f.interrupted("hello", "one")
-	f.interrupted("hello", "two")
+	f.Handlers = map[string]Handler{"crl.fix": stub(calls)}
+	f.interrupted("crl.fix", "one")
+	f.interrupted("crl.fix", "two")
 	for range 2 {
-		if resp := f.withID(f.owner, "hello", "three", `{}`); resp.Error != "unavailable" || calls["hello"] != 0 {
-			t.Errorf("a new request: %+v, ran %d times", resp, calls["hello"])
+		if resp := f.withID(f.owner, "crl.fix", "three", `{}`); resp.Error != "unavailable" || calls["crl.fix"] != 0 {
+			t.Errorf("a new request: %+v, ran %d times", resp, calls["crl.fix"])
 		}
 	}
 	for _, id := range []string{"one", "two"} {
-		if resp := f.withID(f.owner, "hello", id, `{}`); resp.Error != "request_pending" {
+		if resp := f.withID(f.owner, "crl.fix", id, `{}`); resp.Error != "request_pending" {
 			t.Errorf("%s: %+v", id, resp)
 		}
 	}
-	if resp := f.as(f.owner, "hello", `{}`); resp.Status != v1.StatusOK {
+	if resp := f.as(f.owner, "crl.fix", `{}`); resp.Status != v1.StatusOK {
 		t.Errorf("a request without an ID: %+v", resp)
 	}
 	// They are as old as every other ID in the end.
@@ -140,15 +140,15 @@ func TestLargeResponsesLeaveAFileThatIsRead(t *testing.T) {
 	generous(t)
 	caps(t, 100, 8<<10)
 	calls, size := 0, 3000
-	f.Handlers = map[string]Handler{"hello": func(s *Service, c *Call) (Outcome, error) {
+	f.Handlers = map[string]Handler{"plans.remove": func(s *Service, c *Call) (Outcome, error) {
 		calls++
-		return Outcome{Result: &v1.Hello{API: "v1", Version: strings.Repeat("<", size/6), Verbs: []string{}}}, nil
+		return Outcome{Result: &v1.Removed{ID: strings.Repeat("<", size/6)}}, nil
 	}}
-	f.interrupted("hello", "pending")
+	f.interrupted("plans.remove", "pending")
 	ask := func(id string) v1.Response {
 		t.Helper()
 		f.now = f.now.Add(time.Second)
-		resp := f.withID(f.owner, "hello", id, `{}`)
+		resp := f.withID(f.owner, "plans.remove", id, `{"plan":"a"}`)
 		f.kept()
 		return resp
 	}
@@ -204,6 +204,67 @@ func TestAResponseThatCannotBeKeptLeavesTheRequestPending(t *testing.T) {
 	}
 	if resp := f.withID(f.owner, "profiles.revoke", "once", `{"user":"u","profile":"p"}`); resp.Error != "request_pending" || calls != 1 {
 		t.Errorf("the retry: %+v, ran %d times", resp, calls)
+	}
+}
+
+// broken has the sync of the folder dir fail, as on a disk with a fault, until the function it returns is called.
+func broken(dir string) func() {
+	return ledger.SyncForTests(func(d string) error {
+		if filepath.Clean(d) == filepath.Clean(dir) {
+			return errors.New("input/output error")
+		}
+		return nil
+	})
+}
+
+// A change that was written, and that the disk did not confirm, is there for every reader and may still be lost: its effect
+// is not known, never failed, and no retry of it runs. A verb that only reads is failed.
+func TestAChangeTheDiskDidNotConfirmIsNotFailed(t *testing.T) {
+	srv := newServer(t)
+	create := `{"name":"Gold","kind":"base","volume":5,"duration":30,"profiles":1}`
+	restore := broken(srv.Host.Users.Dir)
+	defer restore()
+	resp := srv.withID(srv.owner, "plans.create", "plan-1", create)
+	if resp.Status != v1.StatusPartial || len(resp.Partial) != 1 || resp.Partial[0].What != partOutcome ||
+		strings.Contains(resp.Partial[0].Detail, srv.Host.Users.Dir) {
+		t.Errorf("the change: %+v", resp)
+	}
+	restore()
+	if resp := srv.withID(srv.owner, "plans.create", "plan-1", create); resp.Error != "request_pending" || resp.Until != 0 {
+		t.Errorf("the retry: %+v", resp)
+	}
+	var plans v1.Plans
+	if result(t, srv.as(srv.owner, "plans.list", `{}`), &plans); len(plans.Plans) != 1 || plans.Plans[0].Name != "Gold" {
+		t.Errorf("the plans: %+v", plans)
+	}
+	srv.Handlers = map[string]Handler{"plans.list": func(*Service, *Call) (Outcome, error) {
+		return Outcome{}, fmt.Errorf("a store: %w", ledger.ErrUnsynced)
+	}}
+	if resp := srv.as(srv.owner, "plans.list", `{}`); resp.Error != "internal" {
+		t.Errorf("a read: %+v", resp)
+	}
+}
+
+// The stores of the frame on such a disk: a request whose ID may be lost does not run, and gets its ID back; a rate limit
+// goes on.
+func TestARequestIDTheDiskDidNotConfirmIsGivenBack(t *testing.T) {
+	f := newFixture(t)
+	generous(t)
+	calls := f.stubs()
+	shop := f.service("Shop", identity.ReachOwn)
+	restore := broken(f.Dir)
+	defer restore()
+	for range 2 {
+		if resp := f.withID(shop, "users.suspend", "one", `{"user":"u"}`); resp.Error != "internal" || calls["users.suspend"] != 0 {
+			t.Errorf("without its ID kept: %+v, ran %d times", resp, calls["users.suspend"])
+		}
+	}
+	if resp := f.by(shop, v1.Request{Verb: "users.suspend", Params: json.RawMessage(`{"user":"u"}`)}); resp.Status != v1.StatusOK {
+		t.Errorf("without an ID: %+v", resp)
+	}
+	restore()
+	if resp := f.withID(shop, "users.suspend", "one", `{"user":"u"}`); resp.Status != v1.StatusOK || calls["users.suspend"] != 2 {
+		t.Errorf("with the disk well again: %+v, ran %d times", resp, calls["users.suspend"])
 	}
 }
 
