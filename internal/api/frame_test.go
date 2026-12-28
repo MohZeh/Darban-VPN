@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -266,6 +267,15 @@ func TestTheAudit(t *testing.T) {
 	json.Unmarshal(resp.Result, &list)
 	if list.Page != 2 || list.Pages != 3 || len(list.Entries) != 2 {
 		t.Errorf("a page: %+v", list)
+	}
+	// Past the end: no entries and the right totals, also where the page times its length is more than an int holds.
+	for _, page := range []int{4, math.MaxInt/2 + 1, math.MaxInt - 1, math.MaxInt} {
+		list = v1.Audit{}
+		resp = f.as(f.owner, "audit.list", fmt.Sprintf(`{"verb":"persons.add","per_page":2,"page":%d}`, page))
+		if resp.Status != v1.StatusOK || json.Unmarshal(resp.Result, &list) != nil || list.Entries == nil || len(list.Entries) != 0 ||
+			list.Total != 1 || list.Pages != 1 || list.Page != page {
+			t.Errorf("page %d: %+v", page, resp)
+		}
 	}
 	if resp := f.as(f.owner, "audit.list", `{"per_page":1000}`); resp.Code != code(t, "invalid") {
 		t.Errorf("too long a page: %+v", resp)

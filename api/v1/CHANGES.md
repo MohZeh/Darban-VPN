@@ -341,7 +341,7 @@ the contract only grows (README.md).
     a console has none. `Program` shows it. `whoami` of a service and `programs.get` also give `active_users`, which is left out
     when it cannot be told.
   - `users.create`, `users.add_days`, `users.add_volume` and `users.addon` take `reference`, 1 to 64 letters, digits and
-    `. _ : -`. The same request again with it changes nothing and is `ok`, however late.
+    `. _ : -`. The same request again with it changes nothing and is `ok`, for as long as it is kept (2026-12-28).
   - Two codes are added: `user_limit_reached` (DRB-USER-302), a service at its `max_users`, and `reference_used`
     (DRB-USER-207), a reference that named another request before.
 
@@ -430,3 +430,16 @@ the contract only grows (README.md).
   listed, and the same verb again finishes it. The others are `crl`, `links`, `profile` and `session`. No code is added. This is an addition.
   - Afterwards the user is `not_found` for every verb, `reference` of their `users.create` makes a new user, and `events.since` gives their events only to who
     reaches every user. `usage.server` keeps the bytes of their last 24 hours.
+
+## 2026-12-28
+
+- A `users.create` asked again with its `reference` is `partial`, with the part `profile`, when the user has had fewer profiles than
+  the request asks for: the first request stopped between them. It was `ok`. The profiles revoked or removed since count, so a user
+  who lost one later is still `ok`. Nothing is added by the retry: add the rest with `profiles.add`. The other verbs that take a
+  `reference` stay as they were: each writes its change whole.
+- `audit.list` answers any `page` past the end with no entries and the right `total` and `pages`, as `users.list` does.
+- The text says how long the two IDs of a request are kept. Nothing about it changed.
+  - `reference` is kept in the record of the user. A user keeps the last 1,000. They go with a deleted user, and after a restore
+    they are as old as the backup. After that the same request acts again.
+  - `request_id` is kept for 24 hours, but at most 20,000 are kept for all programs together. When they are full, the oldest that
+    ended go first. One that is pending is never dropped to make room.

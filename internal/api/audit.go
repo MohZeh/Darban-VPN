@@ -155,7 +155,9 @@ func auditList(s *Service, c *Call) (Outcome, error) {
 	}
 	out := v1.Audit{Entries: []v1.AuditEntry{}, Total: len(match), Page: page, Pages: (len(match) + per - 1) / per,
 		Bans: []v1.Ban{}}
-	if from := (page - 1) * per; from < len(match) {
+	// Compared before it is multiplied: a page far past the end is empty, however large its number.
+	if page <= out.Pages {
+		from := (page - 1) * per
 		out.Entries = match[from:min(from+per, len(match))]
 	}
 	if s.Bans != nil {

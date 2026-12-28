@@ -43,7 +43,8 @@ const (
 	// (profiles.revoke, profiles.remove, users.delete), none was opened after the password was set (auth.setup), or those of a
 	// program or of a person could not be ended after a change (programs.*, persons.*, account.*).
 	partSession = "session"
-	// partProfile: the profile is revoked, and is still listed (profiles.remove). darban says it in the same word.
+	// partProfile: the profile is revoked, and is still listed (profiles.remove), or the user was made with fewer profiles
+	// than were asked for (users.create). darban says it in the same word.
 	partProfile = "profile"
 	// partUser: certificates of the user are revoked, and the user is still listed (users.delete). darban says it in the
 	// same word.

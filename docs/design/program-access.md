@@ -141,7 +141,8 @@ removed and their days have not ended, suspended or not.
 ## A request that acts once: `reference`
 
 A program asks for a user, and the connection is lost before the answer. It cannot know whether the user was made. With a
-`reference`, a text of its own, it just asks again: a day or a month later, the core makes no second user.
+`reference`, a text of its own, it just asks again: a day or a month later, the core makes no second user, for as long as it
+keeps the reference (below).
 
 `users.create`, `users.add_days`, `users.add_volume`, `users.addon` and `users.renew` take one: 1 to 64 letters, digits and `. _ : -`, and
 nothing that looks like a program's key.
@@ -149,6 +150,7 @@ nothing that looks like a program's key.
 | Asked again with the same reference | Answer |
 | --- | --- |
 | The same verb and the same params | `ok`, with the user as they are now. Nothing is changed and no certificate is issued. |
+| A `users.create` whose user has had fewer profiles than it asks for | `partial`, with the part `profile`. Nothing is changed. Every profile the user ever had counts, the revoked and the removed ones too. |
 | Other params, or another verb | `reference_used`. Nothing is changed. |
 | A `users.create` whose user the caller no longer reaches | `reference_used`, and nothing is told of the user. No second one is made. |
 
@@ -161,7 +163,8 @@ nothing that looks like a program's key.
   share the server's own.
 - **How long.** Each user keeps the last 1,000. The oldest then goes, and a request that names that one acts again.
 - **A deleted user** takes their references with them (`users.delete`). So the same `users.create`, with the same reference, makes a new user.
-- **Not a `request_id`.** That one gives back the same answer for 24 hours, for any verb. A request may carry both. One whose
+- **A restore** brings back the references of the backup. A request done after it is not known, and acts again.
+- **Not a `request_id`.** That one gives back the same answer for 24 hours at most, for any verb. A request may carry both. One whose
   `request_id` is `request_pending`, because the core stopped, is sent again with a new `request_id` and the same `reference`.
 - **Not shown.** No verb lists references. The core does not know what the text stands for, so put nothing private in it.
 
@@ -171,7 +174,8 @@ nothing that looks like a program's key.
 
 - **Before the certificate is signed:** nothing was made. The retry makes the user.
 - **After the user is written:** the retry is answered with that user. If the request asked for more profiles and the stop came
-  between them, the user has fewer; add the rest with `profiles.add`.
+  between them, the user has fewer. The answer is then `partial` and says how many; add the rest with `profiles.add`. An add-on
+  has no such stop: its profiles, its values and its reference are put on the user in one write.
 - **Between the two:** there is a valid certificate that belongs to no user yet. The retry is `conflict`, because the name is
   in use, and it stays so: no second user and no second certificate are made. The owner has two ways out:
   - Revoke the certificate, from menu 4. That frees the name, and the next retry makes the user.

@@ -4,6 +4,7 @@ package api
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -15,7 +16,8 @@ import (
 )
 
 // #134: a reference goes to darban with the digest of the whole request, every profile in it. A request that made its user
-// before is answered with them, and no further profile is added.
+// before is answered with them, and no further profile is added. It is partial while the user has had fewer profiles than
+// it asks for, and one that was taken away since was made.
 func TestACreateWithAReferenceThroughTheInterface(t *testing.T) {
 	srv := newServer(t)
 	srv.answer = doc("user create", "ok", 0, "null", made(srv.sara))
@@ -30,16 +32,41 @@ func TestACreateWithAReferenceThroughTheInterface(t *testing.T) {
 	}
 	srv.asked = nil
 	srv.answer = doc("user create", "ok", 0, "null", fmt.Sprintf(`{"kind":"user","fields":{"id":%q,"event":"again"}}`, srv.sara))
-	// Another request_id, or none: the reference is enough.
-	for _, id := range []string{"", "other"} {
+	// Another request_id, or none: the reference is enough. The first request stopped after its first profile.
+	again := func(when, id string, status v1.Status, profiles int) {
+		t.Helper()
 		got = v1.User{}
 		resp := srv.withID(srv.mine, "users.create", id, params)
 		result(t, resp, &got)
-		if resp.Status != v1.StatusOK || got.ID != srv.sara || got.Program != srv.mine.id || len(got.Profiles) != 1 {
-			t.Errorf("asked again: %+v", resp)
+		if resp.Status != status || got.ID != srv.sara || got.Program != srv.mine.id || len(got.Profiles) != profiles {
+			t.Errorf("%s: %+v", when, resp)
+		}
+		if status == v1.StatusPartial && (len(resp.Partial) != 1 || resp.Partial[0].What != partProfile || resp.Partial[0].ID != srv.sara ||
+			!strings.Contains(resp.Partial[0].Detail, "1 of the 2 profiles") || !strings.Contains(resp.Partial[0].Detail, "profiles.add")) {
+			t.Errorf("%s: what is said to be left: %+v", when, resp.Partial)
 		}
 	}
-	if len(srv.asked) != 2 || srv.asked[1][1] != "create" {
+	again("after a stop between the profiles", "", v1.StatusPartial, 1)
+	again("the same with another request_id", "other", v1.StatusPartial, 1)
+	// The second profile is made, and then revoked, and then removed: it was made, so nothing is left.
+	second := func(status string, revoked int) {
+		srv.set(srv.sara, func(u map[string]any) {
+			first := u["profiles"].([]any)[0].(map[string]any)
+			more := maps.Clone(first)
+			more["id"], more["name"], more["status"] = "m4n7q2rk8x5zt9wb", "Laptop", status
+			if revoked > 0 {
+				more["revoked"] = revoked
+			}
+			u["profiles"] = []any{first, more}
+		})
+	}
+	second(users.ProfileActive, 0)
+	again("with every profile", "all", v1.StatusOK, 2)
+	second(users.ProfileRevoked, 1796077800)
+	again("with one revoked", "revoked", v1.StatusOK, 2)
+	second(users.ProfileRemoved, 1796077800)
+	again("with one removed", "removed", v1.StatusOK, 1)
+	if len(srv.asked) != 5 || slices.ContainsFunc(srv.asked, func(a []string) bool { return a[0] != "user" || a[1] != "create" }) {
 		t.Errorf("a profile was added on a retry: %q", srv.asked)
 	}
 	before := len(srv.asked)

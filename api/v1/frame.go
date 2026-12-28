@@ -23,7 +23,8 @@ func Decode(data []byte, v any) error { return strictjson.Decode(data, v) }
 // the password itself, and only the core decides.
 type Request struct {
 	Verb string `json:"verb"`
-	// RequestID makes a retried request act once (G8b).
+	// RequestID makes a retried request act once, for as long as it is kept (G8b): 24 hours, and at most 20,000 IDs of
+	// all callers together. When they are full the oldest that ended go first, and one that is pending never does.
 	RequestID string `json:"request_id,omitempty"`
 	// Program is the key of the program that asks: always over the socket, never over sudo.
 	Program *ProgramKey `json:"program,omitempty"`

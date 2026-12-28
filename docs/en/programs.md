@@ -262,12 +262,25 @@ When a customer pays again, `users.renew` gives the same user new days and a new
 Networks break. The program cannot always know if a request arrived. Two things make a retry safe:
 
 - **`request_id`** is your ID of one request, up to 64 letters, digits and `. _ : -`. Send it again with the very same
-  request after a timeout, and the server answers what it did the first time, without doing it twice. It is kept for 24
-  hours. Use a new one for each new request.
+  request after a timeout, and the server answers what it did the first time, without doing it twice. Use a new one for
+  each new request. The server keeps an ID for 24 hours, but at most 20,000 for all programs together. When they are full, the
+  oldest finished ones go first. A request that is not finished keeps its ID.
 - **`reference`** is your ID of the thing you sell, such as an order number, on `users.create`. A second `users.create`
   with the same `reference` answers with the user the first one made, even days later and with another `request_id`. So a
-  customer who pays once gets one user, whatever happens in between. `users.renew`, `users.add_days`, `users.add_volume`
-  and `users.addon` take one too: one order renews a user once.
+  customer who pays once gets one user. `users.renew`, `users.add_days`, `users.add_volume` and `users.addon` take one too:
+  one order renews a user once.
+
+**A second `users.create` may answer `partial`**, with `profile`. The first request then stopped before it made every profile you
+asked for. The server adds none by itself: make the missing ones with `profiles.add`. A profile that was made and removed
+later is not missing.
+
+**A `reference` does not last for ever.** The server keeps it in the record of the user:
+
+- A user keeps the last 1,000. The oldest then goes.
+- When a user is deleted, their references go too.
+- After a backup is restored, only the references from before the backup are there.
+
+The same request then acts again. So also keep your own record of the orders you have done, and check it after a restore.
 
 Send a `request_id` with every request that changes something, and a `reference` with every `users.create` and
 `users.renew` that comes from an order.

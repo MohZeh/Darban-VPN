@@ -14,9 +14,10 @@ import (
 )
 
 // References (#134, docs/design/program-access.md): a request of users.create, users.add_days, users.add_volume,
-// users.addon or users.renew may name one, a text of the caller's own, and then acts once, however late it is asked again.
-// The reference is kept in the user's file, in the same write as the change, so there is never one without the other. The store does
-// not know what the text means, and no verb shows it.
+// users.addon or users.renew may name one, a text of the caller's own, and then acts once for as long as the reference is kept.
+// The reference is kept in the user's file, in the same write as the change, so there is never one without the other: it is one of
+// the last MaxReferences, goes with a deleted user, and after a restore is as old as the backup. The store does not know what the
+// text means, and no verb shows it.
 
 // MaxReferences is how many references a user's file keeps: past it the oldest goes, and a request that names that one
 // again acts again.
