@@ -61,7 +61,7 @@ func asked(t *testing.T, name, reference string) NewUser {
 	return NewUser{Name: name, Duration: &days, Volume: &volume, Reference: reference, Profiles: []NewProfile{{ID: cn(t)}}}
 }
 
-// #134: a users.create with a reference makes one user, however late it is asked again. Other params, another verb and
+// #134: a users.create with a reference makes one user, also when it is asked again months later. Other params, another verb and
 // another program are told apart.
 func TestACreateWithAReferenceActsOnce(t *testing.T) {
 	f := newShops(t)

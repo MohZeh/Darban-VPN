@@ -31,7 +31,11 @@ One request is one JSON document (`Request`), and it gets one answer (`Response`
 
 - `verb` names the verb and `params` holds its parameters, of the type `Lookup(verb).Params` gives (`{}` when it
   has none).
-- `request_id` makes a retried request act once.
+- `request_id` makes a retried request act once. It is kept for 24 hours, but at most 20,000 are kept for all programs
+  together. When they are full, the oldest that ended go first. One that is pending is never dropped to make room.
+- `reference`, in the params of `users.create`, `users.renew`, `users.addon`, `users.add_days` and `users.add_volume`, does the same
+  for longer. It is kept in the record of the user: the last 1,000 of each user. It goes with a deleted user, and after a
+  restore it is as old as the backup.
 - `program` holds the key of the program that asks. Every request over the socket has it. The owner makes a program, and is
   shown its key once. A service, such as a shop or a bot, acts for itself and sends nothing more. A console, which
   persons sign in through, adds `session` (the core session token, the channel and the address from its own connection).

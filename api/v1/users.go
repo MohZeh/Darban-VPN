@@ -155,10 +155,17 @@ type NewProfile struct {
 // here wins over the plan's.
 //
 // Reference, here and in users.add_days, users.add_volume, users.addon and users.renew, is a text of the caller's own that makes the
-// request act once, however late it is asked again: 1 to 64 letters, digits and . _ : -. It belongs to the program that
+// request act once for as long as it is kept: 1 to 64 letters, digits and . _ : -. It belongs to the program that
 // sent it; the persons and root share one set. The same request again changes nothing, and is answered with the user as
-// they are now. Any other request with it is reference_used. Unlike request_id it has no end: a user's file keeps the
-// last 1,000. Both may be sent. It is not shown by any verb.
+// they are now. Any other request with it is reference_used. Both it and a request_id may be sent. It is not shown by any verb.
+//
+// A users.create asked again is partial, with the part "profile", when the user has had fewer profiles than it asks
+// for: the first request stopped between them. The ones revoked or removed since count. Nothing is added by itself:
+// add the rest with profiles.add.
+//
+// A reference is kept in the record of the user, so it ends with it. A user keeps the last 1,000, and the oldest then
+// goes. users.delete takes them all. After a restore they are as old as the backup. The same request after that acts
+// again, so a program that must never do an order twice keeps a record of its orders too.
 type UsersCreateParams struct {
 	Name     string       `json:"name"`
 	Plan     string       `json:"plan,omitempty"`

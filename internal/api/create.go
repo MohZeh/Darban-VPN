@@ -33,7 +33,8 @@ func callerOf(r identity.Request) (string, error) {
 
 // usersCreate is the verb users.create. The user is made with its first profile; each further one is darban profile
 // add, as profiles.add does, and one that could not be added is partial. With a reference that made a user before, darban
-// makes nothing, and neither does this: the user is that one, as they are now, with the profiles they have.
+// makes nothing, and neither does this: the user is that one, as they are now, with the profiles they have. A first
+// request that stopped between its profiles left fewer than were asked for, and that is said (fewerProfiles).
 func usersCreate(s *Service, c *Call) (Outcome, error) {
 	h, err := s.host()
 	if err != nil {
@@ -75,8 +76,9 @@ func usersCreate(s *Service, c *Call) (Outcome, error) {
 		case "created":
 			id = *r.Fields["id"]
 		case "again":
-			now, partial := h.userAfter(c, *r.Fields["id"], partial)
-			return Outcome{Result: now, Partial: partial, Target: *r.Fields["id"]}, nil
+			id = *r.Fields["id"]
+			now, partial := h.userAfter(c, id, h.fewerProfiles(c, id, len(profiles), partial))
+			return Outcome{Result: now, Partial: partial, Target: id}, nil
 		}
 	}
 	if id == "" {
@@ -94,13 +96,26 @@ func usersCreate(s *Service, c *Call) (Outcome, error) {
 		}
 		left, _, err := h.darban("profile", "add", opts[:2], args...)
 		if err != nil {
-			left = []v1.Partial{{What: "profile", ID: id, Detail: fmt.Sprintf("the user is made, but profile %d of %d "+
+			left = []v1.Partial{{What: partProfile, ID: id, Detail: fmt.Sprintf("the user is made, but profile %d of %d "+
 				"could not be added (%v): add it with profiles.add", i+2, len(profiles), err)}}
 		}
 		partial = append(partial, left...)
 	}
 	now, partial := h.userAfter(c, id, partial)
 	return Outcome{Result: now, Partial: partial, Target: id}, nil
+}
+
+// fewerProfiles adds to partial that the user id, whom this request made before, has had fewer profiles than the asked
+// ones. Every profile they ever had counts, the revoked and the removed ones too: a profile taken away since was made. A
+// user who cannot be read is said by userAfter. An add-on needs no such look: its profiles, its values and its reference
+// are put on the user in one write.
+func (h *Host) fewerProfiles(c *Call, id string, asked int, partial []v1.Partial) []v1.Partial {
+	u, err := h.user(c, id)
+	if err != nil || len(u.Profiles) >= asked {
+		return partial
+	}
+	return append(partial, v1.Partial{What: partProfile, ID: id, Detail: fmt.Sprintf("the user is made, but has had %d of the "+
+		"%d profiles this request asks for: unless the first request still runs, add the rest with profiles.add", len(u.Profiles), asked)})
 }
 
 // createOptions are the options of darban user create for p: the caller, which are the first two, then what the request gives. A value darban
