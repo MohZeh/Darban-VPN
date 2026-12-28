@@ -419,19 +419,38 @@ darban_core_place() {
     [[ -n $1 ]] || return 0
     mv -f -- "$1" "$2" || { rm -f -- "$1"; darban_error "Could not put the new darban-core in place at $2."; return 1; }
 }
-darban_data_format() {
-    # darban_data_format: the format of this server's data. A server with no marker is of format 1, as every v1.0.x
-    # one; a marker that is not a number is taken as the format of this version, so nothing older is trusted with it.
+darban_data_format_marked() {
+    # darban_data_format_marked: the format the marker names. A server with no marker is of format 1, as every v1.0.x one.
+    # 1 and no word when the marker is damaged: it is not a number.
     local value=''
     if [[ ! -e $DARBAN_DATA_FORMAT_FILE ]]; then printf '1\n'; return 0; fi
-    IFS= read -r value <"$DARBAN_DATA_FORMAT_FILE" || true
-    if [[ $value =~ ^[0-9]{1,3}$ ]] && (( 10#$value >= 1 )); then printf '%d\n' "$((10#$value))"; else printf '%s\n' "$DARBAN_DATA_FORMAT"; fi
+    IFS= read -r value 2>/dev/null <"$DARBAN_DATA_FORMAT_FILE" || true
+    if [[ $value =~ ^[0-9]{1,3}$ ]] && (( 10#$value >= 1 )); then printf '%d\n' "$((10#$value))"; else return 1; fi
+}
+darban_data_format() {
+    # darban_data_format: the format of this server's data. A damaged marker is taken as the format of this version, so
+    # nothing older is trusted with it.
+    darban_data_format_marked || printf '%s\n' "$DARBAN_DATA_FORMAT"
+}
+darban_data_refusal() {
+    # darban_data_refusal <version>: why this version, of that number, must not be installed over the data of this server;
+    # nothing when it may. For setup/install.sh, whose own library this is: the one of the version installed now, if any,
+    # is $DARBAN_LIB/common.sh. A damaged marker says nothing, and this version must not answer for it, as it may be the
+    # older one: the version installed now does, which read the data until today. When neither says, it is refused, with
+    # the way on. setup/get.sh, which runs alone, has the same rule in data_refusal, in the same words.
+    local have damaged=0
+    have=$(darban_data_format_marked) || { damaged=1; have=$(darban_stored_data_format "$DARBAN_LIB/common.sh"); }
+    if (( damaged && have == 1 )); then
+        printf '%s\n' "$DARBAN_DATA_FORMAT_FILE is damaged, so it is not known whether v$1 can read the data of this server. Nothing was changed. If this server never had a version of Darban OVPN newer than v$1, remove that file and run the same command again. If it had one, remove that file and install that version instead."
+    elif (( have > DARBAN_DATA_FORMAT )); then
+        printf '%s\n' "v$1 cannot read the data of this server, which a newer version of Darban OVPN keeps (data format $have; v$1 reads up to $DARBAN_DATA_FORMAT). It would lose the names of clients, and the users and their profiles. Nothing was changed. Install the version this server had, or a newer one. To use v$1 anyway, first bring back a snapshot of the whole server from when it had v$1."
+    fi
 }
 darban_data_format_mark() {
-    # darban_data_format_mark: raises the marker to the format of this version; never lowers it. One rename.
+    # darban_data_format_mark: raises the marker to the format of this version; never lowers it. A damaged one is written
+    # again: the install asked darban_data_refusal before. One rename.
     local now temp
-    now=$(darban_data_format)
-    if (( now >= DARBAN_DATA_FORMAT )); then return 0; fi
+    if now=$(darban_data_format_marked) && (( now >= DARBAN_DATA_FORMAT )); then return 0; fi
     mkdir -p -- "${DARBAN_DATA_FORMAT_FILE%/*}" || { darban_error "Could not make ${DARBAN_DATA_FORMAT_FILE%/*}."; return 1; }
     temp=$(mktemp -- "$DARBAN_DATA_FORMAT_FILE.XXXXXXXX") || { darban_error 'Could not make a temp file for the data format.'; return 1; }
     if printf '%s\n' "$DARBAN_DATA_FORMAT" >"$temp" && mv -f -- "$temp" "$DARBAN_DATA_FORMAT_FILE"; then return 0; fi

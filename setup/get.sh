@@ -21,6 +21,9 @@ SERVER_CONF=/etc/openvpn/server/server.conf
 TOOL=/usr/local/sbin/darban
 SETUP_RECORD=/etc/darban/.server-setup-started
 INSTALL_RECORD=/usr/local/lib/darban/.installed
+# The format of this server's data, and the library of the version installed now (lib/common.sh).
+DATA_FORMAT_FILE=/var/lib/darban/data-format
+LIBRARY=/usr/local/lib/darban/common.sh
 # The release this copy belongs to. scripts/build-release.sh fills it in; empty means the latest release.
 RELEASE_TAG=''
 USAGE='Usage: get.sh [--version vX.Y.Z] [--host NAME|IP] [--port N] [--proto udp|tcp|both] [--tcp-port N] [--subnet A.B.C.0] [--dns "IP [IP]"] [--split-tunnel] [--open-ufw] [--install-kernel] [--yes]'
@@ -57,6 +60,34 @@ fetch() {
     fi
     if (( rc == 22 )); then die "Release $tag was not found: https://github.com/$REPO/releases"; fi
     die "Could not download $1 from $base. Check the internet connection of this server."
+}
+format_read_by() {
+    # format_read_by <lib/common.sh of a version>: the highest data format it reads. One that names none, as every v1.0.x,
+    # reads format 1 only. The same as darban_stored_data_format of lib/common.sh.
+    local value=''
+    if [[ -f $1 ]]; then value=$(awk -F= '$1 == "DARBAN_DATA_FORMAT" {print $2; exit}' "$1" 2>/dev/null) || value=''; fi
+    if [[ $value =~ ^[0-9]{1,3}$ ]] && (( 10#$value >= 1 )); then printf '%d\n' "$((10#$value))"; else printf '1\n'; fi
+}
+data_refusal() {
+    # data_refusal <version> <its lib/common.sh>: why it must not be installed over the data of this server; nothing when
+    # it may. A server with no marker is of format 1. A damaged marker says nothing: the version installed now, which read
+    # the data until today, answers for it, and when it does not either, the version is refused, with the way on. This
+    # script runs alone, so it has its own copy of darban_data_refusal of lib/common.sh, in the same words.
+    local have='' reads damaged=0
+    reads=$(format_read_by "$2")
+    [[ -e $DATA_FORMAT_FILE ]] || return 0
+    IFS= read -r have 2>/dev/null <"$DATA_FORMAT_FILE" || true
+    if [[ $have =~ ^[0-9]{1,3}$ ]] && (( 10#$have >= 1 )); then
+        have=$((10#$have))
+    else
+        damaged=1
+        have=$(format_read_by "$LIBRARY")
+    fi
+    if (( damaged && have == 1 )); then
+        printf '%s\n' "$DATA_FORMAT_FILE is damaged, so it is not known whether v$1 can read the data of this server. Nothing was changed. If this server never had a version of Darban OVPN newer than v$1, remove that file and run the same command again. If it had one, remove that file and install that version instead."
+    elif (( have > reads )); then
+        printf '%s\n' "v$1 cannot read the data of this server, which a newer version of Darban OVPN keeps (data format $have; v$1 reads up to $reads). It would lose the names of clients, and the users and their profiles. Nothing was changed. Install the version this server had, or a newer one. To use v$1 anyway, first bring back a snapshot of the whole server from when it had v$1."
+    fi
 }
 needs_server_setup() {
     # A setup that stopped half way continues; a server with the tool already installed is never touched.
@@ -124,7 +155,7 @@ welcome() {
     fi
 }
 main() {
-    local requested='' version installed='' expected new_server=0 arch
+    local requested='' version installed='' expected new_server=0 arch refusal doing
     given_args=("$@")
     while (( $# )); do
         case $1 in
@@ -138,7 +169,7 @@ main() {
     if [[ -n $tag && ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then die "Not a release version: $tag"; fi
     [[ $EUID == 0 ]] || die 'Run with sudo/root.'
     local cmd
-    for cmd in curl tar sha256sum mktemp grep sort dpkg; do
+    for cmd in curl tar sha256sum mktemp grep sort awk dpkg; do
         command -v "$cmd" >/dev/null || die "Missing dependency: $cmd"
     done
     arch=$(dpkg --print-architecture)
@@ -178,28 +209,35 @@ main() {
     version=$(cat "$work/release/VERSION" 2>/dev/null || true)
     valid_version "$version" || die 'The archive does not state a valid version; nothing was installed.'
 
+    # Before the server setup or anything else is written; setup/install.sh asks again, but the one of an older release
+    # does not.
+    refusal=$(data_refusal "$version" "$work/release/lib/common.sh")
     if [[ -e $TOOL ]]; then installed=$("$TOOL" version 2>/dev/null || true); fi
     if ! valid_version "$installed"; then
-        if [[ -e $TOOL ]]; then printf 'Updating Darban OVPN to v%s\n' "$version"; else printf 'Installing Darban OVPN v%s\n' "$version"; fi
+        if [[ -e $TOOL ]]; then doing="Updating Darban OVPN to v$version"; else doing="Installing Darban OVPN v$version"; fi
     elif [[ $installed == "$version" ]]; then
         if [[ -n $requested ]]; then
-            printf 'Installing Darban OVPN v%s again\n' "$version"
+            doing="Installing Darban OVPN v$version again"
         elif [[ $(cat "$INSTALL_RECORD" 2>/dev/null) == "$version" ]]; then
             printf 'Darban OVPN v%s is already up to date. Nothing was changed.\n' "$installed"
             return 0
         else
             # The last install stopped before its end, so it is done again.
-            printf 'Repairing the installation of Darban OVPN v%s\n' "$version"
+            doing="Repairing the installation of Darban OVPN v$version"
         fi
     elif version_is_newer "$version" "$installed"; then
-        printf 'Updating Darban OVPN from v%s to v%s\n' "$installed" "$version"
+        doing="Updating Darban OVPN from v$installed to v$version"
     else
         if [[ -z $requested ]]; then
-            printf 'Darban OVPN v%s is newer than v%s. Nothing was changed. To go back to that version, use: --version v%s\n' "$installed" "$version" "$version"
+            printf 'Darban OVPN v%s is newer than v%s. Nothing was changed.' "$installed" "$version"
+            if [[ -z $refusal ]]; then printf ' To go back to that version, use: --version v%s' "$version"; fi
+            printf '\n'
             return 0
         fi
-        printf 'Going back from Darban OVPN v%s to v%s\n' "$installed" "$version"
+        doing="Going back from Darban OVPN v$installed to v$version"
     fi
+    [[ -z $refusal ]] || die "$refusal"
+    printf '%s\n' "$doing"
 
     if needs_server_setup; then
         run_server_setup "$work/release/setup/server-setup.sh"

@@ -59,6 +59,15 @@ their names, which come from the clock. A release says its format in the asset `
 reads before it asks. `ca_lock` refuses to take the lock when the installed manager has another generation than the
 process that asks, so a menu left open across an update changes nothing.
 
+The installer has the same rule, for a version named by hand: `setup/get.sh` judges the release it unpacked before the
+server setup, and `setup/install.sh` judges itself before it writes and again under the lock. The data outlives the tool,
+so both judge it also when the tool is not installed. A damaged marker says nothing, and the version being installed must
+not answer for it: the version installed now does, by the format in its `lib/common.sh`, so an install of the same
+version, a repair and an update go on, and the install writes the marker again. When no installed version names a format
+either, the install is refused, and the message says how to go on: remove the marker, when the server never had a newer
+version. A refusal that was not needed costs one command, and an install that should have been refused costs the data. The installers of
+v1.0.x are published and do not know the rule, which `docs/en/advanced.md` says.
+
 ## Calling an action
 
 - An action whose failure ends the screen is called as any command: errexit stops the screen, with the action's own
