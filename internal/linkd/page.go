@@ -4,6 +4,7 @@ package linkd
 
 import (
 	"html"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -67,6 +68,29 @@ func device(agent string) string {
 	return "desktop"
 }
 
+var (
+	hostRE   = regexp.MustCompile(`^([A-Za-z0-9.-]{1,253})(?::([1-9][0-9]{0,4}))?$`)
+	domainRE = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])$`)
+)
+
+// hostName is the name or the address in a Host header, without its port. The client writes that header, so only a
+// domain or an IPv4 address is taken, with a port or without. The service listens on IPv4 alone.
+func hostName(header string) (string, bool) {
+	match := hostRE.FindStringSubmatch(header)
+	if match == nil {
+		return "", false
+	}
+	if match[2] != "" {
+		if port, err := strconv.Atoi(match[2]); err != nil || port > 65535 {
+			return "", false
+		}
+	}
+	if addr, err := netip.ParseAddr(match[1]); err == nil {
+		return match[1], addr.Is4()
+	}
+	return match[1], domainRE.MatchString(match[1])
+}
+
 func page(lang, body string) []byte {
 	direction := "ltr"
 	if lang == "fa" {
@@ -84,9 +108,24 @@ func gonePage(lang string) []byte {
 	return page(lang, `<h1>`+text["gone_heading"]+`</h1><p>`+text["gone"]+`</p>`)
 }
 
-func linkPage(lang, agent, name, token string) []byte {
+// linkPage is the page of a working link. from is the host OpenVPN Connect can import the profile from, or "": with it,
+// a button opens the app, and the download stays below as the way when nothing happens.
+func linkPage(lang, agent, name, token, from string) []byte {
 	text := texts[lang]
 	app := apps[device(agent)]
+	if from != "" {
+		// The app takes the inner address as it is: percent-encoded, it does not parse it.
+		inner := "https://" + from + "/l/" + token + "/file"
+		return page(lang, `<h1>`+strings.Replace(text["heading"], "{name}", html.EscapeString(name), 1)+`</h1>`+
+			`<p>`+text["lasts"]+`</p><ol>`+
+			`<li>`+strings.Replace(text["app_first"], "{app}", app, 1)+`</li>`+
+			`<li>`+text["open"]+`</li>`+
+			`<li>`+text["connect"]+`</li></ol>`+
+			`<a class="button" href="openvpn://import-profile/`+html.EscapeString(inner)+`">`+text["open_button"]+`</a>`+
+			`<p>`+text["otherwise"]+`</p>`+
+			`<a class="button second" href="/l/`+token+`/file">`+text["button"]+`</a>`+
+			`<p class="small">`+text["private"]+`</p>`)
+	}
 	return page(lang, `<h1>`+strings.Replace(text["heading"], "{name}", html.EscapeString(name), 1)+`</h1>`+
 		`<p>`+text["lasts"]+`</p><ol>`+
 		`<li>`+strings.Replace(text["install"], "{app}", app, 1)+`</li>`+

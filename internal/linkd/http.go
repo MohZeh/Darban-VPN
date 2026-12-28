@@ -33,7 +33,7 @@ type request struct {
 }
 
 // usedHeaders are the headers an answer depends on, in lower case. Every other one is read, counted and dropped.
-var usedHeaders = map[string]bool{"accept-language": true, "user-agent": true}
+var usedHeaders = map[string]bool{"accept-language": true, "host": true, "user-agent": true}
 
 // header is the first value given for a name, as Python's message.get gives it.
 func (r *request) header(name string) string { return r.headers[strings.ToLower(name)] }

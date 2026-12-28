@@ -280,8 +280,13 @@ replaces anything, and no uninstall removes it.
 - **Going back** to a version whose unit has another user stops the service, gives the files back to root with the addresses
   beside them, removes the account, and starts the service again.
 - **Limits.** The request line and the headers of a request may take 16 KiB together, and at most 100 headers. More is answered
-  with 414 or 431. Only `Accept-Language` and `User-Agent` are kept. At most 256 connections are open, 8 of them from one
+  with 414 or 431. Only `Accept-Language`, `Host` and `User-Agent` are kept. At most 256 connections are open, 8 of them from one
   address. The unit has `MemoryMax=192M`, and `GOMEMLIMIT=96MiB` for the program; the comment in the unit has the sum. A
   change of one of these limits changes that sum.
+- **The button that opens OpenVPN Connect.** The page has it on Android only, and only when the certificate in use at that moment is
+  not self-signed and leads to a root of this system for the host in the `Host` header. That header is taken only as a domain or an
+  IPv4 address, with a port or without; in every other case there is no button. The roots are read from `/etc/ssl/certs`, which the
+  unit leaves readable. The app asks for `/l/<token>/file` with a query of its own; the query is ignored and never logged,
+  because it identifies the device. That request is a download as any other: it is counted and logged, and ends nothing.
 - **F-M05.** In the unit, a system call outside `@system-service` fails with EPERM. A unix socket fails with EAFNOSUPPORT, which is what
   systemd gives for `RestrictAddressFamilies=`, whatever `SystemCallErrorNumber=` says.
