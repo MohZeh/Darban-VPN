@@ -5555,6 +5555,9 @@ test_link_page_guides_the_person_receiving_it() {
     has 'a Persian device gets the steps in Persian' 'برنامهٔ OpenVPN Connect را نصب کنید' "$out"
     has 'from right to left' 'dir="rtl"' "$out"
     lacks 'and not in English as well' 'Install the OpenVPN Connect app' "$out"
+    # The certificate here is self-signed, which the app refuses.
+    lacks 'no button that opens the app, without a trusted certificate' 'openvpn://' "$out"
+    has 'the download is there' 'دانلود پروفایل' "$out"
     out=$(web -A 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)' -H 'Accept-Language: de-DE,de;q=0.9,fa;q=0.5' "$url")
     has 'iPhone gets the App Store link' 'apps.apple.com/app/openvpn-connect' "$out"
     has 'another language first gets English' 'Install the OpenVPN Connect app' "$out"

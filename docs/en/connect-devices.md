@@ -7,7 +7,7 @@ For the person who received a link or a `.ovpn` file. The app is **OpenVPN Conne
 ## Get the profile
 
 1. Open the link you received. If the browser warns that the connection is not private, go on only if the sender told you to expect it for this link: choose **Advanced** and then **Continue**. Otherwise stop, and ask the sender.
-2. Do this on the device you want to connect. Press **Download profile**.
+2. Do this on the device you want to connect. Press **Download profile**. On Android the page may also have the button **Open in OpenVPN Connect**, which is quicker: see [Android](#android).
 3. Open the downloaded file. On most phones it opens in OpenVPN Connect; the steps for each device are below.
 
 The link works until its time is up, or until a connection with this profile is seen, whichever comes first. Until then you can open it and download the file again. The page is in Persian when your device's language is Persian, and in English otherwise.
@@ -16,7 +16,18 @@ The file holds a private key. Do not share or publish it.
 
 ## Android
 
-1. Install [OpenVPN Connect from Google Play](https://play.google.com/store/apps/details?id=net.openvpn.openvpn).
+First install [OpenVPN Connect from Google Play](https://play.google.com/store/apps/details?id=net.openvpn.openvpn).
+
+**With the button.** The page shows **Open in OpenVPN Connect** only on Android, and only when the link has a trusted certificate.
+
+1. Press **Open in OpenVPN Connect**. The app opens and asks about the profile.
+2. Accept the profile, and press **Connect**.
+
+If the page does not have this button, or nothing happens when you press it, use the file.
+
+**With the file:**
+
+1. On the page, press **Download profile**.
 2. Open the app and go to **My Profiles**.
 3. Press the add icon, then **Upload File**, and choose the downloaded `.ovpn` file.
 4. Confirm the import, and press **Connect**.

@@ -3,8 +3,10 @@
 package linkd
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"os"
 	"path/filepath"
 	"sync"
@@ -82,6 +84,29 @@ func newCertSource(cert, key string) (*certSource, error) {
 
 func (c *certSource) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return c.current.Load(), nil
+}
+
+// trustedFor tells whether an app on another device would accept the certificate in use now for host: not self-signed,
+// and valid at this moment for that host, up to a root in roots. nil stands for the roots of this system.
+func (c *certSource) trustedFor(host string, roots *x509.CertPool) bool {
+	pair := c.current.Load()
+	chain := make([]*x509.Certificate, 0, len(pair.Certificate))
+	for _, der := range pair.Certificate {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return false
+		}
+		chain = append(chain, cert)
+	}
+	if len(chain) == 0 || bytes.Equal(chain[0].RawIssuer, chain[0].RawSubject) {
+		return false
+	}
+	between := x509.NewCertPool()
+	for _, cert := range chain[1:] {
+		between.AddCert(cert)
+	}
+	_, err := chain[0].Verify(x509.VerifyOptions{DNSName: host, Intermediates: between, Roots: roots})
+	return err == nil
 }
 
 // reload reads the pair again, as SIGHUP asks; one that does not load leaves the one before.
