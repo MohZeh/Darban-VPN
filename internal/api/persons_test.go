@@ -380,3 +380,43 @@ func TestTheSessionsOfTheAccount(t *testing.T) {
 	shaped(t, "account.totp_disable", f.by(f.owner, v1.Request{Verb: "account.totp_disable",
 		Recheck: &v1.Recheck{Password: otherPassword}}), &done)
 }
+
+// A change of a person or a program that the disk did not confirm is partial, with the part outcome, and holds its result: a
+// code, a key and a session are given only once. A sign-in goes on.
+func TestPersonsAndProgramsOnADiskThatDoesNotConfirm(t *testing.T) {
+	f := newFixture(t)
+	generous(t)
+	defer broken(filepath.Dir(f.Identity.Path))()
+	doubted := func(what string, resp v1.Response, to any) {
+		t.Helper()
+		if resp.Status != v1.StatusPartial || len(resp.Partial) != 1 || resp.Partial[0].What != partOutcome {
+			t.Fatalf("%s: %+v", what, resp)
+		}
+		result(t, resp, to)
+	}
+	var made v1.PersonAdded
+	doubted("persons.add", f.again(f.owner, "persons.add", "", `{"name":"Reza","role":"operator","setup_code":true}`), &made)
+	if made.Setup == nil || made.Person.ID == "" {
+		t.Fatalf("no code: %+v", made)
+	}
+	var g v1.Granted
+	doubted("auth.setup", f.send(Socket, v1.Request{Verb: "auth.setup", Params: json.RawMessage(fmt.Sprintf(
+		`{"code":%q,"password":%q,"channel":"local","address":%q}`, made.Setup.Code, password, home))}), &g)
+	if g.Token == "" {
+		t.Errorf("no session: %+v", g)
+	}
+	if resp := f.send(Socket, v1.Request{Verb: "auth.login", Params: json.RawMessage(fmt.Sprintf(
+		`{"person":%q,"password":%q,"channel":"local","address":%q}`, made.Person.ID, password, home))}); resp.Status != v1.StatusOK {
+		t.Errorf("auth.login: %+v", resp)
+	}
+	var p v1.Person
+	doubted("persons.disable", f.again(f.owner, "persons.disable", "", fmt.Sprintf(`{"person":%q}`, made.Person.ID)), &p)
+	if !p.Disabled {
+		t.Errorf("persons.disable: %+v", p)
+	}
+	var keyed v1.ProgramKeyed
+	doubted("programs.add", f.again(f.owner, "programs.add", "", `{"name":"Shop","kind":"service","scopes":["read"],"reach":"own"}`), &keyed)
+	if keyed.Key == "" {
+		t.Errorf("no key: %+v", keyed)
+	}
+}

@@ -297,24 +297,34 @@ func (s *Store) ByKey(key string) (identity.Program, error) {
 // ErrSessions is a change that is saved, and after which the sessions opened through the program could not be ended.
 var ErrSessions = errors.New("the change is saved, but the sessions opened through the program could not be ended")
 
-// endSessions ends every session opened through the program id, outside the lock of the programs.
-func (s *Store) endSessions(id string) error {
+// endSessions ends every session opened through the program id, outside the lock of the programs, after a change that is
+// saved and ended with change. The error it returns holds change too. Sessions that ended, and that the disk did not
+// confirm, are ended for every reader, so that is no ErrSessions.
+func (s *Store) endSessions(id string, change error) error {
 	if s.Sessions == nil {
-		return nil
+		return change
 	}
-	if err := s.Sessions.RevokeProgram(id); err != nil {
-		return fmt.Errorf("%w: %v", ErrSessions, err)
+	err := s.Sessions.RevokeProgram(id)
+	switch {
+	case err == nil:
+		return change
+	case !errors.Is(err, ledger.ErrUnsynced):
+		return errors.Join(change, fmt.Errorf("%w: %v", ErrSessions, err))
+	case errors.Is(change, ledger.ErrUnsynced):
+		return change // The same said twice.
 	}
-	return nil
+	return errors.Join(change, identity.Unconfirmed(err))
 }
 
 // saved reports whether a change was kept: no error, or one that came after it was saved.
-func saved(err error) bool { return err == nil || errors.Is(err, ErrSSHKeys) }
+func saved(err error) bool {
+	return err == nil || errors.Is(err, ErrSSHKeys) || errors.Is(err, ledger.ErrUnsynced)
+}
 
 // write runs fn on the programs under their lock, after the check of verb for req, and saves them when it returns no
 // error. A verb of "" is root's only: the SSH keys, which no verb of the interface reaches. After the save
 // authorized_keys is written again, so a key of a program that was disabled or removed signs in no more; when that
-// fails the change holds, and the error is ErrSSHKeys. While a restore is unfinished nothing is written
+// fails the change holds, and the error is ErrSSHKeys. It holds too with one that wraps ledger.ErrUnsynced (saved). While a restore is unfinished nothing is written
 // (identity.Store.Settled).
 func (s *Store) write(req identity.Request, verb string, fn func(*programsFile) error) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
@@ -349,10 +359,8 @@ func (s *Store) write(req identity.Request, verb string, fn func(*programsFile) 
 	if err != nil {
 		return err
 	}
-	if err := ledger.Write(s.Path, append(data, '\n')); err != nil {
-		return err
-	}
-	return s.syncKeys(f)
+	// A write the disk did not confirm is in place too, so the keys follow it.
+	return identity.Then(identity.Unconfirmed(ledger.Write(s.Path, append(data, '\n'))), func() error { return s.syncKeys(f) })
 }
 
 // change is a verb that changes one program. A program that is not there is not_found.
@@ -495,7 +503,7 @@ func (s *Store) NewKey(req identity.Request, id string) (identity.Program, strin
 	if !saved(err) {
 		return identity.Program{}, "", err
 	}
-	return p, key, errors.Join(err, s.endSessions(id))
+	return p, key, s.endSessions(id, err)
 }
 
 // Disable is the verb programs.disable: the program stays, its key is refused, and the sessions opened through it end.
@@ -508,7 +516,7 @@ func (s *Store) Disable(req identity.Request, id string) (identity.Program, erro
 	if !saved(err) {
 		return p, err
 	}
-	return p, errors.Join(err, s.endSessions(id))
+	return p, s.endSessions(id, err)
 }
 
 // Enable is the verb programs.enable. The sessions from before it was disabled are ended first, so none comes back.
@@ -525,8 +533,9 @@ func (s *Store) Enable(req identity.Request, id string) (identity.Program, error
 		if err := s.Identity.Settled(); err != nil {
 			return identity.Program{}, err
 		}
+		// Sessions that ended and that the disk did not confirm are in the folder the write below syncs again.
 		if s.Sessions != nil {
-			if err := s.Sessions.RevokeProgram(id); err != nil {
+			if err := s.Sessions.RevokeProgram(id); err != nil && !errors.Is(err, ledger.ErrUnsynced) {
 				return identity.Program{}, err
 			}
 		}
@@ -551,5 +560,5 @@ func (s *Store) Remove(req identity.Request, id string) error {
 	if !saved(err) {
 		return err
 	}
-	return errors.Join(err, s.endSessions(id))
+	return s.endSessions(id, err)
 }

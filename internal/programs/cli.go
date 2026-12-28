@@ -48,7 +48,8 @@ a program writes authorized_keys again; when that fails the change holds, and th
 status 1.
 SCOPE is read, manage, settings, network or admin. A service has a reach; a console has none, and has the scope read.
 Disabling or removing a console, or giving it a new key, ends the sessions opened through it; when they could not be
-ended the change holds, and the command says so and exits with status 1. A store that cannot be read is
+ended the change holds, and the command says so and exits with status 1. So it does when the disk did not confirm a
+change. A store that cannot be read is
 "ERROR: damaged: PATH: REASON" with exit status 3, and is left as it was. A refusal is "REFUSED: REASON" with exit
 status 4.
 `
@@ -67,7 +68,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, open func(ide
 		return 2
 	// The change is saved, so this is no damage of the programs, whatever kept the sessions from ending or the keys from
 	// being written.
-	case errors.Is(err, ErrSessions), errors.Is(err, ErrSSHKeys), errors.Is(err, ErrNoAccount), errors.Is(err, errStale):
+	case errors.Is(err, ErrSessions), errors.Is(err, ErrSSHKeys), errors.Is(err, ledger.ErrUnsynced),
+		errors.Is(err, ErrNoAccount), errors.Is(err, errStale):
 	case errors.Is(err, ledger.ErrDamaged):
 		fmt.Fprintf(stderr, "ERROR: %s\n", err)
 		return 3
@@ -76,7 +78,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, open func(ide
 		fmt.Fprintf(stderr, "REFUSED: %s\n", err)
 		return 4
 	}
-	fmt.Fprintf(stderr, "ERROR: %s\n", err)
+	// One line, though more than one thing may have gone wrong after a change.
+	fmt.Fprintf(stderr, "ERROR: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 	return 1
 }
 
@@ -224,7 +227,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, open func(string) *St
 		}
 		return err
 	}
-	// With ErrSessions or ErrSSHKeys the change is saved: the new key is given, or it would be lost.
+	// With ErrSessions, ErrSSHKeys or ledger.ErrUnsynced the change is saved: the new key is given, or it would be lost.
 	if !saved(err) && !errors.Is(err, ErrSessions) {
 		return err
 	}

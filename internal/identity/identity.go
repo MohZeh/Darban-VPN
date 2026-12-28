@@ -302,15 +302,22 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
-func (s *Store) revoke(id string) error {
+// revoke ends every session of person id after a change of them that ended with saved, when that change is in place (Then).
+// A store of sessions that the disk did not confirm has ended them for every reader, so that is no ErrSessions.
+func (s *Store) revoke(id string, saved error) error {
+	return Then(saved, func() error { return s.endSessions(id) })
+}
+
+func (s *Store) endSessions(id string) error {
 	sessions := s.Sessions
 	if sessions == nil {
 		sessions = noSessions{}
 	}
-	if err := sessions.Revoke(id); err != nil {
+	err := sessions.Revoke(id)
+	if err != nil && !errors.Is(err, ledger.ErrUnsynced) {
 		return fmt.Errorf("%w: %w", ErrSessions, err)
 	}
-	return nil
+	return Unconfirmed(err)
 }
 
 // read runs fn on the directory after the check of verb for req. It writes nothing.
@@ -328,7 +335,7 @@ func (s *Store) read(req Request, verb string, fn func(*directory, Decision) err
 
 // write is read, under the directory's lock, then the directory saved when fn changed it and returned no error. The
 // check runs on the directory as it is under the lock, so nothing decided before can be stale. While a restore is
-// unfinished nothing is written (Settled).
+// unfinished nothing is written (Settled). With an error that wraps ledger.ErrUnsynced the change is made (Then).
 func (s *Store) write(req Request, verb string, fn func(*directory, Decision) error) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
@@ -352,7 +359,7 @@ func (s *Store) write(req Request, verb string, fn func(*directory, Decision) er
 	if err := fn(d, decision); err != nil {
 		return err
 	}
-	return save(s.Path, d)
+	return Unconfirmed(save(s.Path, d))
 }
 
 // changed marks p as changed: its version grows by one.

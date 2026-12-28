@@ -10695,6 +10695,15 @@ test_persons_from_ssh_and_in_the_backup() {
     ok_if 'the one it replaced is kept' test -s "$(find "$E/pki-backups" -path '*pre-restore-*/darban/identity' | head -n1)"
     ok_if 'and every session ends (B4-04)' test ! -e "$E/varlib/sessions.json"
 
+    # The sessions cannot be read: the new password is saved, and it says so, never that nothing was changed.
+    printf '{\n' >"$E/varlib/sessions.json"
+    before=$(cat "$E/varlib/identity.json")
+    out=$(printf 'copper window 9 tide\ncopper window 9 tide\n' | bash "$E/manager.sh" persons reset-password "$id" 2>&1); rc_is 'sessions that do not end fail the command' 1 "$?"
+    has 'it says that the change is saved' 'The change is saved, but the sessions of the person could not be ended' "$out"
+    lacks 'and not that nothing was changed' 'nothing was changed' "$out"
+    [[ $(cat "$E/varlib/identity.json") != "$before" ]]; rc_is 'the new password is there' 0 "$?"
+    rm -f "$E/varlib/sessions.json"
+
     printf '{\n' >"$E/varlib/identity.json"
     out=$(mgr persons list); rc_is 'a damaged directory stops the command' 1 "$?"
     has 'and says so' 'cannot be read, so nothing was changed' "$out"

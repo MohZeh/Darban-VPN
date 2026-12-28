@@ -458,3 +458,7 @@ the contract only grows (README.md).
   `account.totp_confirm`, `account.totp_disable` and `auth.setup` are `unavailable`, and `detail` ends with
   `restore_unfinished`. They were `ok`, and the end of the restore replaced what they had changed. They are taken again once the
   restore is committed, finished or undone. `auth.login`, `auth.logout`, `account.sessions_end` and reading go on. No code is added.
+- After a change of a person, a program or the own account that the disk did not confirm (`partial`, with the part `outcome`),
+  the sessions it ends are ended and the SSH keys are written again, as after any other. `result` holds the verb's result: the key,
+  the code or the session that is shown once. When the sessions could not be ended either, the part `session` is there too.
+  `auth.login` and the use of a session go on, and are `ok`.

@@ -66,7 +66,9 @@ Rules of the persons' verbs:
 - Nobody changes their own role.
 - The last owner who is not disabled cannot be removed, disabled or demoted.
 - Disabling or removing a person, changing their role, and resetting their password or TOTP end their sessions,
-  through the hook `internal/auth` fills in (docs/design/sign-in.md).
+  through the hook `internal/auth` fills in (docs/design/sign-in.md). They end too when the change is written and the disk did
+  not confirm it: it is made for every reader. `darban persons` then says that the change is saved, and what went wrong, and
+  exits with status 1.
 - `persons.enable` gives a disabled person back what they had: the role, the password and the TOTP. Their sessions of before are
   ended first, so none comes back, and when they cannot be ended the person stays disabled. Enabling a person who is not
   disabled changes nothing.

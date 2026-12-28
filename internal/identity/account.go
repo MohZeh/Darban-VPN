@@ -46,7 +46,7 @@ func (s *Store) BySetup(code string) (string, error) {
 // Account runs fn on the actor's own person, under the directory's lock, after the check of verb for req. When fn
 // returns true and no error, the person's version grows by one and the directory is saved; otherwise nothing is
 // written. While a restore is unfinished it is refused (Settled), but for auth.login, which must go on: it keeps only the
-// step of the last code taken.
+// step of the last code taken. With an error that wraps ledger.ErrUnsynced the change is made (Then).
 func (s *Store) Account(req Request, verb string, fn func(p *Person) (bool, error)) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
@@ -77,5 +77,5 @@ func (s *Store) Account(req Request, verb string, fn func(p *Person) (bool, erro
 		return err
 	}
 	changed(decision.Person)
-	return save(s.Path, d)
+	return Unconfirmed(save(s.Path, d))
 }

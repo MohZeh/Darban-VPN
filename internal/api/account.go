@@ -68,10 +68,11 @@ func accountPassword(s *Service, c *Call) (Outcome, error) {
 // accountTOTPEnroll is the verb account.totp_enroll. The secret is in this result only (shownOnce).
 func accountTOTPEnroll(s *Service, c *Call) (Outcome, error) {
 	e, err := s.Auth.TOTPEnrollRechecked(c.Current)
-	if err != nil {
+	partial := unconfirmed(err)
+	if err != nil && partial == nil {
 		return Outcome{Target: c.Current.Person}, err
 	}
-	return Outcome{Result: &v1.Enrolment{Secret: e.Secret, URI: e.URI}, Target: c.Current.Person}, nil
+	return Outcome{Result: &v1.Enrolment{Secret: e.Secret, URI: e.URI}, Target: c.Current.Person, Partial: partial}, nil
 }
 
 func accountTOTPConfirm(s *Service, c *Call) (Outcome, error) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/MohZeh/Darban-VPN/internal/identity"
 	"github.com/MohZeh/Darban-VPN/internal/ledger"
@@ -50,6 +51,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case errors.Is(err, errUsage):
 		fmt.Fprint(stderr, Usage)
 		return 2
+	// The change is saved, so this is no damage of the directory, whatever kept the sessions from ending.
+	case errors.Is(err, identity.ErrSessions), errors.Is(err, ledger.ErrUnsynced):
 	case errors.Is(err, ledger.ErrDamaged):
 		fmt.Fprintf(stderr, "ERROR: %s\n", err)
 		return 3
@@ -57,7 +60,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "REFUSED: %s\n", err)
 		return 4
 	}
-	fmt.Fprintf(stderr, "ERROR: %s\n", err)
+	// One line, though two things may have gone wrong after a change.
+	fmt.Fprintf(stderr, "ERROR: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 	return 1
 }
 
@@ -164,12 +168,15 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	default:
 		return errUsage
 	}
-	if err != nil {
+	// A change that is saved, though the disk did not confirm it, is printed: what it holds may be shown only now.
+	if err != nil && !errors.Is(err, ledger.ErrUnsynced) {
 		return err
 	}
 	if out == nil {
 		out = map[string]any{}
 	}
-	enc := json.NewEncoder(stdout)
-	return enc.Encode(out)
+	if werr := json.NewEncoder(stdout).Encode(out); werr != nil {
+		return werr
+	}
+	return err
 }

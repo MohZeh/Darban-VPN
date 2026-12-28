@@ -224,12 +224,17 @@ The contract has no status of its own for these. They are `partial`, with a part
 
 | `what` | When | `result` |
 | --- | --- | --- |
-| `outcome` | Whether the verb acted, or how far, is not known: its command was started, and was killed, wrote no result document, or one that contradicts itself (exit 3 without a `partial` record too); OpenVPN was asked to end a session and did not answer; or the change was written, and the disk did not confirm it (`ledger.ErrUnsynced`). | what the state shows now, or only the ID the caller sent |
+| `outcome` | Whether the verb acted, or how far, is not known: its command was started, and was killed, wrote no result document, or one that contradicts itself (exit 3 without a `partial` record too); OpenVPN was asked to end a session and did not answer; or the change was written, and the disk did not confirm it (`ledger.ErrUnsynced`). | what the state shows now, or only the ID the caller sent; for a change the disk did not confirm, the verb's when it has one, since a key, a code or a session is shown once |
 | `result` | The verb acted, and its result could not be read or built: the user, the settings, the link's address, the job's ID, or the deadline of a plan. | only what is known, such as the user's ID |
 | `session` | A profile is revoked, and a connection it has open could not be ended (`profiles.revoke`, `profiles.remove`, `users.delete`); a password is set, and no session was opened (`auth.setup`); or a change of a program, of a person or of the own account is saved, and the sessions it ends could not be ended. | the verb's |
 | `profile` | The profile is revoked, and is still listed (`profiles.remove`): the same verb again finishes it. | the user |
 | `user` | Certificates of the user are revoked, and the user is still listed (`users.delete`): the same verb again finishes it. Without this part the user is deleted. | the user's ID |
 | `ssh` | A change of a program is saved, and `authorized_keys` of the account `darban-api` could not be written again: the SSH keys it held still sign in, though the key of a program that is disabled or removed is refused at once. Root runs `darban programs access remote` again. | the verb's |
+
+A change of a person, a program or the own account that the disk did not confirm is in place for every reader, so what must follow
+it is done all the same: the sessions end, and `authorized_keys` is written again. When one of these fails too, the response has
+both parts. A sign-in is not held up by such a disk. What it writes is the step of the code it took and the session it opens:
+a power cut may end that session, or make the same code good again for as long as it is a current one, with the password.
 
 A caller never sends the same thing again after `outcome`: it looks at the state first. A command that changed nothing
 is kept apart, and is `failed`: one that could not be started, or that refused its command line (exit 2). A command that
