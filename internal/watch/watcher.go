@@ -32,7 +32,9 @@ const (
 	readTime = 4 * time.Second
 	// RequestName is the file that asks for the check, in the watcher's folder. darban-sweep.path waits for it.
 	RequestName = "check-now"
-	// floor is the least a user moves before the check is asked for: whoever has less left passes the limit by no more than this.
+	// floor is the least a user moves before the check is asked for, so one with little left does not have it asked for at each
+	// reading. It is no bound on what passes the limit: that is what the user moves in one reading and one check, about 13 seconds,
+	// whatever was left (docs/design/users-and-profiles.md).
 	floor = 1 << 20
 	// firstWait and lastWait are how many readings lie between two requests that change nothing: 10 seconds, then twice as many
 	// each time, up to 5 minutes.

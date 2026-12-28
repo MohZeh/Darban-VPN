@@ -186,7 +186,7 @@ access_sshd_config() {
 }
 access_sshd_allows() {
     # access_sshd_allows: 0 when sshd, as configured now, would let darban-api sign in with a key of authorized_keys. Says
-    # each reason it would not, as a bad check.
+    # each reason it would not, as a bad check, and each other source of keys sshd has for the account, as a warning.
     local config value found=0 bad=0
     local -a list=()
     if ! config=$(access_sshd_config 2>&1); then
@@ -226,7 +226,37 @@ access_sshd_allows() {
         check bad "sshd reads keys from ${list[*]:-nowhere}, not from $(access_keys_file) $S_ARROW AuthorizedKeysFile .ssh/authorized_keys in /etc/ssh/sshd_config"
         bad=1
     fi
+    access_sshd_others "$config"
     return "$bad"
+}
+access_sshd_others() {
+    # access_sshd_others <output of sshd -T>: warns of each source other than authorized_keys from which sshd takes a key for
+    # darban-api. The programs do not give those keys, so the limits on each line of authorized_keys are not on them.
+    # sshd_config is the owner's: it is read, and never changed. A key file that is not there gives no key, as
+    # .ssh/authorized_keys2, which sshd has by default.
+    local value ours
+    local where="under Match User $DARBAN_API_NAME in /etc/ssh/sshd_config"
+    local -a list=()
+    mapfile -t list < <(access_sshd_words authorizedkeyscommand "$1")
+    value=${list[0]:-none}
+    if [[ $value != none ]]; then
+        check warn "sshd also asks $value for keys of $DARBAN_API_NAME, and the limits of a program's key are not on those $S_ARROW AuthorizedKeysCommand none, $where"
+    fi
+    mapfile -t list < <(access_sshd_words trustedusercakeys "$1")
+    value=${list[0]:-none}
+    if [[ $value != none ]]; then
+        check warn "sshd also takes certificates of the CA in $value for $DARBAN_API_NAME, and the limits of a program's key are not on those $S_ARROW TrustedUserCAKeys none, $where"
+    fi
+    ours=$(access_keys_file)
+    mapfile -t list < <(access_sshd_words authorizedkeysfile "$1")
+    for value in "${list[@]}"; do
+        value=${value//%h/"$DARBAN_API_HOME"} value=${value//%u/"$DARBAN_API_NAME"}
+        if [[ $value == *%U* ]]; then value=${value//%U/"$(id -u -- "$DARBAN_API_NAME" 2>/dev/null || true)"}; fi
+        [[ $value == /* ]] || value=$DARBAN_API_HOME/$value
+        if [[ $value != "$ours" && -e $value ]]; then
+            check warn "sshd also reads keys of $DARBAN_API_NAME from $value, and the limits of a program's key are not on those $S_ARROW AuthorizedKeysFile .ssh/authorized_keys, $where"
+        fi
+    done
 }
 access_health() {
     # The Diagnostics group "Programs": only while the access is open. Closed, one line says so.

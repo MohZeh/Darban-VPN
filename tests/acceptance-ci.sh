@@ -2389,6 +2389,21 @@ remote=$(awk -F '\t' '$1 == "program" {print $2}' <<<"$api_made")
 "$CORE" programs ssh-add --id "$remote" <"$LOG/shop-ssh.pub"
 darban status >"$LOG/remote-status.log" 2>&1 || true
 grep -F 'sshd lets darban-api in with the keys of the programs' "$LOG/remote-status.log" >/dev/null || { echo 'FAIL: Diagnostics do not say sshd lets darban-api in.'; grep -A8 'Programs' "$LOG/remote-status.log"; exit 1; }
+# Another source of keys in the configuration of sshd is a warning, and the line it names ends it, by the real sshd -T.
+sshd_more=/etc/ssh/sshd_config.d/00-darban-ci.conf
+[[ -d ${sshd_more%/*} ]] || { echo 'FAIL: sshd has no folder for more configuration.'; exit 1; }
+cp "$LOG/shop-ssh.pub" /etc/ssh/darban-ci-ca.pub
+printf 'AuthorizedKeysCommand /usr/bin/true\nAuthorizedKeysCommandUser nobody\nTrustedUserCAKeys /etc/ssh/darban-ci-ca.pub\n' >"$sshd_more"
+darban status >"$LOG/remote-status.log" 2>&1 || true
+for said in 'sshd also asks /usr/bin/true for keys of darban-api' 'sshd also takes certificates of the CA in /etc/ssh/darban-ci-ca.pub for darban-api'; do
+    grep -F "$said" "$LOG/remote-status.log" >/dev/null || { echo "FAIL: Diagnostics do not say: $said"; grep -A8 'Programs' "$LOG/remote-status.log"; exit 1; }
+done
+printf 'Match User darban-api\nAuthorizedKeysCommand none\nTrustedUserCAKeys none\n' >>"$sshd_more"
+darban status >"$LOG/remote-status.log" 2>&1 || true
+if grep -F 'sshd also' "$LOG/remote-status.log"; then echo 'FAIL: the warnings stay after what they say was done.'; exit 1; fi
+grep -F 'sshd lets darban-api in with the keys of the programs' "$LOG/remote-status.log" >/dev/null || { echo 'FAIL: Diagnostics do not say sshd lets darban-api in.'; exit 1; }
+rm -f "$sshd_more" /etc/ssh/darban-ci-ca.pub
+echo 'PASS: Diagnostics warn of keys sshd takes for darban-api from elsewhere, and no more once sshd_config ends it.'
 ssh_opts=(-i "$LOG/shop-ssh" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10)
 remote_ssh() {
     # remote_ssh [OPTION...] [COMMAND...]: ssh as darban-api with the program's key. The options go before the address,

@@ -40,7 +40,7 @@ Only the latest stable release receives security fixes. Pre-releases are for tes
 
 **The socket.** A program on this server connects to `/run/darban/api.sock`, which only root and the group `darban-api` can open. Being in that group opens the socket and nothing more. A request that is allowed is carried out as root, because it changes the CA, OpenVPN and the firewall. What limits it is the check of the key, the scopes, the reach and the role, not a sandbox.
 
-**The SSH account.** A program on another server signs in as `darban-api`, an account that exists only while access is `remote`. It has no password, and takes only the SSH keys you gave to programs that are not disabled. Each key runs one command, which passes a request to the socket: no shell, no terminal, no files and no forwarding. The request still needs the key of the program.
+**The SSH account.** A program on another server signs in as `darban-api`, an account that exists only while access is `remote`. It has no password. Its key file holds only the SSH keys you gave to programs that are not disabled, and each of them runs one command, which passes a request to the socket: no shell, no terminal, no files and no forwarding. The request still needs the key of the program. These limits are on the keys of that file. If your own `sshd_config` takes keys for every account from elsewhere too (`AuthorizedKeysCommand`, `TrustedUserCAKeys` or another `AuthorizedKeysFile`), they are not on those keys. This tool never changes `sshd_config`; `darban status` warns of it, and says which line keeps such keys away from this account.
 
 **One CA.** The tool manages one CA, its own. If your `server.conf` trusts another CA too, its clients can connect, but this tool cannot revoke them or renew its CRL.
 
@@ -51,7 +51,7 @@ Only the latest stable release receives security fixes. Pre-releases are for tes
 | The `darban` tool, its scheduled jobs, and a request from a program | root |
 | The link service | `darban-link`. It may open a port under 1024, and OpenVPN's keys, the CA and the users are hidden from it |
 | The watcher of volumes, which runs while a user with a volume limit is connected | root, with one capability only, `CAP_NET_ADMIN`, which the network counters of the kernel need. It has no network, and the CA, the users and the keys of the server are hidden from it. It refuses nobody itself: it asks for the check that does |
-| The SSH account for programs | `darban-api`. Its home and its key file are root's, and it can only pass a request on |
+| The SSH account for programs | `darban-api`. Its home and its key file are root's, and a key of that file can only pass a request on |
 | OpenVPN | `darban-openvpn` once it has started, on a server set up by `v1.1.0` or later. A server set up before keeps the user in its `server.conf`, `nobody` as a rule |
 
 ## Advice for operators
