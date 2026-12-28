@@ -356,7 +356,10 @@ the keys the file held still sign in, until root runs `darban programs access re
 
 `/etc/ssh/sshd_config` is never changed. `darban status` says, when the access is remote, whether sshd would let the account
 in by its key (`sshd -T`): keys taken, and the account not left out by `AllowUsers`, `DenyUsers`, `AllowGroups` or
-`DenyGroups`.
+`DenyGroups`. It also warns of each other source from which sshd takes a key for the account: `AuthorizedKeysCommand`,
+`TrustedUserCAKeys`, and a file of `AuthorizedKeysFile` that is there and is not ours. The limits above are written on each
+line of `authorized_keys`, so they are not on a key from elsewhere. The warning names the line that ends it, for a block
+`Match User darban-api`.
 
 **One account, not one for each program.** The key, not the account, says which program connects: each line of
 `authorized_keys` runs the same command, which carries no name, and the program is known only by the key of the interface
@@ -368,7 +371,7 @@ is shared with a person (#140): no person signs in as it, and it can write nothi
 
 `darban status` has a group `Programs`. When the access is off it says so in one line, and warns of an account left without
 the socket. When it is open it checks the socket, the group and its mode, and when remote, the account, whether its key file is what the
-programs give, and what sshd allows, the file it reads keys from included.
+programs give, and what sshd allows, the file it reads keys from and any other source of keys included.
 
 ## Threat model
 

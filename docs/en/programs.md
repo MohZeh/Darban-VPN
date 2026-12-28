@@ -155,7 +155,8 @@ connecting, as the server's own. Everyone signed in through a removed console is
 
 `sudo darban status` has a part for programs. It says whether the socket is listening with the right owner and mode, whether
 the group `darban-api` is there, and, when access is `remote`, whether sshd lets the account `darban-api` in with the
-keys of the programs, and whether its key file holds exactly those keys. Each problem comes with the command that fixes it.
+keys of the programs, whether its key file holds exactly those keys, and whether your `sshd_config` takes keys for that account
+from elsewhere too. Each problem comes with the command that fixes it.
 
 ### Backups
 
