@@ -129,20 +129,26 @@ func (s *Service) changeUpload(dir string, fn func(f *uploadsFile) (bool, error)
 	return ledger.Write(path, append(out, '\n'))
 }
 
-// dropUploads deletes the bytes of every upload in dir: there is one at a time.
-func dropUploads(dir string) error {
+// uploadFiles are the files of the bytes of every upload in dir, one at a time but for what a stop left, and how many
+// bytes they hold.
+func uploadFiles(dir string) (files []string, size int64, err error) {
 	for _, pattern := range []string{"*.part", "*.tar"} {
 		names, err := filepath.Glob(filepath.Join(dir, pattern))
 		if err != nil {
-			return err
+			return nil, 0, err
 		}
 		for _, name := range names {
-			if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
+			info, err := os.Lstat(name)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
 			}
+			if err != nil {
+				return nil, 0, err
+			}
+			files, size = append(files, name), size+info.Size()
 		}
 	}
-	return nil
+	return files, size, nil
 }
 
 func newHexID() (string, error) {
@@ -157,7 +163,9 @@ var errNoUpload = fmt.Errorf("%w: no upload is here with this ID, or its time ha
 
 // receive takes one part of person's upload. A part that came before and whose answer was lost is taken again without a
 // change, when it is the last one and has the same bytes; any other that does not start where the next one does is a
-// conflict. The bytes are written before the state that counts them, so a stop between the two loses that part only.
+// conflict. The bytes are written before the state that counts them, so a stop between the two loses that part only. A
+// first part begins a new upload, which takes the place of person's earlier one: the bytes of that one go last, once the
+// new one is in the state, so a new one that is refused, or fails, leaves it whole.
 func (s *Service) receive(dir, person string, p *v1.UploadPartParams) (*v1.UploadPart, error) {
 	n := int64(len(p.Data))
 	switch {
@@ -174,20 +182,23 @@ func (s *Service) receive(dir, person string, p *v1.UploadPartParams) (*v1.Uploa
 		return nil, fmt.Errorf("%w: the backup is still locked: open it on your computer first, and upload the .tar", identity.ErrInvalid)
 	}
 	var out *v1.UploadPart
+	var old []string
+	var fresh string
 	err := s.changeUpload(dir, func(f *uploadsFile) (bool, error) {
 		u := f.Upload
 		if p.Upload == "" {
 			if u != nil && u.Person != person {
 				return false, &limited{fmt.Errorf("%w: another person is uploading a backup", jobs.ErrBusy), u.Expires}
 			}
-			if err := dropUploads(dir); err != nil {
+			files, held, err := uploadFiles(dir)
+			if err != nil {
 				return false, err
 			}
 			free, err := freeSpace(dir)
 			if err != nil {
 				return false, err
 			}
-			if free < p.Size+uploadMargin {
+			if free+held < p.Size+uploadMargin {
 				return false, fmt.Errorf("%w: there is no room in the memory of the server for the upload: restore it over SSH: sudo darban restore",
 					ErrUnavailable)
 			}
@@ -196,7 +207,7 @@ func (s *Service) receive(dir, person string, p *v1.UploadPartParams) (*v1.Uploa
 				return false, err
 			}
 			u = &upload{ID: id, Person: person, Size: p.Size}
-			f.Upload = u
+			f.Upload, old, fresh = u, files, filepath.Join(dir, u.file())
 		} else if u == nil || u.ID != p.Upload || u.Person != person {
 			return false, errNoUpload
 		}
@@ -223,6 +234,17 @@ func (s *Service) receive(dir, person string, p *v1.UploadPartParams) (*v1.Uploa
 		out = &v1.UploadPart{Upload: u.ID, Received: u.Received, Expires: u.Expires}
 		return true, nil
 	})
+	// No other request names these files: the state has the new upload only, or never had it. What cannot be deleted now
+	// is deleted by the next first part, or by darban sweep.
+	if err != nil && !errors.Is(err, ledger.ErrUnsynced) {
+		old = nil
+		if fresh != "" {
+			old = []string{fresh}
+		}
+	}
+	for _, name := range old {
+		_ = os.Remove(name)
+	}
 	return out, uploadFault(err)
 }
 
@@ -322,7 +344,7 @@ func (s *Service) uploaded(dir, person, restore string) error {
 func uploadFault(err error) error {
 	var lim *limited
 	if err == nil || errors.As(err, &lim) || errors.Is(err, identity.ErrNotFound) || errors.Is(err, identity.ErrInvalid) ||
-		errors.Is(err, ErrConflict) || errors.Is(err, ErrUnavailable) {
+		errors.Is(err, ErrConflict) || errors.Is(err, ErrUnavailable) || errors.Is(err, ledger.ErrUnsynced) {
 		return err
 	}
 	return fmt.Errorf("%w: the folder of the uploads cannot be used", ErrInternal)

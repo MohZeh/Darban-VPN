@@ -580,12 +580,12 @@ func TestARequestIDIsOfItsProgram(t *testing.T) {
 	calls := f.stubs()
 	shop, bot := f.service("Shop", identity.ReachOwn), f.service("Bot", identity.ReachOwn)
 	for _, m := range []member{shop, shop, bot, f.owner, bot} {
-		if resp := f.withID(m, "plans.list", "one", `{}`); resp.Status != v1.StatusOK {
+		if resp := f.withID(m, "users.suspend", "one", `{"user":"u"}`); resp.Status != v1.StatusOK {
 			t.Errorf("%+v", resp)
 		}
 	}
-	if calls["plans.list"] != 3 {
-		t.Errorf("the handler ran %d times, want once for each", calls["plans.list"])
+	if calls["users.suspend"] != 3 {
+		t.Errorf("the handler ran %d times, want once for each", calls["users.suspend"])
 	}
 }
 

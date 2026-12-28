@@ -115,7 +115,11 @@ func (a *attempts) save(f *attemptsFile, now int64) error {
 	if err != nil {
 		return err
 	}
-	return ledger.Write(a.path, append(data, '\n'))
+	// An attempt that is written counts, whether or not a power cut may undo it.
+	if err := ledger.Write(a.path, append(data, '\n')); err != nil && !errors.Is(err, ledger.ErrUnsynced) {
+		return err
+	}
+	return nil
 }
 
 // banned is the end of the address's ban on the channel, or 0 when it has none now. It reads without the lock: a

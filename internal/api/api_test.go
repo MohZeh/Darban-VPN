@@ -492,6 +492,27 @@ func TestTheParserRefusesBeforeDecoding(t *testing.T) {
 	}
 }
 
+// A request nested deeper than the parser allows is bad_request, whatever it is nested in.
+func TestARequestNestedTooDeeplyIsRefused(t *testing.T) {
+	f := newFixture(t)
+	calls := f.stubs()
+	const size = 1_000_000
+	key := strings.Repeat("k", size/2)
+	for name, params := range map[string]string{
+		"arrays":     strings.Repeat("[", size/2) + strings.Repeat("]", size/2),
+		"objects":    strings.Repeat(`{"a":`, size/6) + "1" + strings.Repeat("}", size/6),
+		"a long key": `{"` + key + `":` + strings.Repeat(`{"a":`, size/12) + "1" + strings.Repeat("}", size/12) + "}",
+	} {
+		resp := f.Serve(Socket, []byte(`{"verb":"hello","params":`+params+`}`))
+		if resp.Error != "bad_request" || !strings.Contains(resp.Detail, "nested deeper than 64 levels") || len(resp.Detail) > 200 {
+			t.Errorf("%s: %s, %.200s", name, resp.Error, resp.Detail)
+		}
+	}
+	if len(calls) != 0 {
+		t.Errorf("a refused request reached a handler: %v", calls)
+	}
+}
+
 // No request says who asks (#227): "actor" is a key the frame does not have, on every way in, whatever it holds.
 func TestARequestThatNamesAnActorIsRefused(t *testing.T) {
 	f := newFixture(t)

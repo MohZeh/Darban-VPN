@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -204,7 +205,7 @@ func TestNothingButALockedBackupIsHandedOut(t *testing.T) {
 	}
 }
 
-// A part is not kept for a retry of its request_id, and a damaged store of downloads is refused and left as it was (H6).
+// A part asked for again with its request_id is read again, and kept nowhere, and a damaged store of downloads is refused and left as it was (H6).
 func TestWhatADownloadKeeps(t *testing.T) {
 	srv := backupServer(t)
 	data := append(locked(100), []byte("a part of the backup")...)
@@ -213,11 +214,15 @@ func TestWhatADownloadKeeps(t *testing.T) {
 	first := srv.withID(srv.owner, "backup.download_part", "part-1", params)
 	var p v1.DownloadPart
 	result(t, first, &p)
-	if resp := srv.withID(srv.owner, "backup.download_part", "part-1", params); resp.Error != "request_id_used" {
-		t.Errorf("a part again under its ID: %+v", resp)
+	var again v1.DownloadPart
+	if result(t, srv.withID(srv.owner, "backup.download_part", "part-1", params), &again); !bytes.Equal(again.Data, p.Data) {
+		t.Errorf("a part again under its ID: %+v", again)
+	}
+	if _, err := os.Stat(filepath.Join(srv.Dir, RequestsFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a part is in the store of request IDs: %v", err)
 	}
 	encoded, _ := json.Marshal(p.Data)
-	for _, file := range []string{RequestsFile, DownloadsFile, AuditFile} {
+	for _, file := range []string{DownloadsFile, AuditFile} {
 		kept, err := os.ReadFile(filepath.Join(srv.Dir, file))
 		if err != nil || bytes.Contains(kept, encoded[1:40]) || bytes.Contains(kept, []byte(d.Download)) {
 			t.Errorf("%s: %v, or it holds a part or its ID", file, err)

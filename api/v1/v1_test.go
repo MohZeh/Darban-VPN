@@ -41,6 +41,43 @@ func TestVerbsAreThoseOfThePolicy(t *testing.T) {
 	}
 }
 
+// levels is how many objects and arrays a value of the type t may have open at once.
+func levels(t *testing.T, typ reflect.Type, held int) int {
+	t.Helper()
+	if held > strictjson.MaxDepth {
+		t.Fatalf("%s holds itself", typ)
+	}
+	switch typ.Kind() {
+	case reflect.Pointer:
+		return levels(t, typ.Elem(), held)
+	case reflect.Slice, reflect.Array, reflect.Map:
+		if typ.Elem().Kind() == reflect.Uint8 {
+			return 0
+		}
+		return 1 + levels(t, typ.Elem(), held+1)
+	case reflect.Struct:
+		most := 0
+		for i := range typ.NumField() {
+			most = max(most, levels(t, typ.Field(i).Type, held+1))
+		}
+		return 1 + most
+	}
+	return 0
+}
+
+// What the contract sends and answers is far from the most levels a document may have, also inside the documents that hold
+// it: a request, or a kept response, which is the result of a response, in an entry, in a list, in a file.
+func TestTheContractIsFarFromTheDepth(t *testing.T) {
+	const around = 4
+	for _, v := range verbs {
+		for _, value := range []any{v.Params(), v.Result()} {
+			if n := around + levels(t, reflect.TypeOf(value), 0); n >= strictjson.MaxDepth/4 {
+				t.Errorf("%s: %T needs %d levels of %d", v.Name, value, n, strictjson.MaxDepth)
+			}
+		}
+	}
+}
+
 func validArea(a Area) bool {
 	for _, known := range Areas {
 		if a == known {

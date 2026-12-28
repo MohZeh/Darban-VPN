@@ -184,7 +184,8 @@ func (s *Service) takeN(key string, r rate, n float64) error {
 	if err != nil {
 		return err
 	}
-	if err := ledger.Write(path, append(out, '\n')); err != nil {
+	// A count that is written counts, whether or not a power cut may undo it.
+	if err := ledger.Write(path, append(out, '\n')); err != nil && !errors.Is(err, ledger.ErrUnsynced) {
 		return err
 	}
 	if refused {

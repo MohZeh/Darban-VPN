@@ -438,6 +438,13 @@ the contract only grows (README.md).
   who lost one later is still `ok`. Nothing is added by the retry: add the rest with `profiles.add`. The other verbs that take a
   `reference` stay as they were: each writes its change whole.
 - `audit.list` answers any `page` past the end with no entries and the right `total` and `pages`, as `users.list` does.
+- A `request_id` of a verb that only reads is not kept. The same request asked again runs again, and answers with what is there
+  now; it was answered with the first response for 24 hours, or with `request_id_used` for `backup.download_part`. A read never
+  answers `request_pending` or `request_id_used` any more. A program changes nothing.
+- A request nested deeper than 64 levels is `bad_request`. No request of the contract comes near it.
+- A change that was written, and that the disk did not confirm, is `partial` with the part `outcome`. It was `failed`.
+- A new upload of a backup deletes the earlier one of the same person only once it has begun. One that is refused, or fails,
+  leaves the earlier one as it was. The room the earlier one holds counts as free.
 - The text says how long the two IDs of a request are kept. Nothing about it changed.
   - `reference` is kept in the record of the user. A user keeps the last 1,000. They go with a deleted user, and after a restore
     they are as old as the backup. After that the same request acts again.

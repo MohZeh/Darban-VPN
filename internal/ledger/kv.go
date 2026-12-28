@@ -17,6 +17,11 @@ const MaxFile = 64 * 1024
 // ErrDamaged marks a record that exists but cannot be read as one. Nothing is ever written over it.
 var ErrDamaged = errors.New("damaged")
 
+// ErrUnsynced marks a write that is in place, and whose folder could not be synced after it: every reader sees the new
+// file now, and a power cut may still bring back the old one. So it is not known what stays. Any other error of a write
+// means that the old file is there as it was.
+var ErrUnsynced = errors.New("written, but not confirmed by the disk")
+
 // field is one line of a record: key=value.
 type field struct{ key, value string }
 
@@ -127,14 +132,15 @@ func ReadFile(path string, most int64) (data []byte, exists bool, err error) {
 // Damaged is the error of a file of a store at path that cannot be read as one: it wraps ErrDamaged.
 func Damaged(path, why string, args ...any) error { return damaged(path, why, args...) }
 
-// Write is the write of every store built on this layer: see write.
+// Write is the write of every store built on this layer: see write. An error that wraps ErrUnsynced came after the new
+// file was put in place.
 func Write(path string, data []byte) error { return write(path, data) }
 
 // WriteMany is Write without the sync of the folder, for a store that writes many files of one folder at once and
 // then calls SyncDir once.
 func WriteMany(path string, data []byte) error { return writeFile(path, data) }
 
-// SyncDir syncs a folder, after WriteMany wrote files in it.
+// SyncDir syncs a folder, after WriteMany wrote files in it, or one was removed. Its error wraps ErrUnsynced.
 func SyncDir(dir string) error { return syncDir(dir) }
 
 // write puts data at path the one safe way (H6): a temporary file beside it, written and synced, renamed over it,
@@ -184,10 +190,25 @@ func writeFile(path string, data []byte) error {
 }
 
 func syncDir(dir string) error {
+	if err := syncFolder(dir); err != nil {
+		return fmt.Errorf("%w: %v", ErrUnsynced, err)
+	}
+	return nil
+}
+
+// syncFolder is the sync itself. A test gives its own, with SyncForTests.
+var syncFolder = func(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
 	return d.Sync()
+}
+
+// SyncForTests has fn stand for the sync of every folder, until the function it returns is called.
+func SyncForTests(fn func(dir string) error) (restore func()) {
+	saved := syncFolder
+	syncFolder = fn
+	return func() { syncFolder = saved }
 }

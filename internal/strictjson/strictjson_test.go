@@ -67,6 +67,42 @@ func TestRefused(t *testing.T) {
 	}
 }
 
+// A document has at most MaxDepth objects and arrays open at once.
+func TestADocumentNestedTooDeeplyIsRefused(t *testing.T) {
+	type free struct {
+		Any any `json:"any"`
+	}
+	for name, c := range map[string]struct{ open, end string }{
+		"arrays":  {"[", "]"},
+		"objects": {`{"a":`, "}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The document itself is the first level.
+			nested := func(levels int) []byte {
+				return []byte(`{"any":` + strings.Repeat(c.open, levels-1) + "1" + strings.Repeat(c.end, levels-1) + "}")
+			}
+			if err := Decode(nested(MaxDepth), &free{}); err != nil {
+				t.Errorf("%d levels: %v", MaxDepth, err)
+			}
+			if err := Decode(nested(MaxDepth+1), &free{}); !IsRefused(err) || !strings.Contains(err.Error(), "nested deeper than 64 levels") {
+				t.Errorf("%d levels: %v", MaxDepth+1, err)
+			}
+		})
+	}
+}
+
+func TestARefusalSaysWhere(t *testing.T) {
+	for doc, want := range map[string]string{
+		`{"scope":"a","list":[{"port":1},{"port":2},{"host":3}]}`: "json: $.list[2].host: unknown key",
+		`{"scope":"a","inner":{"port":1,"port":2}}`:               "json: $.inner.port: the key appears twice",
+		`{"scope":"a","other":1}`:                                 "json: $.other: unknown key",
+	} {
+		if err := Decode([]byte(doc), &request{}); err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %s", doc, err, want)
+		}
+	}
+}
+
 func TestTheCheckedValueIsTheOneValidated(t *testing.T) {
 	var r request
 	err := Decode([]byte(`{"scope":""}`), &r)
