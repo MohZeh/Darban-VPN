@@ -32,11 +32,15 @@ Use the address of that release. It installs its own version:
 sudo bash -c 'curl -fsSL https://github.com/MohZeh/Darban-VPN/releases/download/v1.0.1/get.sh | bash'
 ```
 
-To go back to an older version on an installed server, name it:
+A server never goes back to an older version by itself. You have to name the version, with `--version` and its number. From v1.1, the installer first looks at how this server keeps its data. When the version you named cannot read that data, it says so, installs nothing and changes nothing.
 
-```bash
-sudo bash -c 'curl -fsSL https://github.com/MohZeh/Darban-VPN/releases/download/v1.0.1/get.sh | bash -s -- --version v1.0.0-rc.10'
-```
+### Going back from v1.1 to v1.0
+
+**This is not possible.** v1.0 cannot read the data of v1.1. The names of clients, and the users and their profiles, would be lost.
+
+- **v1.0 does not warn you.** Its installer is older than this rule, so it does not know that it must stop. Do not run an install command of v1.0 on a server that has v1.1. This also holds when you uninstalled only the tool, because its data is still on the server.
+- **Take a snapshot before the update.** Before you update from v1.0 to v1.1, take a snapshot of the whole server in your provider's panel. To go back, restore that snapshot.
+- **After the snapshot is restored, check your clients.** The server is again as it was that day. A client you made after it is gone, and one you revoked after it works again: revoke it again.
 
 ## Install without questions
 

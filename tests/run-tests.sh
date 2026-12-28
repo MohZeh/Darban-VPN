@@ -1059,10 +1059,12 @@ test_setup_menu_and_commands() {
 }
 
 pack_release() {
-    # The fixture as a release: an archive for each architecture, one with both as v1.0 downloads it, and checksums.
-    local name
+    # The fixture as a release: an archive for each architecture, one with both as v1.0 downloads it, and checksums. It
+    # has a library when the fixture has one: without it, it is a release of v1.0, which names no data format.
+    local name lib=()
+    if [[ -d $E/fixture/lib ]]; then lib=(lib); fi
     for name in darban-ovpn.tar.gz darban-ovpn-amd64.tar.gz darban-ovpn-arm64.tar.gz; do
-        tar -C "$E/fixture" -czf "$RELEASE/$name" setup VERSION
+        tar -C "$E/fixture" -czf "$RELEASE/$name" setup VERSION "${lib[@]}"
     done
     (cd "$RELEASE" && sha256sum darban-ovpn.tar.gz darban-ovpn-amd64.tar.gz darban-ovpn-arm64.tar.gz > SHA256SUMS)
 }
@@ -1070,7 +1072,9 @@ fake_release() {
     # A release directory served by a stand-in curl; its installer only leaves a marker.
     local fixture=$E/fixture
     RELEASE=$E/release; MARKER=$E/installed
-    mkdir -p "$fixture/setup" "$RELEASE"
+    mkdir -p "$fixture/setup" "$fixture/lib" "$RELEASE"
+    # It reads the data format of this version.
+    grep '^DARBAN_DATA_FORMAT=' "$REPO/lib/common.sh" > "$fixture/lib/common.sh"
     printf '#!/usr/bin/env bash\necho "installer ran" > "$MARKER"\n' > "$fixture/setup/install.sh"
     echo 9.9.9 > "$fixture/VERSION"
     pack_release
@@ -1096,6 +1100,7 @@ STUB
     # The test user is not root; everything else in get.sh runs unchanged.
     sed -e 's/^\( *\)\[\[ \$EUID == 0 \]\] .*/\1:/' -e "s#^SERVER_CONF=.*#SERVER_CONF=$SERVER_CONF#" \
         -e "s#^TOOL=.*#TOOL=$E/fake-tool#" -e "s#^SETUP_RECORD=.*#SETUP_RECORD=$E/cfg/.server-setup-started#" \
+        -e "s#^DATA_FORMAT_FILE=.*#DATA_FORMAT_FILE=$E/varlib/data-format#" -e "s#^LIBRARY=.*#LIBRARY=$E/lib/common.sh#" \
         -e "s#^INSTALL_RECORD=.*#INSTALL_RECORD=$E/install-record#" "$REPO/setup/get.sh" > "$E/get.sh"
     export RELEASE MARKER
 }
@@ -4232,6 +4237,115 @@ test_get_sh_knows_install_from_update() {
     out=$(bash "$E/get.sh" --version v9.9.9 2>&1 </dev/null)
     has 'going back needs the version named' 'Going back from Darban OVPN v10.0.0 to v9.9.9' "$out"
     ok_if 'it did go back' test -s "$MARKER"
+}
+
+test_get_sh_refuses_a_version_that_cannot_read_the_data() {
+    # The data of a server outlives the tool, and its format never goes down: a version that reads less is not installed.
+    local out rc format mark=$E/varlib/data-format before
+    fake_release
+    # Read before the server setup, which would run on this blank server.
+    printf '#!/usr/bin/env bash\necho "server setup ran" >> "$MARKER.setup"\n' > "$E/fixture/setup/server-setup.sh"
+    pack_release
+    mkdir -p "$E/varlib"
+    format=$(awk -F= '$1 == "DARBAN_DATA_FORMAT" {print $2; exit}' "$REPO/lib/common.sh")
+    tool_files() { (cd "$E" && find varlib lib cfg server backups-tool -type f -exec sha256sum {} + 2>/dev/null | sort); }
+
+    tool_version 10.0.0; echo "$((format + 1))" > "$mark"
+    before=$(tool_files)
+    out=$(bash "$E/get.sh" --version v9.9.9 2>&1 </dev/null); rc=$?
+    rc_is 'going back to a version that cannot read the data is refused' 1 "$rc"
+    has 'it says why' 'v9.9.9 cannot read the data of this server' "$out"
+    has 'with both formats' "(data format $((format + 1)); v9.9.9 reads up to $format)" "$out"
+    has 'that nothing was changed' 'Nothing was changed.' "$out"
+    has 'and what to do' 'Install the version this server had, or a newer one.' "$out"
+    lacks 'and never that it goes back' 'Going back from' "$out"
+    ok_if 'the installer did not run' test ! -e "$MARKER"
+    [[ $(tool_files) == "$before" ]]; rc_is 'no file changed' 0 "$?"
+    out=$(bash "$E/get.sh" 2>&1 </dev/null); rc=$?
+    rc_is 'without a version named, nothing to do is no error' 0 "$rc"
+    has 'it says so' 'v10.0.0 is newer than v9.9.9. Nothing was changed.' "$out"
+    lacks 'and offers no way back that would be refused' 'To go back' "$out"
+
+    # Only the data is left, after "Uninstall this tool only", and no server either.
+    rm -f "$E/fake-tool"; mv "$E/lib/common.sh" "$E/library.keep"; mv "$SERVER_CONF" "$E/conf.keep"
+    out=$(bash "$E/get.sh" --yes 2>&1 </dev/null); rc=$?
+    rc_is 'data without the tool is judged too' 1 "$rc"
+    has 'for the same reason' 'v9.9.9 cannot read the data of this server' "$out"
+    ok_if 'before the server setup' test ! -e "$MARKER.setup"
+    ok_if 'and the installer' test ! -e "$MARKER"
+    mv "$E/conf.keep" "$SERVER_CONF"
+    echo "$format" > "$mark"
+    out=$(bash "$E/get.sh" 2>&1 </dev/null); rc_is 'data this version reads takes it again' 0 "$?"
+    ok_if 'the installer ran' test -s "$MARKER"
+
+    # A damaged marker, with no version installed to answer for it.
+    rm -f "$MARKER"
+    for before in junk '' 0 1234; do
+        printf '%s\n' "$before" > "$mark"
+        out=$(bash "$E/get.sh" 2>&1 </dev/null); rc_is "a marker \"$before\" with no version installed is refused" 1 "$?"
+        has 'with the reason' "$mark is damaged, so it is not known whether v9.9.9 can read the data" "$out"
+        has 'and the way on' 'remove that file and run the same command again' "$out"
+        ok_if 'the installer did not run' test ! -e "$MARKER"
+    done
+    rm -f "$mark"
+    out=$(bash "$E/get.sh" 2>&1 </dev/null); rc_is 'that way works' 0 "$?"
+    ok_if 'the installer ran' test -s "$MARKER"
+
+    # With a version installed, that one answers: the same version again, a repair and an update go on.
+    mv "$E/library.keep" "$E/lib/common.sh"
+    echo junk > "$mark"
+    tool_version 9.9.9; rm -f "$MARKER"
+    out=$(bash "$E/get.sh" --version v9.9.9 2>&1 </dev/null); rc_is 'a damaged marker does not stop the same version' 0 "$?"
+    ok_if 'the installer ran' test -s "$MARKER"
+    rm -f "$MARKER"
+    out=$(bash "$E/get.sh" 2>&1 </dev/null); rc_is 'nor a repair' 0 "$?"
+    has 'which says so' 'Repairing the installation' "$out"
+    ok_if 'the installer ran again' test -s "$MARKER"
+    tool_version 1.0.0; rm -f "$MARKER"
+    out=$(bash "$E/get.sh" 2>&1 </dev/null); rc_is 'nor an update' 0 "$?"
+    ok_if 'the update ran' test -s "$MARKER"
+    # But an older version does not answer for itself.
+    sed -i "s/^DARBAN_DATA_FORMAT=.*/DARBAN_DATA_FORMAT=$((format + 1))/" "$E/lib/common.sh"
+    tool_version 10.0.0; rm -f "$MARKER"
+    out=$(bash "$E/get.sh" --version v9.9.9 2>&1 </dev/null); rc_is 'an older version with a damaged marker is refused' 1 "$?"
+    has 'by what the installed version reads' "(data format $((format + 1)); v9.9.9 reads up to $format)" "$out"
+    ok_if 'the installer did not run' test ! -e "$MARKER"
+
+    # A release of v1.0 names no format and reads the first one only.
+    rm -r "$E/fixture/lib"; pack_release
+    echo 2 > "$mark"
+    out=$(bash "$E/get.sh" --version v9.9.9 2>&1 </dev/null); rc_is 'a release that names no format is refused over newer data' 1 "$?"
+    has 'as one that reads format 1' '(data format 2; v9.9.9 reads up to 1)' "$out"
+    ok_if 'the installer did not run' test ! -e "$MARKER"
+}
+
+test_the_install_judges_the_data_as_get_sh_does() {
+    # setup/install.sh asks darban_data_refusal of lib/common.sh, and get.sh, which runs alone, its own copy of the rule.
+    local mark=$E/varlib/data-format format installed value own alone
+    mkdir -p "$E/varlib"
+    format=$(awk -F= '$1 == "DARBAN_DATA_FORMAT" {print $2; exit}' "$REPO/lib/common.sh")
+    # The library of the new version, with the one installed now beside it, as on a server.
+    cp "$E/lib/common.sh" "$E/new-common.sh"
+    sed -e "s#^DATA_FORMAT_FILE=.*#DATA_FORMAT_FILE=$mark#" -e "s#^LIBRARY=.*#LIBRARY=$E/lib/common.sh#" -e '$d' "$REPO/setup/get.sh" > "$E/get-functions.sh"
+    for installed in none 1 "$format" "$((format + 1))"; do
+        rm -f "$E/lib/common.sh"
+        if [[ $installed != none ]]; then printf 'DARBAN_DATA_FORMAT=%s\n' "$installed" > "$E/lib/common.sh"; fi
+        for value in none 1 "$format" "0$format" "$((format + 1))" 0 '' junk; do
+            rm -f "$mark"
+            if [[ $value != none ]]; then printf '%s\n' "$value" > "$mark"; fi
+            own=$(bash -c 'set -Eeuo pipefail; source "$E/new-common.sh"; darban_data_refusal 1.1.0') || own="failed: $own"
+            alone=$(bash -c 'source "$E/get-functions.sh"; data_refusal 1.1.0 "$E/new-common.sh"') || alone="failed: $alone"
+            [[ $own == "$alone" ]]; rc_is "both say the same of marker \"$value\" with format $installed installed" 0 "$?"
+            case $value:$installed in
+                "$((format + 1)):"*|0:"$((format + 1))"|:"$((format + 1))"|junk:"$((format + 1))") has 'refused as newer' 'cannot read the data of this server' "$own" ;;
+                0:none|:none|junk:none|0:1|:1|junk:1) has 'refused as not known' 'is damaged' "$own" ;;
+                *) [[ -z $own ]]; rc_is 'and it may be installed' 0 "$?" ;;
+            esac
+        done
+    done
+    echo junk > "$mark"
+    bash -c 'source "$E/new-common.sh"; darban_data_format_mark'
+    [[ $(cat "$mark") == "$format" ]]; rc_is 'an install writes a damaged marker again' 0 "$?"
 }
 
 test_get_sh_survives_a_partial_download() {

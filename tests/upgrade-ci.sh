@@ -289,9 +289,34 @@ if grep -F 'Restored v' "$LOG/restore-refused.log" >/dev/null; then echo 'FAIL: 
 [[ $(find /var/backups/darban -mindepth 1 -maxdepth 1 -type d | sort | tr '\n' ' ') == "$copies_before" ]] || { echo 'FAIL: a refused restore changed the stored copies.'; exit 1; }
 [[ $(cat /var/lib/darban/data-format) == "$format" ]]
 echo "PASS: going back to $REL, which cannot read the data of this code, is refused, and nothing changed."
+# An install of a version that reads less than the server's data is refused before it writes, and again under the lock,
+# when the marker rose while it waited. The newer data is a marker one above the format of this code.
+installed_files() { find /usr/local/sbin /usr/local/libexec /usr/local/lib/darban /etc/systemd/system /etc/darban/config /etc/darban/nat.nft /var/backups/darban "$CONF" -type f -printf '%p %s %C@\n' | sort; }
+MARK=/var/lib/darban/data-format
+echo "$((format + 1))" >"$MARK"
+files_before=$(installed_files)
+if bash setup/install.sh >"$LOG/newer-data.log" 2>&1; then echo 'FAIL: an install went on over data of a newer format.'; exit 1; fi
+grep -F "cannot read the data of this server, which a newer version of Darban OVPN keeps (data format $((format + 1));" "$LOG/newer-data.log" >/dev/null
+[[ $(installed_files) == "$files_before" && $(cat "$MARK") == "$((format + 1))" ]] || { echo 'FAIL: a refused install changed files.'; exit 1; }
+echo "$format" >"$MARK"
+exec 7>>/run/darban.lock
+flock 7
+bash setup/install.sh >"$LOG/newer-data-late.log" 2>&1 7>&- &
+late=$!
+for attempt in $(seq 1 60); do if grep -F 'waiting up to 60s' "$LOG/newer-data-late.log" >/dev/null; then break; fi; sleep 0.5; done
+grep -F 'waiting up to 60s' "$LOG/newer-data-late.log" >/dev/null || { echo 'FAIL: the install did not wait for the lock.'; exit 1; }
+echo "$((format + 1))" >"$MARK"
+flock -u 7; exec 7>&-
+if wait "$late"; then echo 'FAIL: an install went on over data that rose to a newer format while it waited.'; exit 1; fi
+grep -F 'cannot read the data of this server' "$LOG/newer-data-late.log" >/dev/null
+[[ $(installed_files) == "$files_before" && $(cat "$MARK") == "$((format + 1))" ]] || { echo 'FAIL: an install refused under the lock changed files.'; exit 1; }
+echo 'PASS: an install over data of a newer format is refused, before it writes and under the lock, and no file changed.'
 # A restore that is allowed, against real files: this code installed a second time stores itself as the previous
-# version, which reads the same data format, so going back to it succeeds, and the copy of v1.0.1 is still there.
+# version, which reads the same data format, so going back to it succeeds, and the copy of v1.0.1 is still there. The
+# marker is damaged before it: the version installed answers for the data, the install goes on and writes it again.
+echo junk >"$MARK"
 bash setup/install.sh >"$LOG/second-install.log" 2>&1
+[[ $(cat "$MARK") == "$format" ]] || { echo 'FAIL: an install left the damaged marker.'; exit 1; }
 if grep 'NEW: what each user downloads' "$LOG/second-install.log" >/dev/null; then echo 'FAIL: a second install says again that the count begins.'; exit 1; fi
 copies_after_install=$(find /var/backups/darban -mindepth 1 -maxdepth 1 -type d | wc -l)
 printf '9\n4\n2\n' | darban 2>&1 | tee "$LOG/restore-same-format.log"
@@ -351,6 +376,17 @@ grep -qx "client-connect $EVENT_SCRIPT" "$CONF"
 systemctl is-active --quiet "$UNIT"
 connect "$LOG/rel1.ovpn" "$LOG/uninstalled.log"; disconnect
 echo "PASS: after $REL's own uninstall, the script and its lines stay, and a client connects."
+
+# The data stays without the tool, and is judged all the same: data of a newer format is refused, and so is a damaged
+# marker that no installed version answers for. With the marker gone, the install below goes on.
+for value in "$((format + 1))" junk; do
+    echo "$value" >"$MARK"
+    if bash setup/install.sh >"$LOG/data-left.log" 2>&1; then echo "FAIL: without the tool, an install went on with the marker \"$value\"."; exit 1; fi
+    grep -F 'Nothing was changed.' "$LOG/data-left.log" >/dev/null
+    [[ ! -e /usr/local/sbin/darban && ! -e /usr/local/lib/darban && $(cat "$MARK") == "$value" ]] || { echo 'FAIL: a refused install wrote files.'; exit 1; }
+done
+rm -f "$MARK"
+echo 'PASS: data left without the tool is judged before an install, and nothing is written when it is refused.'
 
 # T66: this code installed again finds its lines, needs no restart, and sees connections again.
 before=$(last_connect rel1)
