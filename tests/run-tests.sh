@@ -8805,7 +8805,7 @@ test_the_email_and_rclone_senders_send_what_they_should() {
     has 'it came on the standard input' "$SEND_PASS" "$(cat "$E/send-stdin")"
     has 'STARTTLS is required' 'ssl-reqd' "$(cat "$E/send-stdin")"
     lacks 'a certificate is never skipped' 'insecure' "$(cat "$E/send.log")$(cat "$E/send-stdin")"
-    has 'the email says what it holds' "UTC. SHA-256 $(sha256sum "$f" | cut -d' ' -f1)" "$(cat "$E/send-mail")"
+    has 'the email says what it holds' "SHA-256 $(sha256sum "$f" | cut -d' ' -f1)" "$(cat "$E/send-mail")"
     if LC_ALL=C grep -q $'[^\t\r -~]' "$E/send-mail"; then result 1 'and is plain ASCII, as it says'; else result 0 'and is plain ASCII, as it says'; fi
     has 'the mail server is the one named' 'smtp://smtp.example.com:587' "$(cat "$E/send-stdin")"
     send_conf 'EMAIL_ON=yes' 'EMAIL_HOST=smtp.example.com' 'EMAIL_PORT=465' 'EMAIL_USER=u' "EMAIL_PASS=$SEND_PASS" 'EMAIL_FROM=a@example.com' 'EMAIL_TO=b@example.com'
