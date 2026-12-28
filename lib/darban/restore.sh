@@ -999,9 +999,13 @@ scr_restore_from() {
     kv Clients "$valid valid $S_SEP $revoked revoked"
     if [[ -f $files/darban/programs ]]; then
         kv Programs "${programs:-?}"
-        info 'The programs of the backup replace those of this server, with the hashes of their keys and their SSH keys: each connects with the key it had then. Everyone signed in through a console is signed out.'
+        info 'The programs of the backup replace those of this server, with the hashes of their keys and their SSH keys: each connects with the key it had then. One that got a new key, or was disabled or removed, after the backup works again as it did then. Everyone signed in through a console is signed out. Look at the programs after the restore: sudo darban programs list'
+        if [[ $(access_state) == off ]]; then info 'Access for programs is off on this server, and a restore leaves it so: no program connects until you open it with sudo darban programs access local, or remote.'; fi
     else
         info 'The backup holds no programs: those of this server stay as they are.'
+    fi
+    if [[ -f $files/darban/identity ]]; then
+        info 'The persons of the backup, who sign in through a console, replace those of this server, with the passwords and the two-step sign-in they had then. One who got a new password, or was disabled or removed, after the backup signs in again as before. Look at them after the restore: sudo darban persons list'
     fi
     restored_host=$(head -n 1 "$files/darban/domain" 2>/dev/null || true)
     if valid_domain "$restored_host"; then kv Address "$restored_host"; fi

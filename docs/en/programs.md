@@ -163,6 +163,9 @@ A backup holds the programs, with the hash of their keys, their SSH keys and the
 restore puts them back, signs out everyone signed in through a console, and writes the SSH keys again when access is
 `remote`. The users of a service stay its own. A backup made before programs existed leaves this server's programs as they are.
 
+After a restore, each program connects with the key it had at the time of the backup, also when you gave it a new key, disabled
+it or removed it since: [look at the list](advanced.md#persons-and-programs-after-a-restore).
+
 ## For the writer of a program
 
 The program sends one request, a JSON document, and reads one answer, a JSON document. One request per connection.

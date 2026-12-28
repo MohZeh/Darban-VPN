@@ -50,7 +50,10 @@ sudo darban
 **Users**
 - One user for each person, with a profile for each device
 - A number of days for a user, from the first connection or from a date; when they end, the user cannot connect until you give more, and nothing is revoked
+- A volume for a user, once or again every 30 days, for download and upload together; when it is used up, the user is refused until there is more, and nothing is revoked
+- Renew a user with new days and a new volume; the profiles on their devices stay as they are
 - Suspend a user and let them in again, with the same profiles
+- Delete a user for good, with every profile revoked
 - Commands for scripts that ask nothing, with JSON output
 
 **Sharing**

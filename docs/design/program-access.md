@@ -243,6 +243,9 @@ keys and the settings of every program, and never a key. Its version is in the m
 - **Restore.** It is put back under the lock of the programs, in the same step of the journal as the identity. Then the
   sessions end, so nobody stays signed in through a console the backup may not have, and, while access is `remote`,
   `access_keys_sync` writes `authorized_keys` from it. The rollback puts the file it replaced back the same way.
+- **What is back.** A program has the key it had then, also when it got a new one, or was disabled or removed, since. The
+  persons have the passwords and the TOTP of then. The restore says both before it asks, and to look at them after. The
+  access is not in the backup: it stays as this server has it, and the restore says so when it is off.
 - **A backup without it**, one made before programs existed, leaves this server's programs as they are, as a backup
   without the identity does.
 - **Users name their program by its ID.** A user whose program is not in the restored file is the server's own, as after

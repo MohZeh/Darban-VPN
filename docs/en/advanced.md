@@ -397,6 +397,20 @@ sudo darban restore --acknowledge
 
 A profile you revoked after the backup may be valid again in the restored CA. When the users of this server still know that it was revoked, the restore and **Diagnostics** name it. Nothing is revoked by itself: revoke it again in `4` **Revoke client**, or with `sudo darban profile revoke ID --yes`.
 
+<a id="persons-and-programs-after-a-restore"></a>
+
+**Persons and programs after a restore.** The persons who sign in through a console and the [programs](programs.md) are those of the backup again, with the passwords, the two-step sign-in and the keys they had then. A password or a key you changed after the backup is the old one again, and a person or a program you disabled or removed after it works again as it did then. One added after the backup is gone. Everyone signed in is signed out. A backup without persons, or without programs, leaves those of this server as they are. After each restore, look at both lists, and disable, remove or change again what should not work:
+
+```bash
+sudo darban persons list
+```
+
+```bash
+sudo darban programs list
+```
+
+Whether programs may connect at all is not in the backup. It stays as it is on this server: off on a new one, until you [open it](programs.md#1-open-access).
+
 **What the end of a restore checks:** that OpenVPN is really running, each of its ports is open, and the blocklist and **Diagnostics** are healthy. It does not connect a client.
 
 **If a restore stops half way,** for example at a power cut, OpenVPN stays off, even after a reboot, until it is done. The next run of this tool, or of the installer, finishes it. OpenVPN is started with the restored files only once they are all in place and checked, and it is enabled at boot again only once the restore is done, so a power cut even then leaves it off after a reboot.
