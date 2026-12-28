@@ -35,6 +35,18 @@ journal_stage_ok() {
 }
 journal_state_rank() { case $1 in staged) echo 1 ;; swapping) echo 2 ;; swapped) echo 3 ;; starting) echo 4 ;; committed) echo 5 ;; cleanup) echo 6 ;; *) echo 0 ;; esac; }
 restore_committed() { (( $(journal_state_rank "$(journal_value state)") >= 5 )); }
+restore_replaces_stores() {
+    # restore_replaces_stores: true while a restore, or its rollback, may still replace the managers and the programs, so a
+    # change of them would be lost. darban-core refuses it by the same rule, under the lock of the file
+    # (identity.Store.Settled); this is for asking nothing first.
+    [[ -e $DARBAN_RESTORE_JOURNAL ]] && ! restore_committed
+}
+restore_change_refused() {
+    # restore_change_refused: says that a change of the managers or the programs was refused then, and what ends it.
+    local how=''
+    if [[ -f $DARBAN_RESTORE_JOURNAL ]]; then how=$(server_problem); fi
+    fail "Nothing was changed: the restore replaces the managers and the programs until it is finished or undone, so the change would be lost. ${how:-Try again.}"
+}
 restore_failpoint() {
     # For the tests only: DARBAN_TEST_RESTORE_FAIL=<step> makes that step fail, as a full disk would.
     if [[ ${DARBAN_TEST_RESTORE_FAIL:-} == "$1" ]]; then RESTORE_WHY="step $1 failed, as the test asked"; return 1; fi
@@ -289,6 +301,20 @@ restore_put_file() {
     # restore_put_file <file of the stage> <path>: the file in place, whole, by a rename.
     install -D -m 600 "$1" "${2%/*}/.${2##*/}.restore" && mv -f -- "${2%/*}/.${2##*/}.restore" "$2"
 }
+restore_keep_and_put() {
+    # restore_keep_and_put <config|domain|endpoints|identity|programs> <file of the stage> <path>: the file the server has is
+    # kept as <path>.pre-restore, once, with a line in the journal, and that of the backup takes its place. For a file with a
+    # lock all of it runs under one hold of it, so what is kept is what was replaced.
+    if [[ -z $(journal_value "saved_$1") ]]; then
+        if [[ -e $3 ]]; then
+            cp -a -- "$3" "$3.pre-restore" && journal_write "saved_$1=copy" || return 1
+            restore_point "kept-before-$1"
+        else
+            journal_write "saved_$1=absent" || return 1
+        fi
+    fi
+    restore_put_file "$2" "$3"
+}
 restore_put_back() {
     # restore_put_back <config|domain|endpoints|identity|programs> <path>: the file as it was before the restore, as its journal says.
     case $(journal_value "saved_$1") in
@@ -309,22 +335,15 @@ restore_commit() {
     for file in config domain endpoints identity programs; do
         [[ -f $stage/files/darban/$file ]] || continue
         live=$(restore_kept_path "$file")
-        if [[ -z $(journal_value "saved_$file") ]]; then
-            if [[ -e $live ]]; then
-                cp -a -- "$live" "$live.pre-restore" && journal_write "saved_$file=copy" || return 1
-            else
-                journal_write "saved_$file=absent" || return 1
-            fi
-        fi
         if [[ $file == identity ]]; then
-            restore_identity_locked restore_put_file "$stage/files/darban/$file" "$live" && restore_end_sessions || return 1
+            restore_identity_locked restore_keep_and_put "$file" "$stage/files/darban/$file" "$live" && restore_end_sessions || return 1
         elif [[ $file == programs ]]; then
             # In the same step as the identity: the sessions opened through a console end, as those of persons do, and
             # the SSH keys are those of the programs restored.
-            restore_programs_locked restore_put_file "$stage/files/darban/$file" "$live" && restore_end_sessions || return 1
+            restore_programs_locked restore_keep_and_put "$file" "$stage/files/darban/$file" "$live" && restore_end_sessions || return 1
             restore_programs_keys || { RESTORE_WHY="the SSH keys of the restored programs could not be written to $(access_keys_file)"; return 1; }
         else
-            restore_put_file "$stage/files/darban/$file" "$live" || return 1
+            restore_keep_and_put "$file" "$stage/files/darban/$file" "$live" || return 1
         fi
     done
     restore_put_records "$stage/files/clients" || return 1

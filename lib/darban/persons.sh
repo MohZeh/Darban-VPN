@@ -15,8 +15,9 @@ EOF
 }
 persons_core() {
     # persons_core <command> [options]: darban-core persons on the identity directory, its records on standard
-    # output. What it refuses is said as it says it, and the call fails.
-    local out rc=0
+    # output. What it refuses is said as it says it, and the call fails. It fails too when a change is saved and what comes
+    # after it went wrong, and says that; its records are then printed all the same.
+    local out rc=0 said
     out=$("$DARBAN_CORE" persons "$@" --file "$IDENTITY_FILE" 2>&1) || rc=$?
     case $rc in
         0) printf '%s\n' "$out" ;;
@@ -25,11 +26,19 @@ persons_core() {
             out=${out#REFUSED: }
             case $out in
                 not_found*) fail 'No person has this ID. sudo darban persons list shows them.' ;;
+                unavailable:*) restore_change_refused ;;
                 weak_password:*) fail "This password is refused: ${out#weak_password: }. Nothing was changed." ;;
                 invalid:*) fail "${out#invalid: }. Nothing was changed." ;;
                 *) fail "$out" ;;
             esac ;;
-        *) fail "${out#ERROR: }" ;;
+        *)
+            said=$(grep -m1 '^ERROR: ' <<<"$out") || said=$out
+            said=${said#ERROR: }
+            if [[ $said == 'the change is saved'* ]]; then
+                awk -F '\t' '$1 == "person" || $1 == "setup"' <<<"$out"
+                said="T${said#t}. Look at it: sudo darban persons list"
+            fi
+            fail "$said" ;;
     esac
     return "$rc"
 }
@@ -51,8 +60,13 @@ persons_id_ok() {
 }
 persons_command() {
     # persons_command <command> [options]: darban persons.
-    local sub=${1:-} out name password id code expires role state
+    local sub=${1:-} out name password id code expires role state rc=0
     if (( $# )); then shift; fi
+    # The list goes on while a restore is unfinished. A change is refused, as over the machine interface.
+    if [[ $sub == add-owner || $sub == reset-password || $sub == reset-2fa ]] && restore_replaces_stores; then
+        restore_change_refused
+        return 1
+    fi
     case $sub:$# in
         list:0)
             out=$(persons_core list) || return 1
@@ -69,8 +83,10 @@ persons_command() {
             printf 'Name of the owner, shown wherever the persons are listed: ' >&2
             IFS= read -r name || name=''
             if (( $# )); then
-                out=$(persons_core add-owner --server-id "$SERVER_ID_FILE" --name "$name" --setup-code) || return 1
+                out=$(persons_core add-owner --server-id "$SERVER_ID_FILE" --name "$name" --setup-code) || rc=1
                 id=$(awk -F '\t' '$1 == "person" {print $2}' <<<"$out")
+                # Added all the same when it has an ID: the code is shown, or it would be lost.
+                [[ -n $id ]] || return 1
                 code=$(awk -F '\t' '$1 == "setup" {print $2}' <<<"$out")
                 expires=$(awk -F '\t' '$1 == "setup" {print $3}' <<<"$out")
                 ok "Owner \"$name\" added, with the ID $id, and no password yet."
@@ -79,10 +95,12 @@ persons_command() {
                 info 'The code is shown only now: the server keeps its SHA-256, not the code.'
             else
                 persons_read_password password || return 1
-                out=$(printf '%s\n' "$password" | persons_core add-owner --server-id "$SERVER_ID_FILE" --name "$name" --password-stdin) || return 1
+                out=$(printf '%s\n' "$password" | persons_core add-owner --server-id "$SERVER_ID_FILE" --name "$name" --password-stdin) || rc=1
                 id=$(awk -F '\t' '$1 == "person" {print $2}' <<<"$out")
+                [[ -n $id ]] || return 1
                 ok "Owner \"$name\" added, with the ID $id. They sign in with this password."
-            fi ;;
+            fi
+            return "$rc" ;;
         reset-password:1)
             id=$1
             persons_id_ok "$id" || return 1

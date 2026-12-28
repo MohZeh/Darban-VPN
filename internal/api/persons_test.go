@@ -100,14 +100,14 @@ func TestTheVerbsOfPersons(t *testing.T) {
 	}
 	old := now.Version
 	refused(t, "persons.get at a version that is not now", f.as(f.owner, "persons.get", ref(reza.ID, old+1, "")), "conflict")
-	refused(t, "persons.set_role to no role", f.as(f.owner, "persons.set_role", ref(reza.ID, 0, `,"role":"king"`)), "invalid")
-	shaped(t, "persons.set_role", f.as(f.owner, "persons.set_role", ref(reza.ID, old, `,"role":"viewer"`)), &next)
+	refused(t, "persons.set_role to no role", f.again(f.owner, "persons.set_role", "", ref(reza.ID, 0, `,"role":"king"`)), "invalid")
+	shaped(t, "persons.set_role", f.again(f.owner, "persons.set_role", "", ref(reza.ID, old, `,"role":"viewer"`)), &next)
 	if next.Role != v1.RoleViewer || next.Version != old+1 {
 		t.Errorf("persons.set_role: %+v", next)
 	}
 	refused(t, "a session from before the role", f.as(signed, "whoami", `{}`), "session_expired")
 	refused(t, "persons.set_role by the second who saw the version",
-		f.as(f.owner, "persons.set_role", ref(reza.ID, old, `,"role":"operator"`)), "conflict")
+		f.again(f.owner, "persons.set_role", "", ref(reza.ID, old, `,"role":"operator"`)), "conflict")
 	refused(t, "persons.disable at an old version", f.as(f.owner, "persons.disable", ref(reza.ID, old, "")), "conflict")
 	refused(t, "persons.remove at an old version", f.again(f.owner, "persons.remove", "", ref(reza.ID, old, "")), "conflict")
 	shaped(t, "persons.disable", f.as(f.owner, "persons.disable", ref(reza.ID, old+1, "")), &next)
@@ -120,7 +120,7 @@ func TestTheVerbsOfPersons(t *testing.T) {
 		t.Errorf("persons.enable: %+v", next)
 	}
 
-	refused(t, "the owner's own role", f.as(f.owner, "persons.set_role", ref(f.owner.id, 0, `,"role":"viewer"`)), "own_role")
+	refused(t, "the owner's own role", f.again(f.owner, "persons.set_role", "", ref(f.owner.id, 0, `,"role":"viewer"`)), "own_role")
 	refused(t, "disabling the last owner", f.as(f.owner, "persons.disable", ref(f.owner.id, 0, "")), "last_owner")
 	refused(t, "removing the last owner", f.again(f.owner, "persons.remove", "", ref(f.owner.id, 0, "")), "last_owner")
 
@@ -379,4 +379,44 @@ func TestTheSessionsOfTheAccount(t *testing.T) {
 	shaped(t, "account.password", f.again(f.owner, "account.password", "", fmt.Sprintf(`{"new_password":%q}`, otherPassword)), &done)
 	shaped(t, "account.totp_disable", f.by(f.owner, v1.Request{Verb: "account.totp_disable",
 		Recheck: &v1.Recheck{Password: otherPassword}}), &done)
+}
+
+// A change of a person or a program that the disk did not confirm is partial, with the part outcome, and holds its result: a
+// code, a key and a session are given only once. A sign-in goes on.
+func TestPersonsAndProgramsOnADiskThatDoesNotConfirm(t *testing.T) {
+	f := newFixture(t)
+	generous(t)
+	defer broken(filepath.Dir(f.Identity.Path))()
+	doubted := func(what string, resp v1.Response, to any) {
+		t.Helper()
+		if resp.Status != v1.StatusPartial || len(resp.Partial) != 1 || resp.Partial[0].What != partOutcome {
+			t.Fatalf("%s: %+v", what, resp)
+		}
+		result(t, resp, to)
+	}
+	var made v1.PersonAdded
+	doubted("persons.add", f.again(f.owner, "persons.add", "", `{"name":"Reza","role":"operator","setup_code":true}`), &made)
+	if made.Setup == nil || made.Person.ID == "" {
+		t.Fatalf("no code: %+v", made)
+	}
+	var g v1.Granted
+	doubted("auth.setup", f.send(Socket, v1.Request{Verb: "auth.setup", Params: json.RawMessage(fmt.Sprintf(
+		`{"code":%q,"password":%q,"channel":"local","address":%q}`, made.Setup.Code, password, home))}), &g)
+	if g.Token == "" {
+		t.Errorf("no session: %+v", g)
+	}
+	if resp := f.send(Socket, v1.Request{Verb: "auth.login", Params: json.RawMessage(fmt.Sprintf(
+		`{"person":%q,"password":%q,"channel":"local","address":%q}`, made.Person.ID, password, home))}); resp.Status != v1.StatusOK {
+		t.Errorf("auth.login: %+v", resp)
+	}
+	var p v1.Person
+	doubted("persons.disable", f.again(f.owner, "persons.disable", "", fmt.Sprintf(`{"person":%q}`, made.Person.ID)), &p)
+	if !p.Disabled {
+		t.Errorf("persons.disable: %+v", p)
+	}
+	var keyed v1.ProgramKeyed
+	doubted("programs.add", f.again(f.owner, "programs.add", "", `{"name":"Shop","kind":"service","scopes":["read"],"reach":"own"}`), &keyed)
+	if keyed.Key == "" {
+		t.Errorf("no key: %+v", keyed)
+	}
 }

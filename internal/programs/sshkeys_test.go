@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/MohZeh/Darban-VPN/internal/identity"
+	"github.com/MohZeh/Darban-VPN/internal/ledger"
 )
 
 // wireOf is the SSH wire format of each part: a 32-bit length, then the bytes.
@@ -376,5 +377,48 @@ func TestTheSSHCommands(t *testing.T) {
 	}
 	if rc, _, _ := call("", "ssh-remove", "--id", p.ID); rc != 2 {
 		t.Errorf("ssh-remove without a fingerprint: %d", rc)
+	}
+}
+
+// A change that was written, and that the disk did not confirm, is made: authorized_keys follows it, the sessions opened
+// through the program end, and a new key is given. The caller is told, and of what failed after it too.
+func TestAChangeTheDiskDidNotConfirmIsFollowed(t *testing.T) {
+	s, e := newStore(t)
+	path := keysFile(t, s)
+	shop, _ := add(t, s, service("Shop"))
+	text, blob := ed25519Line(t)
+	b64 := base64.StdEncoding.EncodeToString(blob)
+	if _, _, err := s.AddSSHKey(root, shop.ID, text); err != nil {
+		t.Fatal(err)
+	}
+	restore := ledger.SyncForTests(func(string) error { return errors.New("input/output error") })
+	defer restore()
+	p, err := s.Disable(root, shop.ID)
+	is(t, "disable", err, ledger.ErrUnsynced)
+	if !p.Disabled || len(e.ids) != 1 || strings.Contains(readKeys(t, path), b64) {
+		t.Errorf("after disable: %+v, sessions ended for %v, authorized_keys:\n%s", p, e.ids, readKeys(t, path))
+	}
+	if p, err = s.Enable(root, shop.ID); !errors.Is(err, ledger.ErrUnsynced) || p.Disabled || !strings.Contains(readKeys(t, path), b64) {
+		t.Errorf("enable: %+v, %v", p, err)
+	}
+	_, key, err := s.NewKey(root, shop.ID)
+	is(t, "new-key", err, ledger.ErrUnsynced)
+	if got, err := s.ByKey(key); err != nil || got.ID != shop.ID {
+		t.Errorf("the new key: %+v, %v", got, err)
+	}
+	// None of the three is lost: a folder stands where authorized_keys is.
+	e.err = errors.New("no room")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "held"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Remove(root, shop.ID)
+	for _, want := range []error{ledger.ErrUnsynced, ErrSSHKeys, ErrSessions} {
+		is(t, "remove", err, want)
+	}
+	if _, err := s.Get(root, shop.ID); !errors.Is(err, identity.ErrNotFound) {
+		t.Errorf("the removed program: %v", err)
 	}
 }

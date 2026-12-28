@@ -240,7 +240,8 @@ func TestRulesOfTheTable(t *testing.T) {
 	}
 	sort.Strings(rechecked)
 	if got, want := strings.Join(rechecked, " "), "account.password account.totp_disable account.totp_enroll "+
-		"backup.set_key persons.add persons.enable persons.remove programs.add programs.new_key programs.remove programs.set_access"; got != want {
+		"backup.set_key persons.add persons.enable persons.remove persons.set_role programs.add programs.new_key programs.remove "+
+		"programs.set_access restore.run"; got != want {
 		t.Errorf("the verbs that need the password again are %q, want %q", got, want)
 	}
 	if _, _, err := policy(Owner, "persons.set_role", ByPerson); err != nil {

@@ -130,6 +130,10 @@ func TestAServiceTriesNoPassword(t *testing.T) {
 		"a recheck":                   {Verb: "users.list", Recheck: &v1.Recheck{Password: "amber lantern 7 field"}},
 		"a session and a recheck":     {Verb: "persons.add", Session: session(f.owner), Recheck: &v1.Recheck{Password: password}},
 		"a recheck with programs.add": {Verb: "programs.add", Recheck: &v1.Recheck{Password: password}},
+		"persons.set_role":            {Verb: "persons.set_role"},
+		"a recheck with set_role":     {Verb: "persons.set_role", Recheck: &v1.Recheck{Password: password}},
+		"restore.run":                 {Verb: "restore.run"},
+		"a recheck with restore.run":  {Verb: "restore.run", Recheck: &v1.Recheck{Password: password}},
 	} {
 		req.Program = key
 		for range 30 {

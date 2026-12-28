@@ -25,8 +25,9 @@ darban-core persons COMMAND [options]: the identity directory, for root on this 
            gives a person the password on standard input; their sessions end
   reset-2fa --file FILE --id ID
            removes a person's TOTP; their sessions end
-A directory that cannot be read is "ERROR: damaged: PATH: REASON" with exit status 3, and is left as it was. A refusal
-by the rules (no such person, a weak password, ...) is "REFUSED: REASON" with exit status 4. Other errors exit 1.
+A change that is saved, and that the disk did not confirm, or whose sessions could not be ended, is "ERROR: the change is
+saved, but ..." with exit status 1, after what the command prints. A directory that cannot be read is "ERROR: damaged: PATH: REASON" with exit status 3, and is left as it was. A refusal
+by the rules (no such person, a weak password, a restore that is unfinished, ...) is "REFUSED: REASON" with exit status 4. Other errors exit 1.
 `
 
 var errUsage = errors.New("usage")
@@ -42,6 +43,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, serverID func
 	case errors.Is(err, errUsage):
 		fmt.Fprint(stderr, Usage)
 		return 2
+	// The change is saved, so this is no damage of the directory, whatever kept the sessions from ending.
+	case errors.Is(err, ErrSessions), errors.Is(err, ledger.ErrUnsynced):
 	case errors.Is(err, ledger.ErrDamaged):
 		fmt.Fprintf(stderr, "ERROR: %s\n", err)
 		return 3
@@ -49,13 +52,14 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, serverID func
 		fmt.Fprintf(stderr, "REFUSED: %s\n", err)
 		return 4
 	}
-	fmt.Fprintf(stderr, "ERROR: %s\n", err)
+	// One line, though two things may have gone wrong after a change (Then).
+	fmt.Fprintf(stderr, "ERROR: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 	return 1
 }
 
 func refusal(err error) bool {
 	for _, e := range []error{ErrForbidden, ErrNotFound, ErrInvalid, ErrPassword, ErrLastOwner, ErrSelfRole,
-		ErrNotBuilt, ErrUnknownVerb, ErrRecheck} {
+		ErrNotBuilt, ErrUnknownVerb, ErrRecheck, ErrRestore} {
 		if errors.Is(err, e) {
 			return true
 		}
@@ -126,13 +130,18 @@ func run(args []string, stdin io.Reader, stdout io.Writer, serverID func(string)
 			}
 		}
 		p, code, err := store.AddOwner(root, *name, password, *setupCode)
-		if err != nil {
+		// Saved, though the disk did not confirm it: the code is given, or it would be lost.
+		if err != nil && !errors.Is(err, ledger.ErrUnsynced) {
 			return err
 		}
 		w.Write("person", p.ID)
 		if code != nil {
 			w.Write("setup", code.Code, strconv.FormatInt(code.Expires, 10))
 		}
+		if werr := w.Flush(); werr != nil {
+			return werr
+		}
+		return err
 	case "reset-password":
 		if !only("id", "password-stdin") || !*fromStdin {
 			return errUsage

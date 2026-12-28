@@ -3,6 +3,7 @@ package identity
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -472,5 +473,71 @@ func TestRecheck(t *testing.T) {
 	}
 	if err := s.Remove(byPerson(ids[Owner]), ids[Viewer]); err != nil {
 		t.Errorf("remove after the password again: %v", err)
+	}
+}
+
+// unsynced is a session hook that ends the sessions, and whose disk did not confirm it.
+type unsynced struct{ revoked }
+
+func (u *unsynced) Revoke(id string) error {
+	u.revoked.Revoke(id)
+	return fmt.Errorf("%w: input/output error", ledger.ErrUnsynced)
+}
+
+// A change that was written, and that the disk did not confirm, is made: the person's sessions end all the same, and the
+// caller is told of it, and of sessions that could not be ended too.
+func TestAChangeTheDiskDidNotConfirmEndsTheSessions(t *testing.T) {
+	s, r, ids := staffed(t)
+	owner := byPerson(ids[Owner])
+	before := *mustLoad(s).find(ids[Operator])
+	removed := another(t, s, ids, Viewer)
+	restore := ledger.SyncForTests(func(string) error { return errors.New("input/output error") })
+	defer restore()
+	steps := []func() error{
+		func() error { return s.ResetPassword(root, ids[Operator], "violet staple 4 river") },
+		func() error {
+			p, err := s.Disable(owner, ids[Viewer])
+			if !p.Disabled {
+				t.Errorf("disable returned %+v", p)
+			}
+			return err
+		},
+		func() error { _, err := s.SetRole(owner, ids[Operator], Viewer); return err },
+		func() error { _, err := s.Reset2FA(root, ids[Operator]); return err },
+		func() error { return s.Remove(owner, removed) },
+	}
+	for i, step := range steps {
+		if err := step(); !errors.Is(err, ledger.ErrUnsynced) || errors.Is(err, ErrSessions) {
+			t.Errorf("step %d: %v", i, err)
+		}
+	}
+	want := []string{ids[Operator], ids[Viewer], ids[Operator], ids[Operator], removed}
+	if !slices.Equal(r.ids, want) {
+		t.Errorf("sessions ended for %v, want %v", r.ids, want)
+	}
+	after := mustLoad(s).find(ids[Operator])
+	if after.Password == nil || before.Password != nil || after.Role != Viewer || !mustLoad(s).find(ids[Viewer]).Disabled {
+		t.Error("a change that was written is not there")
+	}
+	// Neither error is lost.
+	s.Sessions = failing{}
+	if err := s.ResetPassword(root, ids[Operator], "amber lantern 7 field"); !errors.Is(err, ledger.ErrUnsynced) || !errors.Is(err, ErrSessions) {
+		t.Errorf("neither confirmed, nor the sessions ended: %v", err)
+	}
+	// What was refused ends nothing, and is no change.
+	s.Sessions, r.ids = r, nil
+	if _, err := s.Disable(owner, ids[Owner]); !errors.Is(err, ErrLastOwner) || errors.Is(err, ledger.ErrUnsynced) || len(r.ids) != 0 {
+		t.Errorf("a refused change: %v, sessions ended for %v", err, r.ids)
+	}
+	// Sessions that ended, and that the disk did not confirm, have ended: a person is enabled, and the write that follows says
+	// whether it lasts.
+	restore()
+	u := &unsynced{}
+	s.Sessions = u
+	if p, err := s.Enable(owner, ids[Viewer]); err != nil || p.Disabled || !slices.Equal(u.ids, []string{ids[Viewer]}) {
+		t.Errorf("enable: %+v, %v, sessions ended for %v", p, err, u.ids)
+	}
+	if err := s.ResetPassword(root, ids[Operator], "violet staple 4 river"); !errors.Is(err, ledger.ErrUnsynced) || errors.Is(err, ErrSessions) {
+		t.Errorf("sessions the disk did not confirm: %v", err)
 	}
 }

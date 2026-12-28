@@ -90,10 +90,10 @@ the same check of step 9 itself, for the person they name, under the attempts of
 
 ### The password again
 
-The eleven verbs marked `recheck` in the table (`account.password`, `account.totp_enroll`, `account.totp_disable`,
-`persons.add`, `persons.enable`, `persons.remove`, `backup.set_key`, `programs.add`, `programs.set_access`,
-`programs.new_key`, `programs.remove`) pass step 9 through a console only with `Request.Rechecked`. Only `internal/auth` sets it, after it
-checked the password, and the current code when the person's TOTP is on, sent in the request's `recheck`. No JSON sets
+The thirteen verbs marked `recheck` in the table (`account.password`, `account.totp_enroll`, `account.totp_disable`,
+`persons.add`, `persons.set_role`, `persons.enable`, `persons.remove`, `backup.set_key`, `restore.run`, `programs.add`,
+`programs.set_access`, `programs.new_key`, `programs.remove`) pass step 9 through a console only with `Request.Rechecked`.
+Only `internal/auth` sets it, after it checked the password, and the current code when the person's TOTP is on, sent in the request's `recheck`. No JSON sets
 it: the field has no JSON name, and a body that names it is refused as an unknown key. A `recheck` sent with any other
 verb is `bad_request`, and one sent by a service is `program_not_allowed`, so the core never hashes a password for
 nothing.
@@ -104,7 +104,7 @@ is taken once, and would count a wrong password as two attempts. So `account.pas
 That value holds which credentials were checked, in a field no other package can set. Without it nothing is changed, and
 when the credentials are no longer those, as after a reset by root in between, the answer is `session_expired`.
 
-Step 8 comes before the request ID, so a retry of one of the eleven verbs is checked as any request. With TOTP on it needs a new
+Step 8 comes before the request ID, so a retry of one of the thirteen verbs is checked as any request. With TOTP on it needs a new
 code, and after `account.password` it needs the new password.
 
 ### Costly work after admission (B4-10)
@@ -224,12 +224,17 @@ The contract has no status of its own for these. They are `partial`, with a part
 
 | `what` | When | `result` |
 | --- | --- | --- |
-| `outcome` | Whether the verb acted, or how far, is not known: its command was started, and was killed, wrote no result document, or one that contradicts itself (exit 3 without a `partial` record too); OpenVPN was asked to end a session and did not answer; or the change was written, and the disk did not confirm it (`ledger.ErrUnsynced`). | what the state shows now, or only the ID the caller sent |
+| `outcome` | Whether the verb acted, or how far, is not known: its command was started, and was killed, wrote no result document, or one that contradicts itself (exit 3 without a `partial` record too); OpenVPN was asked to end a session and did not answer; or the change was written, and the disk did not confirm it (`ledger.ErrUnsynced`). | what the state shows now, or only the ID the caller sent; for a change the disk did not confirm, the verb's when it has one, since a key, a code or a session is shown once |
 | `result` | The verb acted, and its result could not be read or built: the user, the settings, the link's address, the job's ID, or the deadline of a plan. | only what is known, such as the user's ID |
 | `session` | A profile is revoked, and a connection it has open could not be ended (`profiles.revoke`, `profiles.remove`, `users.delete`); a password is set, and no session was opened (`auth.setup`); or a change of a program, of a person or of the own account is saved, and the sessions it ends could not be ended. | the verb's |
 | `profile` | The profile is revoked, and is still listed (`profiles.remove`): the same verb again finishes it. | the user |
 | `user` | Certificates of the user are revoked, and the user is still listed (`users.delete`): the same verb again finishes it. Without this part the user is deleted. | the user's ID |
 | `ssh` | A change of a program is saved, and `authorized_keys` of the account `darban-api` could not be written again: the SSH keys it held still sign in, though the key of a program that is disabled or removed is refused at once. Root runs `darban programs access remote` again. | the verb's |
+
+A change of a person, a program or the own account that the disk did not confirm is in place for every reader, so what must follow
+it is done all the same: the sessions end, and `authorized_keys` is written again. When one of these fails too, the response has
+both parts. A sign-in is not held up by such a disk. What it writes is the step of the code it took and the session it opens:
+a power cut may end that session, or make the same code good again for as long as it is a current one, with the password.
 
 A caller never sends the same thing again after `outcome`: it looks at the state first. A command that changed nothing
 is kept apart, and is `failed`: one that could not be started, or that refused its command line (exit 2). A command that
@@ -279,8 +284,17 @@ An action has one path, whoever asks for it: the menu, the command line or a pro
   the same version one wins, and the other gets `conflict`, with nothing changed. It is compared only after the caller is
   known to reach the object, so it tells a service nothing of a user it does not reach.
 - **An unfinished restore.** The verbs that change the store of users and plans are `unavailable`, with the word
-  `restore_unfinished`, as `darban` refuses its own commands then. Reading goes on. Persons, programs and accounts are not
-  held up, as `darban persons` is not.
+  `restore_unfinished`, as `darban` refuses its own commands then. Reading goes on.
+  - So are the verbs that change `persons.*` and `programs.*`, the password and the TOTP in `account.*`, and `auth.setup`,
+    which sets a password: a resume and a rollback both replace `identity.json` and `programs.json`, and the change would be
+    lost. They are taken again once the journal of the restore is at `committed` or `cleanup`, since nothing is replaced or
+    undone after that, or once it is gone. The verbs of users and plans wait until it is gone.
+  - The stores decide it themselves (`identity.Store.Settled`), under the lock of the file they write. The restore takes the same
+    lock, once, to keep the file that is there and to put that of the backup in its place. So `darban persons`,
+    `darban programs` and a menu that was open are refused by the same rule. The two commands go on listing, and do not finish the
+    restore first, as other commands of `darban` do: the owner chooses between finishing it and undoing it.
+  - Signing in, signing out and ending a session go on, and so does the password again. A sign-in with a code keeps the step of that
+    code in `identity.json`, and nothing else.
 - **`plans.update`** changes only the values it is given. The others are the plan's as it is under the lock.
 - **`profiles.remove`** revokes a profile that is active first, as the menu does, and then takes it off every list.
 - **`users.delete`** runs `darban user delete` ([Deleting a user](users-and-profiles.md#deleting-a-user)). The result is the user's ID. A deletion that is `partial` with the
@@ -357,7 +371,7 @@ The backups and the blocklist. Both ways, the menu and the interface, run the sa
   oldest) and 64 in all: a hash of each ID, never the ID, with whose it is and until when. It is read strictly, and one that
   is damaged is refused and left as it is (H6). A part is kept in no store: not here, not in `requests.json`, not in the
   audit.
-- **`backup.set_key`** is the one verb here that needs the password again. The core checks the whole key, its checksum
+- **`backup.set_key`** needs the password again, as `restore.run` does. The core checks the whole key, its checksum
   included, before anything runs, so a wrong letter is found now and not by the next backup. A private key is refused, and
   is in no answer, audit entry or command line. `darban backup set-key` then writes `backup.conf`: the key, when it was
   set, and who set it, as `root` or `person:ID`, never a name. Diagnostics say so, with a warning for a week when the key
@@ -402,7 +416,7 @@ is the code of `darban restore`; the interface adds only the way in.
   folder that is removed. The owner types the fingerprint of the CA, from outside the backup. `clashes` are the profiles
   that a user here and another in the backup both hold. `unverified` says that this server cannot know what was revoked or
   issued after the backup.
-- **`restore.run`** asks for the preview again, and starts the job only when there is no clash (`profile_clash`) and, for an
+- **`restore.run`** needs the password again, since a restore replaces every person and program. It asks for the preview again, and starts the job only when there is no clash (`profile_clash`) and, for an
   unverified restore, `accept_unverified` is true. The job checks everything once more, under the CA lock, and decides.
   A backup that would be refused says why in one word, the last of `detail`: `other_ca` (not the CA that was named),
   `bad_backup` (its files do not pass), `older_than_ca` (certificates were issued or revoked after it), `users_unread`,
@@ -465,7 +479,7 @@ command (H1). The installer, its checksums and the way back are those of the men
 - **`users.expiring`** is what `darban expiring --json` says, limited to what the caller reaches. `days` 0 is the
   server's own warning. A certificate names the user who holds it (`user`), since a profile is named together with its
   user; one that no user holds is shown only to a caller that reaches every user.
-- **`profiles.download`** returns the whole profile for one transport (`udp`, `tcp`, or empty for all the server's
+- **`profiles.download`** needs the scope `manage`, as `shares.create` does, since the file holds a private key. It returns the whole profile for one transport (`udp`, `tcp`, or empty for all the server's
   own, and then `transport` names the server's own protocol), with its `engine` and `file_type`. It runs
   `darban profile download --json`, which exists for the interface only and refuses without `--json`, so a private key
   is never printed. It is **not** a share: it makes no link and writes no share record, leaves the file kept on the

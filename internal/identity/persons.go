@@ -3,9 +3,12 @@ package identity
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
+
+	"github.com/MohZeh/Darban-VPN/internal/ledger"
 )
 
 // View is a person as the verbs show them: never a password hash, a TOTP secret or a sign-in code.
@@ -178,10 +181,7 @@ func (s *Store) SetRole(req Request, id string, role Role) (View, error) {
 		out = p.view()
 		return nil
 	})
-	if err == nil {
-		err = s.revoke(id)
-	}
-	return out, err
+	return out, s.revoke(id, err)
 }
 
 // Disable is the verb persons.disable: the person stays, and can no longer act. The last owner is never disabled.
@@ -203,10 +203,7 @@ func (s *Store) Disable(req Request, id string) (View, error) {
 		out = p.view()
 		return nil
 	})
-	if err == nil {
-		err = s.revoke(id)
-	}
-	return out, err
+	return out, s.revoke(id, err)
 }
 
 // Enable is the verb persons.enable: a disabled person may act again, with the password and the TOTP they had. The sessions
@@ -221,12 +218,17 @@ func (s *Store) Enable(req Request, id string) (View, error) {
 		}
 		return err
 	})
+	if err == nil {
+		// Before any session ends; the write below looks again, under the lock.
+		err = s.Settled()
+	}
 	if err != nil {
 		return View{}, err
 	}
-	// Outside the directory's lock, as every end of sessions: a disabled person opens none meanwhile.
+	// Outside the directory's lock, as every end of sessions: a disabled person opens none meanwhile. Sessions that ended
+	// and that the disk did not confirm are in the folder the write below syncs again, so that one says whether both last.
 	if disabled && s.Sessions != nil {
-		if err := s.Sessions.Revoke(id); err != nil {
+		if err := s.Sessions.Revoke(id); err != nil && !errors.Is(err, ledger.ErrUnsynced) {
 			return View{}, fmt.Errorf("the person stays disabled: their old sessions could not be ended: %w", err)
 		}
 	}
@@ -259,10 +261,7 @@ func (s *Store) Remove(req Request, id string) error {
 		dir.Persons = slices.DeleteFunc(dir.Persons, func(p Person) bool { return p.ID == id })
 		return nil
 	})
-	if err == nil {
-		err = s.revoke(id)
-	}
-	return err
+	return s.revoke(id, err)
 }
 
 // AddOwner is root's darban persons add-owner: an owner with the password root typed, or, with withCode, with a
@@ -314,10 +313,7 @@ func (s *Store) ResetPassword(req Request, id, password string) error {
 		changed(p)
 		return nil
 	})
-	if err == nil {
-		err = s.revoke(id)
-	}
-	return err
+	return s.revoke(id, err)
 }
 
 // Reset2FA is root's darban persons reset-2fa: the person's TOTP is gone, and their sessions end.
@@ -333,8 +329,5 @@ func (s *Store) Reset2FA(req Request, id string) (View, error) {
 		out = p.view()
 		return nil
 	})
-	if err == nil {
-		err = s.revoke(id)
-	}
-	return out, err
+	return out, s.revoke(id, err)
 }

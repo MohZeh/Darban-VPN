@@ -351,7 +351,7 @@ func (s *Service) run(c *Call, entry *v1.AuditEntry) v1.Response {
 		if readOnly[c.Verb.Name] || !errors.Is(err, ledger.ErrUnsynced) {
 			return failure(err, c.Verb.Area, "")
 		}
-		out.Partial = unknownEffect("the change was written, but the disk did not confirm it")
+		out.Partial = unconfirmed(err)
 	}
 	var raw json.RawMessage
 	if err == nil {
