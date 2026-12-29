@@ -187,7 +187,7 @@ touch "$LOG/probe.stop"; wait "$runner1" "$runner2"
 cat "$LOG"/probe-runs-*.txt >"$LOG/probe-runs.txt"
 runs=$(wc -l <"$LOG/probe-runs.txt")
 bad=$(grep -cvx -e "0 $want_a" -e "0 $want_b" "$LOG/probe-runs.txt" || true)
-waited=$(grep -c '^Darban OVPN is being updated; this command starts again in a moment\.$' "$LOG/probe-wait.txt" || true)
+waited=$(grep -c '^Darban VPN is being updated; this command starts again in a moment\.$' "$LOG/probe-wait.txt" || true)
 echo "darban probe ran $runs times during 10 updates and a way back; $waited run(s) met files of two installs and started again."
 if (( bad )); then
     echo "FAIL: $bad run(s) mixed two installs or failed:"; grep -vx -e "0 $want_a" -e "0 $want_b" "$LOG/probe-runs.txt" | sort | uniq -c | head -n 20
@@ -296,7 +296,7 @@ MARK=/var/lib/darban/data-format
 echo "$((format + 1))" >"$MARK"
 files_before=$(installed_files)
 if bash setup/install.sh >"$LOG/newer-data.log" 2>&1; then echo 'FAIL: an install went on over data of a newer format.'; exit 1; fi
-grep -F "cannot read the data of this server, which a newer version of Darban OVPN keeps (data format $((format + 1));" "$LOG/newer-data.log" >/dev/null
+grep -F "cannot read the data of this server, which a newer version of Darban VPN keeps (data format $((format + 1));" "$LOG/newer-data.log" >/dev/null
 [[ $(installed_files) == "$files_before" && $(cat "$MARK") == "$((format + 1))" ]] || { echo 'FAIL: a refused install changed files.'; exit 1; }
 echo "$format" >"$MARK"
 exec 7>>/run/darban.lock

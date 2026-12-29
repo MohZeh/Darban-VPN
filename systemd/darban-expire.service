@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN deletes a file kept on the server when its time is up
+Description=Darban VPN deletes a file kept on the server when its time is up
 # Started only by darban-expire.timer, a timer the tool sets for the next file due, so it has no [Install].
 StartLimitIntervalSec=0
 

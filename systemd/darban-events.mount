@@ -1,6 +1,6 @@
 # Installed as run-darban\x2devents.mount: the name systemd gives /run/darban-events.
 [Unit]
-Description=Darban OVPN connection event queue
+Description=Darban VPN connection event queue
 # A tmpfs of its own and of a fixed size: a full queue stops only the events, never /run itself.
 DefaultDependencies=no
 Conflicts=umount.target

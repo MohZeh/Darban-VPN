@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Darban OVPN: the manager of an OpenVPN 2.7 and Easy-RSA 3 server.
+# Darban VPN: the manager of an OpenVPN 2.7 and Easy-RSA 3 server.
 set -Eeuo pipefail
 umask 077
 # setup/install.sh writes here the generation of the install and how many files this script sources. Each of them
@@ -15,10 +15,10 @@ one_generation() {
     if [[ -z $DARBAN_GEN || $DARBAN_GEN_SEEN == "${DARBAN_GEN##*:}" ]]; then unset DARBAN_GEN_WAIT; return 0; fi
     [[ $tries =~ ^[0-9]{1,3}$ ]] || tries=0
     if (( tries >= 120 )); then
-        printf 'ERROR: %s\n' 'The files of Darban OVPN come from two installs: an update is still running, or one stopped half way. Wait for the update to finish, or run the install again.' >&2
+        printf 'ERROR: %s\n' 'The files of Darban VPN come from two installs: an update is still running, or one stopped half way. Wait for the update to finish, or run the install again.' >&2
         exit 1
     fi
-    if (( tries == 0 )); then printf '%s\n' 'Darban OVPN is being updated; this command starts again in a moment.' >&2; fi
+    if (( tries == 0 )); then printf '%s\n' 'Darban VPN is being updated; this command starts again in a moment.' >&2; fi
     sleep 1
     export DARBAN_GEN_WAIT=$((tries + 1))
     exec /usr/local/sbin/darban "${DARBAN_GEN_ARGS[@]}"
@@ -29,7 +29,7 @@ trap one_generation EXIT
 source /usr/local/lib/darban/common.sh
 source /usr/local/lib/darban/ui.sh
 
-DARBAN_VERSION=1.0.1
+DARBAN_VERSION=2.0.0-rc.1
 # One fixed order, by absolute path: the paths first, then the configuration and the other parts of the manager,
 # then its screens. scripts/check-modules.py checks this order.
 # shellcheck source=lib/darban/paths.sh
@@ -106,7 +106,7 @@ one_generation
 
 usage() {
     cat <<EOF
-Darban OVPN v$DARBAN_VERSION
+Darban VPN v$DARBAN_VERSION
 
 Usage: darban [--no-clear] [COMMAND]
 

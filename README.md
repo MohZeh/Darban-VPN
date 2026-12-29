@@ -1,4 +1,4 @@
-<img src="docs/assets/hero.png" alt="Darban OVPN: your own OpenVPN server, run from one terminal menu. Temporary links that end at the first connection the server sees, verified revocation and automatic rollback on Ubuntu 24.04 and 26.04." width="100%">
+<img src="docs/assets/hero.png" alt="Darban VPN: your own OpenVPN server, run from one terminal menu. Temporary links that end at the first connection the server sees, verified revocation and automatic rollback on Ubuntu 24.04 and 26.04." width="100%">
 
 <div align="center">
 
@@ -134,4 +134,4 @@ I build and maintain automation for Linux servers, VPNs and integrations. For in
 
 ## License
 
-[MIT](LICENSE). Darban OVPN is an independent project, not affiliated with or endorsed by OpenVPN Inc. OpenVPN is a registered trademark of OpenVPN Inc.
+[MIT](LICENSE). Darban VPN is an independent project, not affiliated with or endorsed by OpenVPN Inc. OpenVPN is a registered trademark of OpenVPN Inc.

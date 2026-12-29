@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN connection events: apply the queue
+Description=Darban VPN connection events: apply the queue
 # The path unit may start this many times in a row while events arrive; each run empties the queue.
 StartLimitIntervalSec=0
 

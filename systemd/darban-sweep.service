@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN five-minute check of links and connection events
+Description=Darban VPN five-minute check of links and connection events
 # The watcher asks every ten seconds at the most often, and one failure must not stop the check every five minutes.
 StartLimitIntervalSec=0
 

@@ -64,6 +64,24 @@ While connected, open [api.ipify.org](https://api.ipify.org). It should show the
 
 **If it does not connect:** tell the server administrator, and see [Troubleshooting](troubleshooting.md).
 
+## Keep the internet off without the VPN
+
+When the server ends your connection, for example because your data volume is used up, OpenVPN Connect turns off and the device goes on using the internet without the VPN. The server cannot prevent this; it is a setting of your device.
+
+**Android** (the names differ between phones):
+
+1. Open the system **Settings** and go to **Network & internet** (or **Connections**), then **VPN**.
+2. Press the gear icon beside **OpenVPN Connect**.
+3. Turn on **Always-on VPN**, and then **Block connections without VPN**.
+
+With blocking on, the device has **no internet at all** until the VPN connects again. After your volume ends, that lasts until it is renewed or you turn the setting off.
+
+**iPhone and iPad:** OpenVPN describes a kill switch for each profile: edit the profile in OpenVPN Connect and turn on **Kill Switch**. While it is on, expect no internet without the VPN.
+
+**Windows and macOS:** OpenVPN Connect has **Seamless Tunnel** in its settings, which blocks the internet while the VPN is paused or reconnecting. OpenVPN's documentation does not say that it blocks after the server ends the connection, so do not count on it for that.
+
+We have not tried these settings on each device. See OpenVPN's guides for [Android](https://openvpn.net/connect-docs/tutorials/tutorial--enable-always-on-vpn-in-openvpn-connect-on-android/), [iPhone](https://blog.openvpn.net/profile-based-kill-switch-ios/) and [Seamless Tunnel](https://openvpn.net/connect-docs/tutorials/tutorial--turn-on-seamless-tunnel-to-ensure-secure-internet-browsing/).
+
 ## If the profile has a password
 
 If the administrator locked the key, the app asks for a password. The administrator sends it separately from the link. Type it exactly as you received it. The password the tool suggests has no spaces or dashes; one the administrator chose may have spaces or symbols.

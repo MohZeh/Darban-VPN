@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2319  # "[[ ... ]]; rc_is ... "$?"" is how these tests read a condition's result.
-# Regression tests for Darban OVPN. Run: bash tests/run-tests.sh [name-filter]
+# Regression tests for Darban VPN. Run: bash tests/run-tests.sh [name-filter]
 # DARBAN_TEST_PART=<i>/<n> runs only part i of n. The parts take about the same time, by tests/test-times.tsv, where a
 # test that is not in it counts as five seconds. CI runs them side by side, and together they are the whole suite:
 # scripts/check-test-parts.py checks in Lint that each test is in exactly one.
@@ -1199,9 +1199,12 @@ test_update_from_the_menu() {
     ok_if 'nothing was installed' test ! -e "$MARKER"
 
     set_installed_version "$(cat "$REPO/VERSION")"
+    # A final version reads the VERSION of the latest release, a test version the list of all releases.
     echo "$(cat "$REPO/VERSION")" > "$RELEASE/VERSION"
+    release_list "$(cat "$REPO/VERSION")"
     out=$(menu '9\n2\n0\n0\n')
     has 'same version: nothing to do' 'This is the latest version' "$out"
+    set_installed_version 1.0.0
     echo 0.0.1 > "$RELEASE/VERSION"
     out=$(menu '9\n2\n0\n0\n')
     has 'an older release is never offered' 'This is the latest version' "$out"
@@ -4204,12 +4207,12 @@ test_get_sh_knows_install_from_update() {
     local out rc
     fake_release
     out=$(bash "$E/get.sh" 2>&1 </dev/null)
-    has 'nothing installed: it installs' 'Installing Darban OVPN v9.9.9' "$out"
+    has 'nothing installed: it installs' 'Installing Darban VPN v9.9.9' "$out"
     ok_if 'the installer ran' test -s "$MARKER"
 
     tool_version 1.0.0; rm -f "$MARKER"
     out=$(bash "$E/get.sh" 2>&1 </dev/null)
-    has 'an older version: it updates' 'Updating Darban OVPN from v1.0.0 to v9.9.9' "$out"
+    has 'an older version: it updates' 'Updating Darban VPN from v1.0.0 to v9.9.9' "$out"
     ok_if 'the update ran' test -s "$MARKER"
 
     tool_version 9.9.9-rc.1; rm -f "$MARKER"
@@ -4218,7 +4221,7 @@ test_get_sh_knows_install_from_update() {
 
     tool_version 9.9.9; rm -f "$MARKER"
     out=$(bash "$E/get.sh" 2>&1 </dev/null); rc=$?
-    has 'an install that never finished is repaired' 'Repairing the installation of Darban OVPN v9.9.9' "$out"
+    has 'an install that never finished is repaired' 'Repairing the installation of Darban VPN v9.9.9' "$out"
     ok_if 'the repair ran the installer' test -s "$MARKER"
     rm -f "$MARKER"; echo 9.9.9 > "$E/install-record"
     out=$(bash "$E/get.sh" 2>&1 </dev/null); rc=$?
@@ -4235,7 +4238,7 @@ test_get_sh_knows_install_from_update() {
     has 'it never goes back by itself' 'is newer than v9.9.9' "$out"
     ok_if 'nothing was installed' test ! -e "$MARKER"
     out=$(bash "$E/get.sh" --version v9.9.9 2>&1 </dev/null)
-    has 'going back needs the version named' 'Going back from Darban OVPN v10.0.0 to v9.9.9' "$out"
+    has 'going back needs the version named' 'Going back from Darban VPN v10.0.0 to v9.9.9' "$out"
     ok_if 'it did go back' test -s "$MARKER"
 }
 
@@ -4558,7 +4561,7 @@ test_each_run_loads_one_install() {
         esac
         out=$(DARBAN_GEN_WAIT=119 bash "$dir/darban" version 2>&1); rc=$?
         rc_not0 "$kind: the run gives up after its last wait" "$rc"
-        has "$kind: it says why" 'The files of Darban OVPN come from two installs' "$out"
+        has "$kind: it says why" 'The files of Darban VPN come from two installs' "$out"
         lacks "$kind: and ran nothing of them" "$version" "$out"
     done
     place_one 600 "$REPO/lib/darban/screens/main.sh" "$dir/lib/modules/screens/main.sh" sourced G1
@@ -4569,7 +4572,7 @@ test_each_run_loads_one_install() {
     wait "$!"; rc=$?
     out=$(cat "$dir/run.out")
     rc_is 'a run that waited then runs' 0 "$rc"
-    has 'it said it waits for the update' 'Darban OVPN is being updated; this command starts again in a moment.' "$out"
+    has 'it said it waits for the update' 'Darban VPN is being updated; this command starts again in a moment.' "$out"
     has 'and ran the version that is whole' "$version" "$out"
     # darban-crl-maintain the same: it sources lib/common.sh only.
     place_one 700 "$REPO/bin/darban-crl-maintain" "$dir/crl" entry G1
@@ -14739,7 +14742,7 @@ test_g16_the_tool_is_not_uninstalled_while_a_change_waits() {
     mgr settings apply "$id" >/dev/null
     out=$(bash "$E/manager.sh" uninstall 2>&1 <<<'uninstall')
     has 'the tool refuses' 'before uninstalling the tool' "$out"
-    lacks 'before it asks' 'Uninstall Darban OVPN?' "$out"
+    lacks 'before it asks' 'Uninstall Darban VPN?' "$out"
     ok_if 'and stays' test -e "$E/fake-sbin/darban"
     out=$(bash "$E/lib/uninstall.sh" --yes 2>&1 </dev/null); rc=$?
     rc_is 'the script alone refuses too' 1 "$rc"

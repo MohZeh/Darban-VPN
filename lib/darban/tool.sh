@@ -536,7 +536,7 @@ act_toggle_update_notice() {
     fi
 }
 about_text() {
-    say "Darban OVPN v$DARBAN_VERSION"
+    say "Darban VPN v$DARBAN_VERSION"
     say 'OpenVPN server manager for Ubuntu 24.04 and 26.04'
     say
     say "  GitHub   $DARBAN_URL"
@@ -555,7 +555,7 @@ uninstall_tool() {
     bullet "$OUT_DIR and $CONFIG_DIR are kept"
     warn "Nothing will renew the CRL after this. It expires on $expiry; renew it yourself before then, or OpenVPN may refuse clients."
     say
-    confirm_choice 'Uninstall Darban OVPN?' 'No, keep it' 'Uninstall' danger uninstall || { cancelled; return 0; }
+    confirm_choice 'Uninstall Darban VPN?' 'No, keep it' 'Uninstall' danger uninstall || { cancelled; return 0; }
     ca_lock || return 1
     # Again under the lock, since an apply takes it.
     change_held_version 'uninstalling the tool' || return 1

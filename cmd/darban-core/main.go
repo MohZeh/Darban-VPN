@@ -1,4 +1,4 @@
-// Command darban-core is the part of Darban OVPN written in Go. The manager in Bash runs it; it reads its options
+// Command darban-core is the part of Darban VPN written in Go. The manager in Bash runs it; it reads its options
 // from the command line only, never from the environment, and writes records for Bash on standard output
 // (internal/records). Errors go to standard error as "ERROR: ...", with exit status 1; a usage error exits with 2.
 //

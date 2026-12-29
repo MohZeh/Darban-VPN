@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN connection event folders
+Description=Darban VPN connection event folders
 # The folders and the .mounted mark are made inside the tmpfs, never on /run itself: without the mount this
 # does not run, and the event script, which needs the mark, writes nothing.
 RequiresMountsFor=/run/darban-events

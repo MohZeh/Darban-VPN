@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Removes Darban OVPN only. OpenVPN, the PKI, the CRL, server.conf and client profiles are kept.
+# Removes Darban VPN only. OpenVPN, the PKI, the CRL, server.conf and client profiles are kept.
 set -Eeuo pipefail
 LIB=/usr/local/lib/darban
 SBIN=/usr/local/sbin
@@ -23,7 +23,7 @@ ACME_HOME=/var/lib/darban-acme
 # The opened backup a program uploads for a restore, which goes.
 RESTORE_UPLOADS=/run/darban-restore
 
-[[ ${1:-} == --yes ]] || { echo 'This removes the Darban OVPN tool. To confirm: uninstall.sh --yes' >&2; exit 2; }
+[[ ${1:-} == --yes ]] || { echo 'This removes the Darban VPN tool. To confirm: uninstall.sh --yes' >&2; exit 2; }
 [[ $EUID == 0 ]] || { echo 'Run with sudo/root.' >&2; exit 1; }
 # A change of settings that waits for its confirmation is rolled back by this tool, from a timer or at boot: without the
 # tool it would stay for good, unconfirmed. Only remove-server.sh, which removes OpenVPN too, passes --everything.
@@ -111,7 +111,7 @@ rm -f -- "$SBIN/darban" "$SBIN/darban-crl-maintain" /usr/local/libexec/darban-ba
 rm -rf -- "$LIB"
 
 cat <<'EOF'
-Darban OVPN was removed.
+Darban VPN was removed.
 
 Kept: OpenVPN, /root/pki, the CRL and server.conf.
 EOF

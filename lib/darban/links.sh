@@ -285,7 +285,7 @@ port_share_boot_on() {
     # again when it fails. It starts nothing now.
     port_share_rule_write "$PORT_SHARE_TMPFILES" || return 1
     install -d -m 755 "${LINK_UNIT_DROPIN%/*}" || return 1
-    printf '# Darban OVPN: while port-share is on, the link page stays up.\n[Service]\nRestart=on-failure\nRestartSec=2\n' >"$LINK_UNIT_DROPIN" || return 1
+    printf '# Darban VPN: while port-share is on, the link page stays up.\n[Service]\nRestart=on-failure\nRestartSec=2\n' >"$LINK_UNIT_DROPIN" || return 1
     chmod 644 "$LINK_UNIT_DROPIN" || return 1
     systemctl daemon-reload || return 1
     systemctl enable darban-links.service >/dev/null 2>&1

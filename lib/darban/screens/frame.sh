@@ -4,7 +4,7 @@
 
 # ---------- screens ----------
 title_bar() {
-    printf '%s Darban OVPN v%s%s%s\n' "$C_TITLE" "$DARBAN_VERSION" "${1:+ $S_CRUMB $1}" "$C_RESET"
+    printf '%s Darban VPN v%s%s%s\n' "$C_TITLE" "$DARBAN_VERSION" "${1:+ $S_CRUMB $1}" "$C_RESET"
     hr
 }
 status_block() {

@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN daily backup of the CA, when something changed
+Description=Darban VPN daily backup of the CA, when something changed
 # Started by darban-crl.service when its daily check succeeds, so it has no [Install].
 
 [Service]

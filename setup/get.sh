@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or updates Darban OVPN from a published release, after verifying it.
+# Installs or updates Darban VPN from a published release, after verifying it.
 #
 #   sudo bash -c 'curl -fsSL https://github.com/MohZeh/Darban-VPN/releases/latest/download/get.sh | bash'
 #   sudo bash -c 'curl ... | bash -s -- --version vX.Y.Z'
@@ -84,9 +84,9 @@ data_refusal() {
         have=$(format_read_by "$LIBRARY")
     fi
     if (( damaged && have == 1 )); then
-        printf '%s\n' "$DATA_FORMAT_FILE is damaged, so it is not known whether v$1 can read the data of this server. Nothing was changed. If this server never had a version of Darban OVPN newer than v$1, remove that file and run the same command again. If it had one, remove that file and install that version instead."
+        printf '%s\n' "$DATA_FORMAT_FILE is damaged, so it is not known whether v$1 can read the data of this server. Nothing was changed. If this server never had a version of Darban VPN newer than v$1, remove that file and run the same command again. If it had one, remove that file and install that version instead."
     elif (( have > reads )); then
-        printf '%s\n' "v$1 cannot read the data of this server, which a newer version of Darban OVPN keeps (data format $have; v$1 reads up to $reads). It would lose the names of clients, and the users and their profiles. Nothing was changed. Install the version this server had, or a newer one. To use v$1 anyway, first bring back a snapshot of the whole server from when it had v$1."
+        printf '%s\n' "v$1 cannot read the data of this server, which a newer version of Darban VPN keeps (data format $have; v$1 reads up to $reads). It would lose the names of clients, and the users and their profiles. Nothing was changed. Install the version this server had, or a newer one. To use v$1 anyway, first bring back a snapshot of the whole server from when it had v$1."
     fi
 }
 needs_server_setup() {
@@ -175,7 +175,7 @@ main() {
     arch=$(dpkg --print-architecture)
     case $arch in
         amd64|arm64) ARCHIVE=darban-ovpn-$arch.tar.gz ;;
-        *) die "Darban OVPN runs on amd64 and arm64 servers; this one is ${arch//[^[:alnum:]_.-]/?}. Nothing was downloaded." ;;
+        *) die "Darban VPN runs on amd64 and arm64 servers; this one is ${arch//[^[:alnum:]_.-]/?}. Nothing was downloaded." ;;
     esac
     # Before anything is downloaded: a new server asks questions, and this form could never take the answers.
     if [[ ! -t 0 && " ${setup_args[*]} " != *' --yes '* ]] && needs_server_setup && keys_cannot_reach_setup /proc "$$"; then
@@ -214,27 +214,27 @@ main() {
     refusal=$(data_refusal "$version" "$work/release/lib/common.sh")
     if [[ -e $TOOL ]]; then installed=$("$TOOL" version 2>/dev/null || true); fi
     if ! valid_version "$installed"; then
-        if [[ -e $TOOL ]]; then doing="Updating Darban OVPN to v$version"; else doing="Installing Darban OVPN v$version"; fi
+        if [[ -e $TOOL ]]; then doing="Updating Darban VPN to v$version"; else doing="Installing Darban VPN v$version"; fi
     elif [[ $installed == "$version" ]]; then
         if [[ -n $requested ]]; then
-            doing="Installing Darban OVPN v$version again"
+            doing="Installing Darban VPN v$version again"
         elif [[ $(cat "$INSTALL_RECORD" 2>/dev/null) == "$version" ]]; then
-            printf 'Darban OVPN v%s is already up to date. Nothing was changed.\n' "$installed"
+            printf 'Darban VPN v%s is already up to date. Nothing was changed.\n' "$installed"
             return 0
         else
             # The last install stopped before its end, so it is done again.
-            doing="Repairing the installation of Darban OVPN v$version"
+            doing="Repairing the installation of Darban VPN v$version"
         fi
     elif version_is_newer "$version" "$installed"; then
-        doing="Updating Darban OVPN from v$installed to v$version"
+        doing="Updating Darban VPN from v$installed to v$version"
     else
         if [[ -z $requested ]]; then
-            printf 'Darban OVPN v%s is newer than v%s. Nothing was changed.' "$installed" "$version"
+            printf 'Darban VPN v%s is newer than v%s. Nothing was changed.' "$installed" "$version"
             if [[ -z $refusal ]]; then printf ' To go back to that version, use: --version v%s' "$version"; fi
             printf '\n'
             return 0
         fi
-        doing="Going back from Darban OVPN v$installed to v$version"
+        doing="Going back from Darban VPN v$installed to v$version"
     fi
     [[ -z $refusal ]] || die "$refusal"
     printf '%s\n' "$doing"

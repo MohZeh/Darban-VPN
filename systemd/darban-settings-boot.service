@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN rollback of a change of settings that was not confirmed before the boot
+Description=Darban VPN rollback of a change of settings that was not confirmed before the boot
 # A change of settings is kept only when a person confirms it (darban settings confirm). Its timer does not outlive a
 # reboot: a change still waiting at boot was not confirmed, and is rolled back before OpenVPN starts. When the rollback
 # cannot finish, it arms a timer that tries again every 30 seconds. docs/design/plan-apply-confirm.md.

@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN daily update of the lists of countries and of names
+Description=Darban VPN daily update of the lists of countries and of names
 
 [Timer]
 # The list is made each day at about 13:30 UTC.

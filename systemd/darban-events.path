@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN connection events: watch the queue
+Description=Darban VPN connection events: watch the queue
 # A path unit is ordered before paths.target, and so before basic.target, by default. It waits for the queue,
 # which a service makes after basic.target, so with the default order the two would form a cycle, and at boot
 # systemd breaks a cycle by dropping one of its jobs. Hence the order of its own, without that default.
