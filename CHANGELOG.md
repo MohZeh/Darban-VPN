@@ -4,6 +4,72 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [2.0.0-rc.1] - 2026-12-29
+
+**Going back from v2.0 to v1.0 is not possible.**
+v1.0 cannot read the data of v2.0, and its installer does not warn you.
+Before you update, take a snapshot of the whole server in your provider's panel.
+
+What the update does to a running server:
+- With connection events on, as v1.0 turns them on, OpenVPN is not restarted and `server.conf` is not changed. Connected users stay connected. With them off, turning them on restarts OpenVPN once.
+- Open links keep working; only a download in progress at that moment is cut.
+- Your clients become users with one profile each. Usage is counted from 0.
+- TCP MSS moves from 1280 to 1330.
+
+New in this version:
+- Users with several profiles, a number of days, a data volume, renewal and suspension.
+- UDP, TCP or both; blocked destinations by country; your own DNS on this server.
+- Backups sent to Telegram, email or cloud storage.
+- Commands and an interface for programs, such as a web panel or a bot.
+
+This is a release candidate of the first release named Darban VPN, for testing on a server that is not in use. The menu of a v1.0 server does not offer it. To install or update it:
+
+```bash
+sudo bash -c 'curl -fsSL https://github.com/MohZeh/Darban-VPN/releases/download/v2.0.0-rc.1/get.sh | bash'
+```
+
+### Added
+- **Users and profiles** (menu 2). A user has a profile for each device, and a name in any language that can be changed. A new client gets a random ID; a client made before keeps its name as its ID.
+- **Days.** A user's days can begin at the first connection. When they end, the user is disconnected and cannot connect again until you give more.
+- **Data volume.** A user's download and upload are counted together. A user who has used up the volume is stopped within seconds. The volume can start again every 30 days.
+- **Renew, suspend, delete.** A renewal keeps the profiles. A suspension revokes nothing and is undone with a resume. Deleting a user revokes every profile and cannot be undone. `sudo darban batch` acts on up to 50 users at once.
+- **UDP, TCP or both,** for networks that block UDP, chosen in the setup or in Settings. With both, a profile tries UDP first. The TCP port can also serve the link page. Profiles must be shared again to use a new listener.
+- **Blocked destinations** (Settings › 7): VPN clients are kept from the addresses of chosen countries, or your own, so those sites never see this server. Or their sites go outside the VPN.
+- **DNS on this server** (Settings › 8): clients ask this server, which can also block ads, malware, a country's sites hosted abroad and names of your own.
+- **Backups.** Each new backup of the CA is tried as a restore before it is locked, and can be sent locked to Telegram, by email or with rclone. `sudo darban restore --check` tries an opened one and changes nothing.
+- **Commands without the menu,** such as `darban user`, `darban profile` and `darban expiring`, with `--json` output.
+- **Access for programs** (`sudo darban programs`, and Settings › Programs). A program has its own key, with limits on what it may do, and connects on this server or over SSH. People who sign in through a program have a password and an optional second step. No program can connect until you open the access.
+- **Settings that are confirmed or rolled back** for programs and scripts: a change that is not confirmed in time is undone.
+- **Open in OpenVPN Connect:** on Android, the page of a link with a trusted certificate has a button that imports the profile.
+- **Link certificate:** a test with Let's Encrypt's staging server, and `acme.sh` where a server has no snap.
+- **Diagnostics** show how full the connection tracking table is, and name more faults with what to do.
+
+### Changed
+- The product is now named **Darban VPN**.
+- **The link service no longer runs as root.** It runs as a user of its own, `darban-link`, and limits the size of a request and its memory.
+- **On a new server, OpenVPN runs as a user of its own,** `darban-openvpn`. A server set up before keeps `nobody`, and Diagnostics say so.
+- A new setup gives clients the DNS `1.1.1.1` and `9.9.9.9`, not Google's, which passes part of the server's address on. An existing server keeps its DNS.
+- A new setup installs certbot after OpenVPN already runs, so the VPN does not wait for it.
+- **Remove everything** also deletes the users, the programs and every other piece of data this tool keeps.
+- An install or a way back that cannot read the data of the server is refused before anything changes.
+- **Esc** cancels or goes back in every prompt and menu.
+- The list of clients, the menu, a new client and a revocation are much faster on a server with many clients.
+
+### Fixed
+- **Connected now** no longer shows `udp4:` and the port in the address; it has a column for the protocol.
+- A backup is made only when it would restore, also with many clients.
+- On a server with several CAs, the CRLs of the other CAs stay in the CRL file.
+- A certificate of the link page that another tool renewed reaches open links within five minutes.
+- The setup keeps an APT file and firewall rules that you changed, and two setups cannot run at once.
+- A command run while an update is half way waits instead of mixing two versions.
+- A profile is refused when a value in it could add a line of its own to the file.
+
+### Removed
+- The tool no longer uses Python, and the setup no longer installs `socat`.
+
+### Going back to v1.0
+**This is not possible.** Setup › Restore previous version refuses it, and the installer of v1.0 does not check, so do not run its install command on a server that has had v2.0, also after **Uninstall this tool only**. To go back, restore the snapshot you took before the update, then revoke again every client that you revoked after that day.
+
 ## [1.0.1] - 2026-11-20
 
 Fixes and hardening after `v1.0.0`, from its test on a real server and from a review of the code since. A server on `v1.0.0-rc.6` or later reaches it from the menu (Setup › 2) or with `sudo darban update`. Where connection events are already on, as `v1.0.0` turns them on, the update does not restart OpenVPN.

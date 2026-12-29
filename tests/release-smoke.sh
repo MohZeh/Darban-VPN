@@ -37,7 +37,7 @@ sudo darban status >/dev/null
 echo "PASS: the one-line command installed $first."
 
 if [[ -n $earlier ]]; then
-    printf 'Updating Darban OVPN from\n' > "$LOG/update.keys"
+    printf 'Updating Darban VPN from\n' > "$LOG/update.keys"
     in_terminal update "$(one_line "$tag")"
     [[ $(sudo darban version) == "${tag#v}" ]]
     sudo systemctl is-active --quiet openvpn-server@server.service

@@ -72,6 +72,24 @@ sudo openvpn --config client1.ovpn
 
 **اگر وصل نشد:** به مدیر سرور خبر دهید و راهنمای [عیب‌یابی](troubleshooting.md) را ببینید.
 
+## قطع ماندن اینترنت بدون VPN
+
+وقتی سرور اتصال شما را قطع کند، مثلاً چون حجم شما تمام شده است، OpenVPN Connect خاموش می‌شود و دستگاه بدون VPN از اینترنت استفاده می‌کند. سرور نمی‌تواند جلوی این کار را بگیرد؛ این یک تنظیم دستگاه شماست.
+
+**در Android** (نام‌ها در گوشی‌های مختلف فرق دارد):
+
+1. در **Settings** گوشی به **Network & internet** (یا **Connections**) و سپس **VPN** بروید.
+2. نشان چرخ‌دنده کنار **OpenVPN Connect** را بزنید.
+3. گزینهٔ **Always-on VPN** و سپس **Block connections without VPN** را روشن کنید.
+
+وقتی مسدودسازی روشن باشد، دستگاه تا وصل شدن دوبارهٔ VPN **هیچ اینترنتی ندارد**. پس از تمام شدن حجم، این وضع تا تمدید آن یا خاموش کردن این تنظیم ادامه دارد.
+
+**در iPhone و iPad:** به گفتهٔ OpenVPN هر پروفایل یک kill switch دارد: پروفایل را در OpenVPN Connect ویرایش کنید و **Kill Switch** را روشن کنید. وقتی روشن است، انتظار نداشته باشید بدون VPN اینترنت داشته باشید.
+
+**در Windows و macOS:** برنامهٔ OpenVPN Connect در تنظیماتش گزینهٔ **Seamless Tunnel** دارد که هنگام توقف یا اتصال دوبارهٔ VPN اینترنت را می‌بندد. مستندات OpenVPN نمی‌گوید پس از قطع شدن اتصال از طرف سرور هم می‌بندد، پس برای این کار روی آن حساب نکنید.
+
+ما این تنظیم‌ها را روی همهٔ دستگاه‌ها امتحان نکرده‌ایم. راهنماهای OpenVPN را ببینید: [Android](https://openvpn.net/connect-docs/tutorials/tutorial--enable-always-on-vpn-in-openvpn-connect-on-android/)، [iPhone](https://blog.openvpn.net/profile-based-kill-switch-ios/) و [Seamless Tunnel](https://openvpn.net/connect-docs/tutorials/tutorial--turn-on-seamless-tunnel-to-ensure-secure-internet-browsing/).
+
 ## اگر پروفایل رمز دارد
 
 اگر مدیر سرور کلید را قفل کرده باشد، برنامه رمز می‌خواهد. مدیر سرور رمز را جدا از لینک برای شما می‌فرستد. آن را دقیقاً همان‌طور که دریافت کرده‌اید تایپ کنید. رمز پیشنهادی ابزار فاصله یا خط تیره ندارد؛ رمزی که مدیر خودش انتخاب کرده باشد، ممکن است فاصله یا نماد داشته باشد.

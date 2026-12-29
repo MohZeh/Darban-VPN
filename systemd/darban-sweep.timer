@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN five-minute check of links and connection events
+Description=Darban VPN five-minute check of links and connection events
 
 [Timer]
 OnBootSec=1min

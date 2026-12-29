@@ -516,9 +516,9 @@ acme_timer_install() {
     # does nothing.
     local service=$UNIT_DIR/$ACME_UNIT.service timer=$UNIT_DIR/$ACME_UNIT.timer
     install -d -m 755 "$UNIT_DIR" || return 1
-    printf '[Unit]\nDescription=Darban OVPN: acme.sh renews the link certificate when it is due\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nNoNewPrivileges=true\nPrivateTmp=true\nExecStart=%s --cron --home %s --config-home %s --log %s/acme.sh.log --no-color\n' \
+    printf '[Unit]\nDescription=Darban VPN: acme.sh renews the link certificate when it is due\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nNoNewPrivileges=true\nPrivateTmp=true\nExecStart=%s --cron --home %s --config-home %s --log %s/acme.sh.log --no-color\n' \
         "$ACME_BIN" "$ACME_PROGRAM_DIR" "$ACME_DATA" "$ACME_DATA" >"$service.new" \
-        && printf '[Unit]\nDescription=Darban OVPN: acme.sh renewal of the link certificate, twice a day\n\n[Timer]\nOnCalendar=*-*-* 00/12:00:00\nRandomizedDelaySec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n' >"$timer.new" \
+        && printf '[Unit]\nDescription=Darban VPN: acme.sh renewal of the link certificate, twice a day\n\n[Timer]\nOnCalendar=*-*-* 00/12:00:00\nRandomizedDelaySec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n' >"$timer.new" \
         && mv -f -- "$service.new" "$service" && mv -f -- "$timer.new" "$timer" || { rm -f -- "$service.new" "$timer.new"; return 1; }
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl enable --now "$ACME_UNIT.timer" >/dev/null 2>&1

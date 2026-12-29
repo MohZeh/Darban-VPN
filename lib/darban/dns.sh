@@ -45,7 +45,7 @@ unbound_conf_text() {
     # unbound_conf_text <gateway>: the tool's own file of Unbound, from the settings in memory.
     local net=${1%.1}.0 item name
     cat <<EOF
-# Written by Darban OVPN, Settings > DNS on this server. A change here is written over at the next change there.
+# Written by Darban VPN, Settings > DNS on this server. A change here is written over at the next change there.
 server:
     interface: $1
     # The VPN address exists only while OpenVPN runs; Unbound may start first.

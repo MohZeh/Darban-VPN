@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Darban OVPN — unattended daily CRL health / renewal.
+# Darban VPN — unattended daily CRL health / renewal.
 set -Eeuo pipefail
 umask 077
 # setup/install.sh writes here the generation of the install and how many files this script sources. Each of them
@@ -15,10 +15,10 @@ one_generation() {
     if [[ -z $DARBAN_GEN || $DARBAN_GEN_SEEN == "${DARBAN_GEN##*:}" ]]; then unset DARBAN_GEN_WAIT; return 0; fi
     [[ $tries =~ ^[0-9]{1,3}$ ]] || tries=0
     if (( tries >= 120 )); then
-        printf 'ERROR: %s\n' 'The files of Darban OVPN come from two installs: an update is still running, or one stopped half way. Wait for the update to finish, or run the install again.' >&2
+        printf 'ERROR: %s\n' 'The files of Darban VPN come from two installs: an update is still running, or one stopped half way. Wait for the update to finish, or run the install again.' >&2
         exit 1
     fi
-    if (( tries == 0 )); then printf '%s\n' 'Darban OVPN is being updated; this command starts again in a moment.' >&2; fi
+    if (( tries == 0 )); then printf '%s\n' 'Darban VPN is being updated; this command starts again in a moment.' >&2; fi
     sleep 1
     export DARBAN_GEN_WAIT=$((tries + 1))
     exec /usr/local/sbin/darban-crl-maintain "${DARBAN_GEN_ARGS[@]}"

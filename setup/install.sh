@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Darban OVPN installer for an EXISTING OpenVPN server and PKI. Also used for updates.
+# Darban VPN installer for an EXISTING OpenVPN server and PKI. Also used for updates.
 set -Eeuo pipefail
 umask 077
 [[ $EUID == 0 ]] || { echo 'Run install.sh with sudo/root.' >&2; exit 1; }
@@ -17,10 +17,10 @@ done
 ARCH=$(dpkg --print-architecture)
 case $ARCH in
     amd64|arm64) ;;
-    *) echo "Darban OVPN runs on amd64 and arm64 servers; this one is ${ARCH//[^[:alnum:]_.-]/?}. Nothing was installed." >&2; exit 1 ;;
+    *) echo "Darban VPN runs on amd64 and arm64 servers; this one is ${ARCH//[^[:alnum:]_.-]/?}. Nothing was installed." >&2; exit 1 ;;
 esac
 CORE=bin/darban-core-$ARCH
-[[ -f $CORE ]] || { echo "This copy of Darban OVPN has no $CORE for this server. Nothing was installed. In a checkout, build it first: bash scripts/build-core.sh" >&2; exit 1; }
+[[ -f $CORE ]] || { echo "This copy of Darban VPN has no $CORE for this server. Nothing was installed. In a checkout, build it first: bash scripts/build-core.sh" >&2; exit 1; }
 source ./lib/common.sh
 darban_require_root
 refuse_newer_data() {
@@ -294,4 +294,4 @@ printf '%s\n' "$VERSION" > "$LIB/.installed"
 if (( UPDATING && OLD_DATA_FORMAT < 7 )); then
     echo 'NEW: what each user downloads and uploads is counted from now on, from 0: nothing from before this update is counted. A volume limit a user already has acts from now on: once it is used up, OpenVPN refuses the user. To see it: sudo darban, menu 2.'
 fi
-printf 'Darban OVPN v%s is installed. To open it: sudo darban\n' "$VERSION"
+printf 'Darban VPN v%s is installed. To open it: sudo darban\n' "$VERSION"

@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN daily CRL check
+Description=Darban VPN daily CRL check
 
 [Timer]
 OnCalendar=*-*-* 04:20:00 UTC

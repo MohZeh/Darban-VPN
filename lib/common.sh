@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared internal checks for Darban OVPN.
+# Shared internal checks for Darban VPN.
 # This file is sourced by root-owned manager/maintenance executables.
 
 DARBAN_LIB=/usr/local/lib/darban
@@ -184,7 +184,7 @@ darban_link_rule_write() {
     # boot then, and its unit needs it. tmpfiles makes both again at each boot, before OpenVPN starts.
     local mode=2770
     if [[ $3 == root ]]; then mode=0700; fi
-    printf '# Darban OVPN: the files of OpenVPN port-share, for the link service.\nd %s 2750 %s %s -\nd %s %s root %s -\n' \
+    printf '# Darban VPN: the files of OpenVPN port-share, for the link service.\nd %s 2750 %s %s -\nd %s %s root %s -\n' \
         "$DARBAN_SHARE_DIR" "$2" "$3" "$DARBAN_LINK_DIR" "$mode" "$3" >"$1" && chmod 644 "$1"
 }
 darban_link_share_group() {
@@ -441,9 +441,9 @@ darban_data_refusal() {
     local have damaged=0
     have=$(darban_data_format_marked) || { damaged=1; have=$(darban_stored_data_format "$DARBAN_LIB/common.sh"); }
     if (( damaged && have == 1 )); then
-        printf '%s\n' "$DARBAN_DATA_FORMAT_FILE is damaged, so it is not known whether v$1 can read the data of this server. Nothing was changed. If this server never had a version of Darban OVPN newer than v$1, remove that file and run the same command again. If it had one, remove that file and install that version instead."
+        printf '%s\n' "$DARBAN_DATA_FORMAT_FILE is damaged, so it is not known whether v$1 can read the data of this server. Nothing was changed. If this server never had a version of Darban VPN newer than v$1, remove that file and run the same command again. If it had one, remove that file and install that version instead."
     elif (( have > DARBAN_DATA_FORMAT )); then
-        printf '%s\n' "v$1 cannot read the data of this server, which a newer version of Darban OVPN keeps (data format $have; v$1 reads up to $DARBAN_DATA_FORMAT). It would lose the names of clients, and the users and their profiles. Nothing was changed. Install the version this server had, or a newer one. To use v$1 anyway, first bring back a snapshot of the whole server from when it had v$1."
+        printf '%s\n' "v$1 cannot read the data of this server, which a newer version of Darban VPN keeps (data format $have; v$1 reads up to $DARBAN_DATA_FORMAT). It would lose the names of clients, and the users and their profiles. Nothing was changed. Install the version this server had, or a newer one. To use v$1 anyway, first bring back a snapshot of the whole server from when it had v$1."
     fi
 }
 darban_data_format_mark() {

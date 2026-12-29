@@ -1,5 +1,5 @@
 [Unit]
-Description=Darban OVPN temporary profile links
+Description=Darban VPN temporary profile links
 # Started only while a link exists; the program ends by itself when the last one is gone. While port-share is on,
 # it listens on 127.0.0.1 only, OpenVPN hands it what is not OpenVPN on its TCP port, and it stays up: darban enables
 # it then, and a drop-in starts it again when it fails. LINK_EXTRA holds those arguments, and nothing otherwise.
