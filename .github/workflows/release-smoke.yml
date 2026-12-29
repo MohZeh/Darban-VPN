@@ -1,0 +1,88 @@
+name: Release smoke test
+# The command users are told to run, from the published files of a release. The release workflow calls it for a new
+# release. By hand it tests one that is already published, since the tag of a published release never moves. A pull
+# request that changes the test tries it against the newest published release.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      update_from:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release to test, such as v2.0.0-rc.1
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - tests/release-smoke.sh
+      - tests/pty-drive.py
+      - .github/workflows/release-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  # Downloads need a public repository.
+  plan:
+    name: Choose the releases
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      tag: ${{ steps.releases.outputs.tag }}
+      update_from: ${{ steps.releases.outputs.update_from }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A call brings both values. A run by hand brings the tag, and a pull request neither: the newest release.
+      - name: The release and those to update from
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          UPDATE_FROM: ${{ inputs.update_from }}
+        run: |
+          pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$'
+          releases=
+          if [[ -z $TAG || -z $UPDATE_FROM ]]; then
+            releases=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 --json tagName,isPrerelease --jq '.[] | "\(.tagName) \(.isPrerelease)"')
+          fi
+          if [[ -z $TAG ]]; then
+            # sort -V puts "~" before the end of the line, so a pre-release comes before the release it is for.
+            TAG=$(cut -d' ' -f1 <<<"$releases" | grep -E "$pattern" | sed 's/-/~/' | sort -V | tail -n 1 | sed 's/~/-/')
+          fi
+          [[ $TAG =~ $pattern ]] || { echo 'Not a release tag.' >&2; exit 1; }
+          if [[ -z $UPDATE_FROM ]]; then
+            # The release under test is published already, so it is taken out of the list it is chosen against.
+            awk -v tag="$TAG" '$1 == tag {found = 1} END {exit !found}' <<<"$releases" || { echo "No published release $TAG." >&2; exit 1; }
+            UPDATE_FROM=$(awk -v tag="$TAG" '$1 != tag' <<<"$releases" | bash scripts/update-from.sh "$TAG")
+          fi
+          { echo "tag=$TAG"; echo "update_from=$UPDATE_FROM"; } | tee -a "$GITHUB_OUTPUT"
+
+  # Each release to update from has a machine of its own.
+  smoke:
+    name: Install with the one-line command (Ubuntu ${{ matrix.ubuntu }}, update from ${{ matrix.from || 'none' }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ['24.04', '26.04']
+        from: ${{ fromJSON(needs.plan.outputs.update_from) }}
+    runs-on: ubuntu-${{ matrix.ubuntu }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install an earlier release, update from it, and run again
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          EARLIER: ${{ matrix.from }}
+        # With no earlier release, no argument at all.
+        run: bash tests/release-smoke.sh --i-know "$TAG" ${EARLIER:+"$EARLIER"}

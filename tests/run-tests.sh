@@ -5504,6 +5504,32 @@ EOF
     if (( rc != 0 )); then printf '%s\n' "$out" | scrub | tail -n 25 | cut -c1-150 | sed 's/^/    | /'; fi
 }
 
+release_smoke_keys() { awk '/new\.keys" <<.EOF.$/ {on=1; next} on && /^EOF$/ {exit} on' "$REPO/tests/release-smoke.sh"; }
+
+test_release_smoke_knows_the_setup_prompts() {
+    # tests/release-smoke.sh runs only against a published release, so a prompt this code changed is caught here.
+    local out rc
+    release_smoke_keys | sed '/^Enter: Create a client/,$d' > "$E/script"
+    ok_if 'the smoke test has answers for the setup' test -s "$E/script"
+    prepare_blank_server
+    out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$E/script" -- bash "$E/setup/server-setup.sh" 2>&1); rc=$?
+    rc_is 'its answers set up a server' 0 "$rc"
+    if (( rc != 0 )); then printf '%s\n' "$out" | scrub | tail -n 25 | cut -c1-150 | sed 's/^/    | /'; fi
+}
+
+test_release_smoke_knows_the_first_menu() {
+    local out rc text
+    release_smoke_keys | sed -n '/^Enter: Create a client/,$p' > "$E/script"
+    ok_if 'the smoke test has answers for the first client and the menu' test -s "$E/script"
+    out=$(NO_COLOR=1 python3 "$HERE/pty-drive.py" --timeout 30 "$E/script" -- bash "$E/manager.sh" welcome 2>&1); rc=$?
+    rc_is 'its answers leave the menu' 0 "$rc"
+    if (( rc != 0 )); then printf '%s\n' "$out" | scrub | tail -n 25 | cut -c1-150 | sed 's/^/    | /'; fi
+    # What it waits for from get.sh, for the update and for running it again.
+    for text in 'Updating Darban VPN from' 'is already up to date'; do
+        grep -qF "$text" "$REPO/tests/release-smoke.sh" && grep -qF "$text" "$REPO/setup/get.sh"; rc_is "get.sh says: $text" 0 "$?"
+    done
+}
+
 test_setup_in_a_real_terminal() {
     local script=$E/script out rc
     prepare_blank_server

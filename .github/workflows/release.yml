@@ -117,25 +117,14 @@ jobs:
   # The command users are told to run, from the published files. Downloads need a public repository. Each release to
   # update from has a machine of its own.
   smoke:
-    name: Install with the one-line command (Ubuntu ${{ matrix.ubuntu }}, update from ${{ matrix.from || 'none' }})
     needs: [check, verify]
     if: ${{ !github.event.repository.private }}
-    strategy:
-      fail-fast: false
-      matrix:
-        ubuntu: ['24.04', '26.04']
-        from: ${{ fromJSON(needs.check.outputs.update_from) }}
-    runs-on: ubuntu-${{ matrix.ubuntu }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install an earlier release, update from it, and run again
-        env:
-          EARLIER: ${{ matrix.from }}
-        # With no earlier release, no argument at all.
-        run: bash tests/release-smoke.sh --i-know "$GITHUB_REF_NAME" ${EARLIER:+"$EARLIER"}
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      tag: ${{ github.ref_name }}
+      update_from: ${{ needs.check.outputs.update_from }}
+    permissions:
+      contents: read
 
   # A tag with a suffix, such as -rc.1, stays a pre-release and is never offered as an update. A stable one
   # becomes latest only after the one-line command installed it, so a private repository never promotes.

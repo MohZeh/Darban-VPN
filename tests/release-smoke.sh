@@ -20,12 +20,13 @@ in_terminal() {
     PS1='SMOKE$ ' python3 tests/pty-drive.py --timeout 600 "$LOG/$1.script" -- bash --norc --noprofile -i | tee "$LOG/$1.log"
 }
 new_install() {
+    # Both the earlier release and the new one are installed with these, so each text is one both show.
     cat > "$LOG/new.keys" <<'EOF'
 Server address [ => 127.0.0.1\r
 VPN port [ => \r
 Enter: Install now => \r
 Enter: Create a client => {Not now}\r
-Choose [0-9, Esc = exit] => {Exit}\r
+Choose [0-9 => {Exit}\r
 EOF
     in_terminal new "$(one_line "$1")"
 }
